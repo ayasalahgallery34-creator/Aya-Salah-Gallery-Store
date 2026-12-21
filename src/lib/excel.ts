@@ -293,19 +293,40 @@ export function downloadProductsExcelTemplate(
   XLSX.writeFile(wb, filename);
 }
 
-export function buildSamplePerCategoryRows(
-  categories: Category[] = STORE_CATEGORIES
-): Record<string, unknown>[] {
+export interface SampleSeedProductItem {
+  product_code: string;
+  name: string;
+  category: Category;
+  sale_price: number;
+  before_discount_price: number;
+  cost_price: number;
+  stock_quantity: number;
+  warranty: string;
+  description: string;
+  images: string[];
+  is_featured: boolean;
+  is_active: boolean;
+  material: string;
+  specs: Record<string, string>;
+  specs_text: string;
+  variants: ProductVariant[];
+}
+
+export function buildSampleProductPayloads(
+  categories: Category[] = STORE_CATEGORIES,
+  categoryImageOverrides: Record<string, string> = {}
+): SampleSeedProductItem[] {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : '';
-  const safeImgUrl = origin ? `${origin}/header-1.jpeg` : '/header-1.jpeg';
-  const safeLogoUrl = origin ? `${origin}/logo.jpeg` : '/logo.jpeg';
+  const fallbackImgUrl = origin ? `${origin}/header-1.jpeg` : '/header-1.jpeg';
+  const fallbackLogoUrl = origin ? `${origin}/logo.jpeg` : '/logo.jpeg';
 
   const sampleSpecsBySlug: Record<
     string,
     {
+      codeSuffix: string;
       name: string;
       price: number;
       before: number;
@@ -313,19 +334,25 @@ export function buildSamplePerCategoryRows(
       warranty: string;
       desc: string;
       material: string;
-      specs: string;
+      specsObj: Record<string, string>;
       variants: ProductVariant[];
     }
   > = {
     vacuums: {
-      name: 'مكنسة كهربائية لاسلكية قوية 450 وات (نموذج)',
+      codeSuffix: '01',
+      name: 'مكنسة كهربائية لاسلكية قوية 450 وات (نموذج تجريبي)',
       price: 4950,
       before: 5750,
       cost: 3900,
       warranty: 'ضمان عامين',
-      desc: 'مكنسة كهربائية بقوة شفط عالية وفلتر HEPA متعدد المراحل مناسبة للسجاد والأرضيات الصلبة.',
+      desc: 'منتج تجريبي قابل للتعديل أو الحذف — مكنسة كهربائية بقوة شفط عالية وفلتر HEPA متعدد المراحل مناسبة للسجاد والأرضيات الصلبة.',
       material: 'ألمنيوم وبلاستيك ABS مقاوم للصدمات',
-      specs: 'القدرة: 450 وات | البطارية: حتى 50 دقيقة | السعة: 0.8 لتر',
+      specsObj: {
+        القدرة: '450 وات',
+        البطارية: 'حتى 50 دقيقة',
+        السعة: '0.8 لتر',
+        'نوع السجل': 'منتج تجريبي (نموذج)',
+      },
       variants: [
         {
           id: 'v-1',
@@ -348,14 +375,20 @@ export function buildSamplePerCategoryRows(
       ],
     },
     'coffee-makers': {
-      name: 'ماكينة قهوة وإسبريسو أوتوماتيك 15 بار (نموذج)',
+      codeSuffix: '02',
+      name: 'ماكينة قهوة وإسبريسو أوتوماتيك 15 بار (نموذج تجريبي)',
       price: 6800,
       before: 7900,
       cost: 5350,
       warranty: 'ضمان عامين',
-      desc: 'ماكينة قهوة احترافية بخزان مياه قابل للإزالة وفوهة تبخير للحليب.',
+      desc: 'منتج تجريبي قابل للتعديل أو الحذف — ماكينة قهوة احترافية بخزان مياه قابل للإزالة وفوهة تبخير للحليب.',
       material: 'ستانلس ستيل 304',
-      specs: 'الضغط: 15 بار | القدرة: 1350 وات | الخزان: 1.5 لتر',
+      specsObj: {
+        الضغط: '15 بار',
+        القدرة: '1350 وات',
+        الخزان: '1.5 لتر',
+        'نوع السجل': 'منتج تجريبي (نموذج)',
+      },
       variants: [
         {
           id: 'v-1',
@@ -378,14 +411,20 @@ export function buildSamplePerCategoryRows(
       ],
     },
     steamers: {
-      name: 'مكواة بخار عمودية سريعة التسخين 2000 وات (نموذج)',
+      codeSuffix: '03',
+      name: 'مكواة بخار عمودية سريعة التسخين 2000 وات (نموذج تجريبي)',
       price: 3250,
       before: 3800,
       cost: 2500,
       warranty: 'ضمان عام',
-      desc: 'مكواة بخار عمودية للملابس والستائر بتدفق بخار مستمر وتسخين خلال 35 ثانية.',
+      desc: 'منتج تجريبي قابل للتعديل أو الحذف — مكواة بخار عمودية للملابس والستائر بتدفق بخار مستمر وتسخين خلال 35 ثانية.',
       material: 'رأس سيراميك مقاوم للالتصاق',
-      specs: 'القدرة: 2000 وات | الخزان: 2 لتر | زمن التسخين: 35 ثانية',
+      specsObj: {
+        القدرة: '2000 وات',
+        الخزان: '2 لتر',
+        'زمن التسخين': '35 ثانية',
+        'نوع السجل': 'منتج تجريبي (نموذج)',
+      },
       variants: [
         {
           id: 'v-1',
@@ -408,14 +447,20 @@ export function buildSamplePerCategoryRows(
       ],
     },
     'air-fryers': {
-      name: 'قلاية هوائية ديجيتال صحية 8 لتر (نموذج)',
+      codeSuffix: '04',
+      name: 'قلاية هوائية ديجيتال صحية 8 لتر (نموذج تجريبي)',
       price: 4390,
       before: 5200,
       cost: 3450,
       warranty: 'ضمان عامين',
-      desc: 'قلاية هوائية بشاشة لمس و8 برامج طهي مسبقة لطهي صحي بأقل نسبة زيت.',
+      desc: 'منتج تجريبي قابل للتعديل أو الحذف — قلاية هوائية بشاشة لمس و8 برامج طهي مسبقة لطهي صحي بأقل نسبة زيت.',
       material: 'تيفال جرانيت غير لاصق آمن غذائياً',
-      specs: 'القدرة: 1800 وات | السعة: 8 لتر | عدد البرامج: 8 برامج',
+      specsObj: {
+        القدرة: '1800 وات',
+        السعة: '8 لتر',
+        'عدد البرامج': '8 برامج',
+        'نوع السجل': 'منتج تجريبي (نموذج)',
+      },
       variants: [
         {
           id: 'v-1',
@@ -438,14 +483,20 @@ export function buildSamplePerCategoryRows(
       ],
     },
     'pressure-cookers': {
-      name: 'حلة ضغط كهربائية متعددة الوظائف 6 لتر (نموذج)',
+      codeSuffix: '05',
+      name: 'حلة ضغط كهربائية متعددة الوظائف 6 لتر (نموذج تجريبي)',
       price: 3950,
       before: 4600,
       cost: 3100,
       warranty: 'ضمان عامين',
-      desc: 'حلة ضغط كهربائية بـ12 برنامج طهي وأنظمة أمان متعددة وسهلة التنظيف.',
+      desc: 'منتج تجريبي قابل للتعديل أو الحذف — حلة ضغط كهربائية بـ12 برنامج طهي وأنظمة أمان متعددة وسهلة التنظيف.',
       material: 'ستانلس ستيل 304 غير قابل للصدأ',
-      specs: 'القدرة: 1000 وات | السعة: 6 لتر | الأمان: 9 مستويات حماية',
+      specsObj: {
+        القدرة: '1000 وات',
+        السعة: '6 لتر',
+        الأمان: '9 مستويات حماية',
+        'نوع السجل': 'منتج تجريبي (نموذج)',
+      },
       variants: [
         {
           id: 'v-1',
@@ -468,14 +519,20 @@ export function buildSamplePerCategoryRows(
       ],
     },
     'food-processors': {
-      name: 'عجان وخلاط وكبة محضر طعام متكامل 1500 وات (نموذج)',
+      codeSuffix: '06',
+      name: 'عجان وخلاط وكبة محضر طعام متكامل 1500 وات (نموذج تجريبي)',
       price: 6250,
       before: 7400,
       cost: 4950,
       warranty: 'ضمان عامين',
-      desc: 'محضر طعام متكامل يجمع العجان والخلاط والكبة ومفرمة اللحم في جهاز واحد عملي.',
+      desc: 'منتج تجريبي قابل للتعديل أو الحذف — محضر طعام متكامل يجمع العجان والخلاط والكبة ومفرمة اللحم في جهاز واحد عملي.',
       material: 'وعاء ستانلس ستيل 304 وشفرات تيتانيوم',
-      specs: 'القدرة: 1500 وات | السعة: 6.5 لتر | السرعات: 6 سرعات + نبض',
+      specsObj: {
+        القدرة: '1500 وات',
+        السعة: '6.5 لتر',
+        السرعات: '6 سرعات + نبض',
+        'نوع السجل': 'منتج تجريبي (نموذج)',
+      },
       variants: [
         {
           id: 'v-1',
@@ -502,15 +559,21 @@ export function buildSamplePerCategoryRows(
   const targetCategories = categories.length > 0 ? categories : STORE_CATEGORIES;
 
   return targetCategories.map((cat, idx) => {
-    const preset = sampleSpecsBySlug[cat.slug] || {
-      name: `منتج تجريبي - ${cat.name}`,
+    const slugKey = (cat.slug || '').trim().toLowerCase();
+    const preset = sampleSpecsBySlug[slugKey] || {
+      codeSuffix: String(idx + 1).padStart(2, '0'),
+      name: `منتج تجريبي - ${cat.name} (نموذج تجريبي)`,
       price: 2500,
       before: 2950,
       cost: 1950,
       warranty: 'ضمان عام',
-      desc: `منتج نموذجي لقسم ${cat.name} قابل للتعديل أو الاستيراد المباشر.`,
+      desc: `منتج تجريبي قابل للتعديل أو الحذف لقسم ${cat.name}.`,
       material: 'خامات أصلية عالية الجودة',
-      specs: 'الحالة: جديد | بلد المنشأ: أصلي مضمون',
+      specsObj: {
+        الحالة: 'جديد',
+        'بلد المنشأ': 'أصلي مضمون',
+        'نوع السجل': 'منتج تجريبي (نموذج)',
+      },
       variants: [
         {
           id: 'v-1',
@@ -524,38 +587,80 @@ export function buildSamplePerCategoryRows(
       ],
     };
 
-    const first = preset.variants[0];
+    const overrideUrl = (
+      categoryImageOverrides[cat.id] ||
+      categoryImageOverrides[cat.slug] ||
+      cat.image_url ||
+      ''
+    ).trim();
+    const primarySafeImg = isSafeMediaUrl(overrideUrl) ? overrideUrl : fallbackImgUrl;
+    const images = [primarySafeImg, fallbackLogoUrl].filter(
+      (url, i, arr) => isSafeMediaUrl(url) && arr.indexOf(url) === i
+    );
+
+    const specs_text = Object.entries(preset.specsObj)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(' | ');
+
     return {
-      product_code: `ASG-DEMO-0${idx + 1}`,
+      product_code: `ASG-DEMO-${preset.codeSuffix}`,
       name: preset.name,
-      category_name: cat.name,
-      branch_name: '',
+      category: cat,
       sale_price: preset.price,
       before_discount_price: preset.before,
       cost_price: preset.cost,
       stock_quantity: 12,
       warranty: preset.warranty,
       description: preset.desc,
-      images: [safeImgUrl, safeLogoUrl].join(' | '),
-      is_featured: idx < 2 ? 'نعم' : 'لا',
-      is_active: 'نعم',
+      images,
+      is_featured: idx < 2,
+      is_active: true,
       material: preset.material,
+      specs: preset.specsObj,
+      specs_text,
+      variants: preset.variants,
+    };
+  });
+}
+
+export function buildSamplePerCategoryRows(
+  categories: Category[] = STORE_CATEGORIES,
+  categoryImageOverrides: Record<string, string> = {}
+): Record<string, unknown>[] {
+  return buildSampleProductPayloads(categories, categoryImageOverrides).map((item) => {
+    const first = item.variants[0];
+    return {
+      product_code: item.product_code,
+      name: item.name,
+      category_name: item.category.name,
+      branch_name: '',
+      sale_price: item.sale_price,
+      before_discount_price: item.before_discount_price,
+      cost_price: item.cost_price,
+      stock_quantity: item.stock_quantity,
+      warranty: item.warranty,
+      description: item.description,
+      images: item.images.join(' | '),
+      is_featured: item.is_featured ? 'نعم' : 'لا',
+      is_active: item.is_active ? 'نعم' : 'لا',
+      material: item.material,
       variant_size: first?.size_or_capacity || '',
       variant_dimensions: first?.dimensions || '',
       variant_color: first?.color || '',
-      variant_price: first?.sale_price ?? preset.price,
-      variant_before_discount: first?.before_discount_price ?? preset.before,
-      specs: preset.specs,
-      variants_json: JSON.stringify(preset.variants),
-      variants_count: preset.variants.length,
+      variant_price: first?.sale_price ?? item.sale_price,
+      variant_before_discount: first?.before_discount_price ?? item.before_discount_price,
+      specs: item.specs_text,
+      variants_json: JSON.stringify(item.variants),
+      variants_count: item.variants.length,
     };
   });
 }
 
 export function downloadSamplePerCategoryExcel(
-  categories: Category[] = STORE_CATEGORIES
+  categories: Category[] = STORE_CATEGORIES,
+  categoryImageOverrides: Record<string, string> = {}
 ): void {
-  const rows = buildSamplePerCategoryRows(categories);
+  const rows = buildSamplePerCategoryRows(categories, categoryImageOverrides);
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Sample_6_Categories');
