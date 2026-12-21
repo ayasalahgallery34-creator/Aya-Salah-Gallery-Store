@@ -75,7 +75,6 @@ import { formatCairoDateTime, getPaymentMethodLabel } from '../../lib/whatsapp';
 import { broadcastCatalogInvalidation } from '../../lib/realtimeSync';
 import {
   buildProductExtraSpecsPayload,
-  buildSampleProductPayloads,
   downloadProductsExcelTemplate,
   downloadSamplePerCategoryExcel,
   parseProductsExcelFile,
@@ -393,8 +392,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [adminProductsLoaded, setAdminProductsLoaded] = useState(false);
   const [productCostsMap, setProductCostsMap] = useState<Record<string, number>>({});
   const [prodSearch, setProdSearch] = useState('');
-  const [excelBusy, setExcelBusy] = useState<'sync' | 'import' | 'refresh' | 'seed' | null>(null);
-  const [seedConfirmOpen, setSeedConfirmOpen] = useState(false);
+  const [excelBusy, setExcelBusy] = useState<'sync' | 'import' | 'refresh' | null>(null);
   const productFormRef = useRef<HTMLFormElement | null>(null);
 
   type SpecRowDraft = { id: string; key: string; value: string };
@@ -1410,144 +1408,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleSeedSampleProducts = async () => {
-    setBusy(true);
-    setExcelBusy('seed');
-    try {
-      // 1. Fetch existing categories explicitly (no SELECT *, no auto-creation of fake categories)
-      const { data: catData, error: catErr } = await supabase
-        .from('categories')
-        .select('id, slug, name, image_url, sort_order, is_active')
-        .order('sort_order', { ascending: true });
-      if (catErr) throw catErr;
-
-      const dbCategories = (catData || []) as Category[];
-      const dbCatIds = new Set(dbCategories.map((c) => c.id));
-      const activeDbCategories = dbCategories.filter((c) => c.is_active !== false);
-      const basePool = activeDbCategories.length > 0 ? activeDbCategories : dbCategories;
-
-      if (basePool.length === 0) {
-        throw new Error('لا توجد أقسام مسجلة في قاعدة البيانات حالياً. أضف الأقسام أولاً ثم أعد المحاولة.');
-      }
-
-      // Map the 6 canonical categories strictly to real DB category rows
-      const resolvedSix = resolveStoreCategories(basePool).filter((c) => dbCatIds.has(c.id));
-      const targetCategories =
-        resolvedSix.length > 0 ? resolvedSix.slice(0, 6) : basePool.slice(0, 6);
-
-      const seedItems = buildSampleProductPayloads(targetCategories, categoryImages);
-
-      // 2. Idempotent lookup of existing sample products (explicit columns only)
-      const { data: existingData, error: existErr } = await supabase
-        .from('products')
-        .select('id, product_code, name, category_id');
-      if (existErr) throw existErr;
-
-      const existingRows = (existingData || []) as {
-        id: string;
-        product_code?: string | null;
-        name: string;
-        category_id?: string | null;
-      }[];
-
-      const byCode = new Map<string, string>();
-      const byName = new Map<string, string>();
-      const sampleByCatId = new Map<string, string>();
-      for (const row of existingRows) {
-        const normCode = row.product_code ? normalizeArabicText(row.product_code) : '';
-        if (normCode) {
-          byCode.set(normCode, row.id);
-          if (normCode.startsWith('asg-demo-') && row.category_id) {
-            sampleByCatId.set(row.category_id, row.id);
-          }
-        }
-        byName.set(normalizeArabicText(row.name), row.id);
-      }
-
-      let insertedCount = 0;
-      let updatedCount = 0;
-
-      for (const item of seedItems) {
-        const codeKey = normalizeArabicText(item.product_code);
-        const nameKey = normalizeArabicText(item.name);
-        const existingId =
-          byCode.get(codeKey) ||
-          sampleByCatId.get(item.category.id) ||
-          byName.get(nameKey) ||
-          '';
-
-        // Strict safe-URL filter: reject data:/blob:/javascript: before writing to Supabase
-        const safeImages = item.images.filter(isSafeMediaUrl);
-        const extraSpecs = buildProductExtraSpecsPayload(
-          item.specs,
-          item.before_discount_price,
-          item.variants
-        );
-
-        const payload = {
-          product_code: item.product_code,
-          name: item.name,
-          category_id: item.category.id,
-          branch_id: null,
-          sale_price: Number(item.sale_price) || 0,
-          stock_quantity: Math.max(0, Math.round(Number(item.stock_quantity) || 0)),
-          warranty: item.warranty || null,
-          description: item.description || null,
-          images: safeImages,
-          extra_specs: extraSpecs,
-          is_featured: Boolean(item.is_featured),
-          is_active: true,
-          updated_at: new Date().toISOString(),
-        };
-
-        let targetId = existingId;
-        if (targetId) {
-          const { data: updData, error: updErr } = await supabase
-            .from('products')
-            .update(payload)
-            .eq('id', targetId)
-            .select('id')
-            .single();
-          if (updErr) throw updErr;
-          targetId = updData?.id ? String(updData.id) : targetId;
-          updatedCount += 1;
-        } else {
-          const { data: insData, error: insErr } = await supabase
-            .from('products')
-            .insert(payload)
-            .select('id')
-            .single();
-          if (insErr) throw insErr;
-          targetId = insData?.id ? String(insData.id) : '';
-          insertedCount += 1;
-        }
-
-        if (targetId && Number.isFinite(item.cost_price) && item.cost_price >= 0) {
-          const { error: costErr } = await supabase.from('product_costs').upsert({
-            product_id: targetId,
-            cost_price: Number(item.cost_price),
-            updated_at: new Date().toISOString(),
-          });
-          if (costErr) {
-            console.warn('sample seed cost upsert skipped:', costErr.message);
-          }
-        }
-      }
-
-      setSeedConfirmOpen(false);
-      broadcastCatalogInvalidation();
-      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
-      notify(
-        `تمت العملية بنجاح: إدراج ${insertedCount} منتج تجريبي وتحديث ${updatedCount} منتج موجود (${targetCategories.length} أقسام). يمكنك الآن الضغط على "تحميل ملف Excel المحدّث" لتصديرها.`
-      );
-    } catch (err) {
-      notify(`تعذر إدراج المنتجات التجريبية: ${(err as Error).message}`);
-    } finally {
-      setExcelBusy(null);
-      setBusy(false);
-    }
-  };
-
   const handleOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
     setBusy(true);
     try {
@@ -2537,20 +2397,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => setSeedConfirmOpen(true)}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#D97706] bg-[#FFFBEB] px-4 py-2.5 text-xs font-bold text-[#92400E] transition hover:bg-[#FEF3C7] disabled:opacity-60 sm:w-auto cursor-pointer"
-                    >
-                      {excelBusy === 'seed' ? (
-                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                      ) : (
-                        <Sparkles className="h-4 w-4 shrink-0 text-[#D97706]" />
-                      )}
-                      <span>إدراج منتجات تجريبية (مرة واحدة)</span>
-                    </button>
-
-                    <button
-                      type="button"
                       onClick={() => {
                         downloadSamplePerCategoryExcel(shelfCategories, categoryImages);
                         notify('تم تحميل نموذج Excel تجريبي يضم 6 منتجات (منتج لكل قسم) بروابط صور آمنة.');
@@ -2579,76 +2425,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
               </div>
-
-              {seedConfirmOpen && (
-                <div
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-labelledby="seed-confirm-title"
-                >
-                  <div className="w-full max-w-md rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xl sm:p-6">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFFBEB] text-[#D97706]">
-                          <Sparkles className="h-5 w-5" />
-                        </div>
-                        <h3
-                          id="seed-confirm-title"
-                          className="font-display text-base font-extrabold text-[#1E293B]"
-                        >
-                          تأكيد إدراج منتجات تجريبية (مرة واحدة)
-                        </h3>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setSeedConfirmOpen(false)}
-                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 cursor-pointer"
-                        aria-label="إغلاق"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    <div className="mt-4 space-y-2 rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] p-3.5 text-xs leading-relaxed text-[#1E293B]">
-                      <p className="font-bold">
-                        سيتم إدراج أو تحديث منتج تجريبي واحد فقط لكل قسم موجود حالياً (بحد أقصى 6 منتجات) في قاعدة البيانات.
-                      </p>
-                      <ul className="list-disc space-y-1 pr-4 text-slate-600">
-                        <li>المنتجات تحمل كود <span className="font-mono font-bold text-[#4A1525]">ASG-DEMO-01..06</span> وموسومة كـ (نموذج تجريبي) لتعديلها أو حذفها لاحقاً.</li>
-                        <li>عند الضغط مرة أخرى يتم تحديث نفس الصفوف بدلاً من تكرارها.</li>
-                        <li>تستخدم روابط صور آمنة فقط (بدون base64 أو blob) وبدون أي طلبات وهمية.</li>
-                        <li>بعد الانتهاء يمكنك الضغط على &quot;تحميل ملف Excel المحدّث&quot; لتصديرها كقالب مرجعي.</li>
-                      </ul>
-                    </div>
-
-                    <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setSeedConfirmOpen(false)}
-                        className="min-h-[44px] rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-bold text-[#1E293B] transition hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-                      >
-                        إلغاء
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleSeedSampleProducts()}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#4A1525] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
-                      >
-                        {excelBusy === 'seed' ? (
-                          <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                        ) : (
-                          <CheckCircle2 className="h-4 w-4 shrink-0" />
-                        )}
-                        <span>تأكيد الإدراج في قاعدة البيانات</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
 
               {/* Manual Product Add/Edit Form */}
               <form

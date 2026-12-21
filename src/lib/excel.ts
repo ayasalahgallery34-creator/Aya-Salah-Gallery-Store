@@ -590,7 +590,6 @@ export function buildSampleProductPayloads(
     const overrideUrl = (
       categoryImageOverrides[cat.id] ||
       categoryImageOverrides[cat.slug] ||
-      cat.image_url ||
       ''
     ).trim();
     const primarySafeImg = isSafeMediaUrl(overrideUrl) ? overrideUrl : fallbackImgUrl;
