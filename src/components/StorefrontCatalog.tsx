@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingBag, Scale, Eye, Package, MessageCircle, Lock } from 'lucide-react';
+import { ShoppingBag, Scale, Eye, Package, MessageCircle, Lock, Star, ZoomIn } from 'lucide-react';
 import type { Branch, Category, Offer, Product, ProductVariant, StoreSettings } from '../types';
 import {
   computeEffectivePrice,
@@ -8,6 +8,7 @@ import {
   getProductVariants,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
+import { getDeterministicProductReviews } from '../lib/productReviews';
 import type { ProductSortKey } from '../lib/storeFilters';
 import { BRAND_WHATSAPP_INTL } from '../lib/brand';
 
@@ -243,6 +244,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
             const category = categories.find((c) => c.id === product.category_id);
             const isCompared = compareIds.includes(product.id);
             const outOfStock = Number(product.stock_quantity || 0) <= 0;
+            const reviewsData = getDeterministicProductReviews(product.id, product.name);
 
             return (
               <article
@@ -253,6 +255,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenProduct(product)}
+                  aria-label={`عرض تفاصيل ${product.name}`}
                   className="relative block aspect-[4/3] w-full overflow-hidden bg-[#FAF7F5] border-b border-[#E7DED8] text-right cursor-pointer"
                 >
                   {img ? (
@@ -264,8 +267,11 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       className="h-full w-full object-contain p-3 transition duration-300 group-hover:scale-[1.03]"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center text-[#D6C7BE]">
-                      <Package className="h-10 w-10" />
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-4 text-center text-[#B8A59E]">
+                      <Package className="h-9 w-9" />
+                      <span className="line-clamp-2 text-[11px] font-bold text-[#7A6169]">
+                        {product.name}
+                      </span>
                     </div>
                   )}
 
@@ -280,26 +286,37 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       مميز
                     </span>
                   )}
+
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-2.5 left-2.5 flex h-8 w-8 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#4A1525] shadow-xs transition group-hover:border-[#D97706] group-hover:text-[#D97706]"
+                  >
+                    <ZoomIn className="h-4 w-4" />
+                  </span>
                 </button>
 
                 {/* Info */}
                 <div className="flex flex-1 flex-col p-4">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C474E]">
-                    <span className="truncate font-semibold">{category?.name || 'منتج مميز'}</span>
-                    {product.product_code && (
-                      <span dir="ltr" className="font-mono shrink-0 text-[#7A6169]">
-                        {product.product_code}
+                  {/* Savings pill matching 9999.png (non-green coral/amber tone) */}
+                  {pricing.hasDiscount && pricing.discountAmount > 0 && (
+                    <div className="mb-2 flex items-center justify-start">
+                      <span className="inline-flex items-center rounded-md border border-[#FDBA74] bg-[#FFF7ED] px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-[#EA580C] tabular-nums">
+                        وفّر {formatCurrency(pricing.discountAmount)}
                       </span>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
                   <button
                     type="button"
                     onClick={() => onOpenProduct(product)}
-                    className="mt-1.5 text-right font-display text-sm font-extrabold leading-snug text-[#1F1216] hover:text-[#4A1525] line-clamp-2 cursor-pointer"
+                    className="text-right font-display text-sm font-extrabold leading-snug text-[#1F1216] hover:text-[#4A1525] line-clamp-2 cursor-pointer"
                   >
                     {product.name}
                   </button>
+
+                  <p className="mt-1 truncate text-[11px] font-semibold text-[#7A6169]">
+                    {category?.name || 'منتج مميز'}
+                  </p>
 
                   {variants.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -325,19 +342,23 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                     </div>
                   )}
 
-                  <div className="mt-auto pt-4">
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-mono text-base font-extrabold text-[#4A1525] tabular-nums">
+                  <div className="mt-auto pt-3.5">
+                    {/* Prominent current price + strike-through "قبل الخصم" price matching 9999.png */}
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                      <span className="font-mono text-lg font-extrabold text-[#4A1525] tabular-nums">
                         {formatCurrency(pricing.finalPrice)}
                       </span>
                       {pricing.compareAtPrice && pricing.hasDiscount && (
-                        <span className="font-mono text-xs text-[#7A6169] line-through tabular-nums">
-                          {formatCurrency(pricing.compareAtPrice)}
+                        <span className="inline-flex items-baseline gap-1 text-[11px] text-[#7A6169]">
+                          <span>قبل الخصم:</span>
+                          <span className="font-mono text-xs font-bold text-[#5C474E] line-through decoration-[#E11D48] decoration-2 tabular-nums">
+                            {formatCurrency(pricing.compareAtPrice)}
+                          </span>
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between text-[11px]">
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
                       <span className={outOfStock ? 'font-bold text-[#E11D48]' : 'font-bold text-[#B45309]'}>
                         {outOfStock ? 'غير متوفر' : 'متوفر'}
                       </span>
@@ -380,6 +401,34 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       >
                         <Eye className="h-4 w-4" />
                       </button>
+                    </div>
+
+                    {/* Bottom SKU & Rating row matching 9999.png */}
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#F0E9E4] pt-2.5 text-[11px] text-[#7A6169]">
+                      <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((s) => (
+                            <Star
+                              key={s}
+                              className={`h-3 w-3 ${
+                                s <= Math.round(reviewsData.ratingAverage)
+                                  ? 'fill-[#F59E0B] text-[#F59E0B]'
+                                  : 'text-[#D6C7BE]'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <span className="font-mono font-bold text-[#1F1216] tabular-nums">
+                          {reviewsData.ratingAverage}
+                        </span>
+                        <span className="font-mono text-[10px] tabular-nums">
+                          ({reviewsData.reviewCount})
+                        </span>
+                      </div>
+
+                      <span dir="ltr" className="truncate font-mono text-[10px] text-[#7A6169]">
+                        SKU: {product.product_code || '—'}
+                      </span>
                     </div>
                   </div>
                 </div>

@@ -81,6 +81,7 @@ import {
 } from '../../lib/excel';
 import { ImageUploadField } from './ImageUploadField';
 import { FinancialReportsTab } from './FinancialReportsTab';
+import { uploadImageViaProxy } from '../../lib/imgbb';
 
 interface AdminDashboardProps {
   session: AuthSession;
@@ -325,20 +326,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, [settings, buildSettingsForm, savedBaselineJson, settingsForm]);
 
-  // Shipping controls
+  // Shipping controls (re-synced from Supabase settings on reload/update)
+  const lastPositiveThresholdRef = useRef<number>(
+    Number(settings.free_shipping_threshold) > 0
+      ? Number(settings.free_shipping_threshold)
+      : 15000
+  );
+  const lastFreeEnabledBeforeStopRef = useRef<boolean>(
+    isStoreShippingStopped(settings) ? false : Boolean(settings.free_shipping_enabled)
+  );
   const [shippingThresholdDraft, setShippingThresholdDraft] = useState(
-    String(settings.free_shipping_threshold || 15000)
+    Number(settings.free_shipping_threshold) > 0
+      ? String(settings.free_shipping_threshold)
+      : '15000'
   );
   const [freeShippingEnabledDraft, setFreeShippingEnabledDraft] = useState(
-    Boolean(settings.free_shipping_enabled)
+    isStoreShippingStopped(settings) ? false : Boolean(settings.free_shipping_enabled)
   );
   const [newGovName, setNewGovName] = useState('');
-  const [newGovFee, setNewGovFee] = useState('60');
+  const [newGovFee, setNewGovFee] = useState('70');
+  const [newGovActive, setNewGovActive] = useState(true);
+  const [editingGovId, setEditingGovId] = useState<string | null>(null);
+  const [editingGovDraft, setEditingGovDraft] = useState({
+    name: '',
+    shipping_fee: '0',
+    is_active: true,
+  });
   const [allGovernorates, setAllGovernorates] = useState<Governorate[]>(governorates);
+  const [allGovernoratesLoaded, setAllGovernoratesLoaded] = useState(false);
 
   useEffect(() => {
-    setAllGovernorates(governorates);
-  }, [governorates]);
+    const stoppedNow = isStoreShippingStopped(settings);
+    const threshold = Number(settings.free_shipping_threshold ?? 0);
+    if (!stoppedNow && threshold > 0) {
+      lastPositiveThresholdRef.current = threshold;
+      lastFreeEnabledBeforeStopRef.current = Boolean(settings.free_shipping_enabled);
+      setShippingThresholdDraft(String(threshold));
+      setFreeShippingEnabledDraft(Boolean(settings.free_shipping_enabled));
+    } else if (stoppedNow) {
+      setFreeShippingEnabledDraft(false);
+    }
+  }, [settings.free_shipping_enabled, settings.free_shipping_threshold]);
+
+  useEffect(() => {
+    if (!allGovernoratesLoaded) {
+      setAllGovernorates(governorates);
+    }
+  }, [governorates, allGovernoratesLoaded]);
 
   const [categoryImages, setCategoryImages] = useState<Record<string, string>>(() =>
     extractCategoryImageOverrides(settings)
@@ -432,16 +466,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [branchName, setBranchName] = useState('');
   const [branchCatId, setBranchCatId] = useState(categories[0]?.id || '');
 
-  // Quick Offer draft
-  const [offerDraft, setOfferDraft] = useState({
+  // Promotions / Offers state (matching 99.png, includes inactive offers loaded from Supabase)
+  const toLocalDateTimeInput = (isoOrDate: string | Date | null | undefined): string => {
+    if (!isoOrDate) return '';
+    const ms = typeof isoOrDate === 'string' ? Date.parse(isoOrDate) : isoOrDate.getTime();
+    if (Number.isNaN(ms)) return '';
+    return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  };
+
+  const makeEmptyOfferDraft = () => ({
     title: '',
     description: '',
+    image_url: '',
     discount_type: 'percentage' as 'percentage' | 'fixed_price',
     discount_value: '10',
-    target_type: 'all' as 'all' | 'category' | 'branch' | 'products',
-    target_ids: '',
-    ends_at: '',
+    target_type: 'category' as 'all' | 'category' | 'branch' | 'products',
+    target_ids: [] as string[],
+    starts_at: toLocalDateTimeInput(new Date()),
+    ends_at: toLocalDateTimeInput(new Date(Date.now() + 7 * 86400000)),
+    is_active: true,
   });
+
+  const [adminOffers, setAdminOffers] = useState<Offer[]>(offers);
+  const [adminOffersLoaded, setAdminOffersLoaded] = useState(false);
+  const [editingOfferId, setEditingOfferId] = useState<string | null>(null);
+  const [offerDraft, setOfferDraft] = useState(() => makeEmptyOfferDraft());
+  const [offerScopeSearch, setOfferScopeSearch] = useState('');
+  const [offerUploadingImg, setOfferUploadingImg] = useState(false);
+  const [offerImgError, setOfferImgError] = useState<string | null>(null);
+  const offerFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const liveOffers = adminOffersLoaded ? adminOffers : offers;
+
+  const offerImageOverrides = useMemo(() => {
+    const pm = (settings.payment_methods || {}) as Record<string, unknown>;
+    const raw = pm.__offer_images__;
+    if (!raw || typeof raw !== 'object') return {} as Record<string, string>;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string' && isSafeMediaUrl(v)) {
+        out[k] = v.trim();
+      }
+    }
+    return out;
+  }, [settings.payment_methods]);
+
+  const offerScopeItems = useMemo(() => {
+    const q = normalizeArabicText(offerScopeSearch);
+    if (offerDraft.target_type === 'category') {
+      const base = shelfCategories.map((c) => ({
+        id: c.id,
+        label: c.name,
+        meta: '',
+      }));
+      return q ? base.filter((it) => normalizeArabicText(it.label).includes(q)) : base;
+    }
+    if (offerDraft.target_type === 'branch') {
+      const base = branches.map((b) => ({
+        id: b.id,
+        label: b.name,
+        meta:
+          categories.find((c) => c.id === b.category_id)?.name ||
+          shelfCategories.find((c) => c.id === b.category_id)?.name ||
+          '',
+      }));
+      return q
+        ? base.filter((it) => normalizeArabicText(`${it.label} ${it.meta}`).includes(q))
+        : base;
+    }
+    if (offerDraft.target_type === 'products') {
+      const base = liveProducts.map((p) => ({
+        id: p.id,
+        label: p.name,
+        meta: p.product_code ? `${p.product_code} · ${formatCurrency(p.sale_price)}` : formatCurrency(p.sale_price),
+      }));
+      return q
+        ? base.filter((it) => normalizeArabicText(`${it.label} ${it.meta}`).includes(q))
+        : base;
+    }
+    return [] as { id: string; label: string; meta: string }[];
+  }, [offerDraft.target_type, offerScopeSearch, shelfCategories, branches, categories, liveProducts]);
 
   // Top Promo Countdown Banner draft (stored in existing store_settings.payment_methods.__promo_banner__)
   const [promoBannerDraft, setPromoBannerDraft] = useState(() => {
@@ -520,7 +624,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [adminProducts, adminProductsLoaded, products]);
 
   const loadAdminTables = useCallback(async () => {
-    const [ordRes, expRes, logRes, stfRes, govRes, prodRes, costRes] = await Promise.all([
+    const [ordRes, expRes, logRes, stfRes, govRes, prodRes, costRes, offRes] = await Promise.all([
       can('orders') || can('reports')
         ? supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(200)
         : Promise.resolve({ data: [] }),
@@ -536,14 +640,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             .select('id, full_name, phone, role, permissions, is_active, created_at, last_login_at')
         : Promise.resolve({ data: [] }),
       can('shipping')
-        ? supabase.from('governorates').select('*').order('sort_order', { ascending: true })
-        : Promise.resolve({ data: [] }),
+        ? supabase
+            .from('governorates')
+            .select('id, name, shipping_fee, is_active, sort_order')
+            .order('sort_order', { ascending: true })
+        : Promise.resolve({ data: null }),
       can('products') || can('reports')
         ? supabase.from('products').select('*').order('created_at', { ascending: false })
         : Promise.resolve({ data: null, error: null }),
       can('products') || can('reports')
         ? supabase.from('product_costs').select('product_id, cost_price')
         : Promise.resolve({ data: null, error: null }),
+      can('offers')
+        ? supabase
+            .from('offers')
+            .select(
+              'id, title, description, discount_type, discount_value, target_type, target_ids, starts_at, ends_at, is_active, created_at'
+            )
+            .order('created_at', { ascending: false })
+        : Promise.resolve({ data: null }),
     ]);
 
     const loadedOrders = (ordRes.data || []) as Order[];
@@ -573,8 +688,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setExpenses((expRes.data || []) as Expense[]);
     setLogs((logRes.data || []) as ActivityLog[]);
     setStaffList((stfRes.data || []) as StaffMember[]);
-    if ((govRes.data || []).length > 0) {
+    if (Array.isArray(govRes.data)) {
       setAllGovernorates(govRes.data as Governorate[]);
+      setAllGovernoratesLoaded(true);
     }
     if (Array.isArray(prodRes.data)) {
       setAdminProducts(prodRes.data as Product[]);
@@ -588,6 +704,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }
       }
       setProductCostsMap(costs);
+    }
+    if (Array.isArray(offRes.data)) {
+      setAdminOffers(offRes.data as Offer[]);
+      setAdminOffersLoaded(true);
     }
   }, [can]);
 
@@ -705,32 +825,65 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleToggleStoreShipping = async (stopShipping: boolean) => {
     setBusy(true);
     try {
-      const nextEnabled = stopShipping ? true : freeShippingEnabledDraft;
-      const nextThreshold = stopShipping
-        ? 0
-        : Math.max(1, Number(shippingThresholdDraft) || 15000);
+      let nextEnabled: boolean;
+      let nextThreshold: number;
 
-      const { error } = await supabase
+      if (stopShipping) {
+        // Remember current positive threshold & preference so re-enabling restores them cleanly
+        if (!isStoreShippingStopped(settings)) {
+          const currentThreshold = Number(settings.free_shipping_threshold ?? 0);
+          if (currentThreshold > 0) {
+            lastPositiveThresholdRef.current = currentThreshold;
+          }
+          lastFreeEnabledBeforeStopRef.current = Boolean(settings.free_shipping_enabled);
+        }
+        nextEnabled = true;
+        nextThreshold = 0;
+      } else {
+        const parsedDraft = Number(shippingThresholdDraft);
+        nextThreshold =
+          Number.isFinite(parsedDraft) && parsedDraft > 0
+            ? parsedDraft
+            : Math.max(1, lastPositiveThresholdRef.current || 15000);
+        nextEnabled = lastFreeEnabledBeforeStopRef.current;
+      }
+
+      const { data: savedRow, error } = await supabase
         .from('store_settings')
         .update({
           free_shipping_enabled: nextEnabled,
           free_shipping_threshold: nextThreshold,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', 1);
+        .eq('id', 1)
+        .select('id, free_shipping_enabled, free_shipping_threshold')
+        .single();
 
       if (error) throw error;
+      if (!savedRow) {
+        throw new Error('لم يتم تأكيد تحديث حالة الشحن من قاعدة البيانات');
+      }
 
-      setFreeShippingEnabledDraft(nextEnabled);
-      setShippingThresholdDraft(String(nextThreshold));
+      const persistedEnabled = Boolean(savedRow.free_shipping_enabled);
+      const persistedThreshold = Number(savedRow.free_shipping_threshold ?? 0);
+
+      setFreeShippingEnabledDraft(stopShipping ? false : persistedEnabled);
+      if (persistedThreshold > 0) {
+        setShippingThresholdDraft(String(persistedThreshold));
+        lastPositiveThresholdRef.current = persistedThreshold;
+      }
       setSettingsForm((prev) => ({
         ...prev,
-        free_shipping_enabled: nextEnabled,
-        free_shipping_threshold: nextThreshold,
+        free_shipping_enabled: persistedEnabled,
+        free_shipping_threshold: persistedThreshold,
       }));
       broadcastCatalogInvalidation();
       await onRefreshCatalog();
-      notify(stopShipping ? 'تم إيقاف الشحن على مستوى المتجر فوراً.' : 'تم تفعيل الشحن على مستوى المتجر.');
+      notify(
+        stopShipping
+          ? 'تم إيقاف حساب الشحن على المتجر بالكامل وحفظه في قاعدة البيانات (الشحن = 0 في السلة والفاتورة).'
+          : 'تم إعادة تفعيل حساب الشحن على المتجر وحفظه في قاعدة البيانات.'
+      );
     } catch (err) {
       notify(`تعذر تحديث حالة الشحن: ${(err as Error).message}`);
     } finally {
@@ -739,26 +892,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleSaveShippingThreshold = async () => {
+    if (isStoreShippingStopped(settings)) {
+      notify('أعد تفعيل حساب الشحن على المتجر أولاً لإدارة حد الشحن المجاني.');
+      return;
+    }
+    const thresholdVal = Number(shippingThresholdDraft);
+    if (freeShippingEnabledDraft && (!Number.isFinite(thresholdVal) || thresholdVal <= 0)) {
+      notify('يرجى إدخال حد أدنى أكبر من 0 ج.م للشحن المجاني التلقائي.');
+      return;
+    }
+    const safeThreshold =
+      Number.isFinite(thresholdVal) && thresholdVal > 0
+        ? thresholdVal
+        : Math.max(1, lastPositiveThresholdRef.current || 15000);
+
     setBusy(true);
     try {
-      const thresholdVal = Math.max(0, Number(shippingThresholdDraft) || 0);
-      const { error } = await supabase
+      const { data: savedRow, error } = await supabase
         .from('store_settings')
         .update({
           free_shipping_enabled: freeShippingEnabledDraft,
-          free_shipping_threshold: thresholdVal,
+          free_shipping_threshold: safeThreshold,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', 1);
+        .eq('id', 1)
+        .select('id, free_shipping_enabled, free_shipping_threshold')
+        .single();
       if (error) throw error;
+      if (!savedRow) throw new Error('لم يتم تأكيد الحفظ من قاعدة البيانات');
+
+      const persistedEnabled = Boolean(savedRow.free_shipping_enabled);
+      const persistedThreshold = Number(savedRow.free_shipping_threshold ?? safeThreshold);
+
+      lastFreeEnabledBeforeStopRef.current = persistedEnabled;
+      if (persistedThreshold > 0) lastPositiveThresholdRef.current = persistedThreshold;
+      setFreeShippingEnabledDraft(persistedEnabled);
+      setShippingThresholdDraft(String(persistedThreshold));
       setSettingsForm((prev) => ({
         ...prev,
-        free_shipping_enabled: freeShippingEnabledDraft,
-        free_shipping_threshold: thresholdVal,
+        free_shipping_enabled: persistedEnabled,
+        free_shipping_threshold: persistedThreshold,
       }));
       broadcastCatalogInvalidation();
       await onRefreshCatalog();
-      notify('تم حفظ إعدادات الشحن المجاني.');
+      notify('تم حفظ إعدادات الشحن المجاني بنجاح.');
     } catch (err) {
       notify(`تعذر الحفظ: ${(err as Error).message}`);
     } finally {
@@ -1300,36 +1477,218 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     notify('تم إضافة الفرع.');
   };
 
+  const handleOfferImageUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setOfferImgError(null);
+    setOfferUploadingImg(true);
+    try {
+      const url = await uploadImageViaProxy(file, session.token);
+      if (!isSafeMediaUrl(url)) {
+        throw new Error('تم رفض رابط الصورة (لا يُسمح بـ base64 أو blob).');
+      }
+      setOfferDraft((prev) => ({ ...prev, image_url: url }));
+      notify('تم رفع صورة العرض عبر ImgBB بنجاح.');
+    } catch (err) {
+      setOfferImgError((err as Error).message || 'تعذر رفع الصورة');
+    } finally {
+      setOfferUploadingImg(false);
+      if (offerFileInputRef.current) offerFileInputRef.current.value = '';
+    }
+  };
+
+  const handleToggleOfferTargetId = (id: string) => {
+    setOfferDraft((prev) => {
+      const exists = prev.target_ids.includes(id);
+      return {
+        ...prev,
+        target_ids: exists
+          ? prev.target_ids.filter((x) => x !== id)
+          : [...prev.target_ids, id],
+      };
+    });
+  };
+
+  const handleSelectVisibleOfferTargets = () => {
+    const visibleIds = offerScopeItems.map((it) => it.id);
+    if (visibleIds.length === 0) return;
+    setOfferDraft((prev) => {
+      const allSelected = visibleIds.every((id) => prev.target_ids.includes(id));
+      if (allSelected) {
+        return {
+          ...prev,
+          target_ids: prev.target_ids.filter((id) => !visibleIds.includes(id)),
+        };
+      }
+      const merged = Array.from(new Set([...prev.target_ids, ...visibleIds]));
+      return { ...prev, target_ids: merged };
+    });
+  };
+
+  const handleStartEditOffer = (o: Offer) => {
+    let parsedTargets: string[] = [];
+    if (Array.isArray(o.target_ids)) {
+      parsedTargets = o.target_ids.map(String).filter(Boolean);
+    } else if (typeof o.target_ids === 'string' && o.target_ids.trim()) {
+      try {
+        const arr = JSON.parse(o.target_ids);
+        if (Array.isArray(arr)) parsedTargets = arr.map(String).filter(Boolean);
+      } catch {
+        parsedTargets = o.target_ids
+          .split(/[,\n]+/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+      }
+    }
+    setEditingOfferId(o.id);
+    setOfferScopeSearch('');
+    setOfferImgError(null);
+    setOfferDraft({
+      title: o.title || '',
+      description: o.description || '',
+      image_url: offerImageOverrides[o.id] || '',
+      discount_type: o.discount_type === 'fixed_price' ? 'fixed_price' : 'percentage',
+      discount_value: String(o.discount_value ?? 10),
+      target_type:
+        o.target_type === 'branch' || o.target_type === 'products' || o.target_type === 'category'
+          ? o.target_type
+          : 'category',
+      target_ids: parsedTargets,
+      starts_at: toLocalDateTimeInput(o.starts_at),
+      ends_at: toLocalDateTimeInput(o.ends_at),
+      is_active: Boolean(o.is_active),
+    });
+  };
+
   const handleAddOffer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!offerDraft.title.trim()) return;
-    const targetIds = offerDraft.target_ids
-      .split(/[\n,]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-    const { error } = await supabase.from('offers').insert({
-      title: offerDraft.title.trim(),
-      description: offerDraft.description.trim() || null,
-      discount_type: offerDraft.discount_type,
-      discount_value: Number(offerDraft.discount_value) || 0,
-      target_type: offerDraft.target_type,
-      target_ids: targetIds,
-      ends_at: offerDraft.ends_at ? new Date(offerDraft.ends_at).toISOString() : null,
-      is_active: true,
-    });
-    if (error) return notify(error.message);
-    setOfferDraft({
-      title: '',
-      description: '',
-      discount_type: 'percentage',
-      discount_value: '10',
-      target_type: 'all',
-      target_ids: '',
-      ends_at: '',
-    });
-    broadcastCatalogInvalidation();
-    await onRefreshCatalog();
-    notify('تم إضافة العرض.');
+    if (!offerDraft.title.trim()) {
+      notify('يرجى إدخال عنوان العرض.');
+      return;
+    }
+    const cleanImgUrl = offerDraft.image_url.trim();
+    if (cleanImgUrl && !isSafeMediaUrl(cleanImgUrl)) {
+      setOfferImgError('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع ImgBB أو رابط https خارجي.');
+      return;
+    }
+    if (offerDraft.target_type !== 'all' && offerDraft.target_ids.length === 0) {
+      notify('يرجى تحديد عنصر واحد على الأقل ضمن نطاق التطبيق.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const payload = {
+        title: offerDraft.title.trim(),
+        description: offerDraft.description.trim() || null,
+        discount_type: offerDraft.discount_type,
+        discount_value: Number(offerDraft.discount_value) || 0,
+        target_type: offerDraft.target_type,
+        target_ids: offerDraft.target_ids,
+        starts_at: offerDraft.starts_at ? new Date(offerDraft.starts_at).toISOString() : null,
+        ends_at: offerDraft.ends_at ? new Date(offerDraft.ends_at).toISOString() : null,
+        is_active: Boolean(offerDraft.is_active),
+      };
+
+      let savedOfferId = editingOfferId || '';
+      if (editingOfferId) {
+        const { error } = await supabase.from('offers').update(payload).eq('id', editingOfferId);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase
+          .from('offers')
+          .insert(payload)
+          .select('id')
+          .single();
+        if (error) throw error;
+        savedOfferId = String(data?.id || '');
+      }
+
+      // Persist optional promo card image inside existing store_settings.payment_methods.__offer_images__ (zero schema changes)
+      if (savedOfferId) {
+        const prevImg = offerImageOverrides[savedOfferId] || '';
+        if (prevImg !== cleanImgUrl) {
+          const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+          const nextMap = { ...offerImageOverrides };
+          if (cleanImgUrl) nextMap[savedOfferId] = cleanImgUrl;
+          else delete nextMap[savedOfferId];
+          await supabase
+            .from('store_settings')
+            .update({
+              payment_methods: {
+                ...existingPm,
+                __offer_images__: nextMap,
+              },
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', 1);
+        }
+      }
+
+      const wasEdit = Boolean(editingOfferId);
+      setEditingOfferId(null);
+      setOfferScopeSearch('');
+      setOfferImgError(null);
+      setOfferDraft(makeEmptyOfferDraft());
+      broadcastCatalogInvalidation();
+      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      notify(wasEdit ? 'تم حفظ تعديلات العرض ونشرها.' : 'تم حفظ ونشر العرض بنجاح.');
+    } catch (err) {
+      notify(`تعذر حفظ العرض: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleOfferActive = async (o: Offer) => {
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from('offers')
+        .update({ is_active: !o.is_active })
+        .eq('id', o.id);
+      if (error) throw error;
+      broadcastCatalogInvalidation();
+      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      notify(!o.is_active ? 'تم تشغيل العرض.' : 'تم إيقاف العرض مؤقتاً.');
+    } catch (err) {
+      notify(`تعذر تحديث حالة العرض: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteOffer = async (o: Offer) => {
+    setBusy(true);
+    try {
+      const { error } = await supabase.from('offers').delete().eq('id', o.id);
+      if (error) throw error;
+      if (offerImageOverrides[o.id]) {
+        const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+        const nextMap = { ...offerImageOverrides };
+        delete nextMap[o.id];
+        await supabase
+          .from('store_settings')
+          .update({
+            payment_methods: {
+              ...existingPm,
+              __offer_images__: nextMap,
+            },
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', 1);
+      }
+      if (editingOfferId === o.id) {
+        setEditingOfferId(null);
+        setOfferDraft(makeEmptyOfferDraft());
+      }
+      broadcastCatalogInvalidation();
+      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      notify('تم حذف العرض.');
+    } catch (err) {
+      notify(`تعذر حذف العرض: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSavePromoBanner = async (e: React.FormEvent) => {
@@ -1393,50 +1752,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleAddGov = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newGovName.trim()) return;
-    const { error } = await supabase.from('governorates').insert({
-      name: newGovName.trim(),
-      shipping_fee: Math.max(0, Number(newGovFee) || 0),
-      is_active: true,
-      sort_order: allGovernorates.length + 1,
+    setBusy(true);
+    try {
+      const { error } = await supabase.from('governorates').insert({
+        name: newGovName.trim(),
+        shipping_fee: Math.max(0, Number(newGovFee) || 0),
+        is_active: newGovActive,
+        sort_order: allGovernorates.length + 1,
+      });
+      if (error) throw error;
+      setNewGovName('');
+      setNewGovFee('70');
+      setNewGovActive(true);
+      broadcastCatalogInvalidation();
+      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      notify('تم إضافة المحافظة بنجاح.');
+    } catch (err) {
+      notify(`تعذر إضافة المحافظة: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartEditGov = (gov: Governorate) => {
+    setEditingGovId(gov.id);
+    setEditingGovDraft({
+      name: gov.name,
+      shipping_fee: String(gov.shipping_fee ?? 0),
+      is_active: Boolean(gov.is_active),
     });
-    if (error) return notify(error.message);
-    setNewGovName('');
-    broadcastCatalogInvalidation();
-    await onRefreshCatalog();
-    await loadAdminTables();
-    notify('تم إضافة المحافظة بنجاح.');
   };
 
-  const handleUpdateGovFee = async (gov: Governorate, fee: number) => {
-    const { error } = await supabase
-      .from('governorates')
-      .update({ shipping_fee: Math.max(0, fee) })
-      .eq('id', gov.id);
-    if (error) return notify(error.message);
-    broadcastCatalogInvalidation();
-    await onRefreshCatalog();
-    await loadAdminTables();
-    notify(`تم تحديث شحن ${gov.name}.`);
-  };
-
-  const handleToggleGovActive = async (gov: Governorate) => {
-    const { error } = await supabase
-      .from('governorates')
-      .update({ is_active: !gov.is_active })
-      .eq('id', gov.id);
-    if (error) return notify(error.message);
-    broadcastCatalogInvalidation();
-    await onRefreshCatalog();
-    await loadAdminTables();
+  const handleSaveGovEdit = async (govId: string) => {
+    if (!editingGovDraft.name.trim()) {
+      notify('اسم المحافظة مطلوب.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from('governorates')
+        .update({
+          name: editingGovDraft.name.trim(),
+          shipping_fee: Math.max(0, Number(editingGovDraft.shipping_fee) || 0),
+          is_active: editingGovDraft.is_active,
+        })
+        .eq('id', govId);
+      if (error) throw error;
+      setEditingGovId(null);
+      broadcastCatalogInvalidation();
+      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      notify('تم حفظ تعديلات المحافظة.');
+    } catch (err) {
+      notify(`تعذر تعديل المحافظة: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleDeleteGov = async (gov: Governorate) => {
-    const { error } = await supabase.from('governorates').delete().eq('id', gov.id);
-    if (error) return notify(error.message);
-    broadcastCatalogInvalidation();
-    await onRefreshCatalog();
-    await loadAdminTables();
-    notify(`تم حذف ${gov.name}.`);
+    setBusy(true);
+    try {
+      const { error } = await supabase.from('governorates').delete().eq('id', gov.id);
+      if (error) throw error;
+      if (editingGovId === gov.id) setEditingGovId(null);
+      broadcastCatalogInvalidation();
+      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      notify(`تم حذف ${gov.name}.`);
+    } catch (err) {
+      notify(`تعذر حذف المحافظة: ${(err as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleMarkAllLogsRead = async () => {
@@ -2802,227 +3189,713 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </form>
 
-              <form onSubmit={handleAddOffer} className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#4A1525]">
-                  إضافة عرض ترويجي
-                </h2>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <input required value={offerDraft.title} onChange={(e) => setOfferDraft({ ...offerDraft, title: e.target.value })} placeholder="عنوان العرض *" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm" />
-                  <input value={offerDraft.description} onChange={(e) => setOfferDraft({ ...offerDraft, description: e.target.value })} placeholder="وصف مختصر للعرض" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm" />
-                  <select value={offerDraft.discount_type} onChange={(e) => setOfferDraft({ ...offerDraft, discount_type: e.target.value as 'percentage' | 'fixed_price' })} className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm">
-                    <option value="percentage">نسبة خصم (%)</option>
-                    <option value="fixed_price">سعر ثابت (ج.م)</option>
-                  </select>
-                  <input required type="number" value={offerDraft.discount_value} onChange={(e) => setOfferDraft({ ...offerDraft, discount_value: e.target.value })} placeholder="القيمة" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm font-mono" />
-                  <select value={offerDraft.target_type} onChange={(e) => setOfferDraft({ ...offerDraft, target_type: e.target.value as 'all' | 'category' | 'branch' | 'products' })} className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm">
-                    <option value="all">جميع المنتجات</option>
-                    <option value="category">قسم محدد</option>
-                    <option value="branch">فرع محدد</option>
-                    <option value="products">منتجات محددة</option>
-                  </select>
-                  <input value={offerDraft.target_ids} onChange={(e) => setOfferDraft({ ...offerDraft, target_ids: e.target.value })} placeholder="معرّفات/أسماء (مفصولة بفاصلة)" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm" />
-                  <input type="datetime-local" value={offerDraft.ends_at} onChange={(e) => setOfferDraft({ ...offerDraft, ends_at: e.target.value })} className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-xs" />
-                </div>
-                <button type="submit" className="rounded-xl bg-[#4A1525] px-5 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#6B1D34]">
-                  حفظ العرض
-                </button>
-              </form>
-
-              <div className="space-y-2">
-                {offers.map((o) => (
-                  <div key={o.id} className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-sm">
-                    <div>
-                      <p className="font-bold">{o.title}</p>
-                      <p className="text-xs text-slate-500">
-                        {o.discount_type === 'percentage' ? `خصم ${o.discount_value}%` : `سعر ثابت ${formatCurrency(o.discount_value)}`} · {o.target_type}
-                      </p>
-                    </div>
+              {/* Create / Edit Promo Card Offer (Matching 99.png) */}
+              <form
+                onSubmit={handleAddOffer}
+                className="box-border min-w-0 space-y-4 rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-base font-extrabold text-[#1E3A8A]">
+                    {editingOfferId ? 'تعديل عرض / كارت ترويجي' : 'إنشاء عرض / كارت ترويجي جديد'}
+                  </h2>
+                  {editingOfferId && (
                     <button
                       type="button"
-                      onClick={async () => {
-                        await supabase.from('offers').delete().eq('id', o.id);
-                        broadcastCatalogInvalidation();
-                        await onRefreshCatalog();
+                      onClick={() => {
+                        setEditingOfferId(null);
+                        setOfferScopeSearch('');
+                        setOfferImgError(null);
+                        setOfferDraft(makeEmptyOfferDraft());
                       }}
-                      className="text-red-600 cursor-pointer"
+                      className="rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-1.5 text-xs font-bold text-[#1E293B] hover:bg-[#F1F5F9] cursor-pointer"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      إلغاء التعديل
                     </button>
+                  )}
+                </div>
+
+                {/* Row 1: Title & Short Description */}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="min-w-0 space-y-1">
+                    <label className="block text-xs font-bold text-[#1E293B]">
+                      عنوان العرض <span className="text-[#E11D48]">*</span>
+                    </label>
+                    <input
+                      required
+                      value={offerDraft.title}
+                      onChange={(e) => setOfferDraft({ ...offerDraft, title: e.target.value })}
+                      placeholder="مثال: خصم خاص على أجهزة المطبخ"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                    />
                   </div>
-                ))}
+                  <div className="min-w-0 space-y-1">
+                    <label className="block text-xs font-bold text-[#1E293B]">
+                      وصف قصير (اختياري)
+                    </label>
+                    <input
+                      value={offerDraft.description}
+                      onChange={(e) => setOfferDraft({ ...offerDraft, description: e.target.value })}
+                      placeholder="وصف مختصر يظهر مع العرض"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                    />
+                  </div>
+                </div>
+
+                {/* Row 2: Promo Card Image + Discount Type + Discount Value */}
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                  <div className="min-w-0 space-y-1 lg:col-span-6">
+                    <label className="block text-xs font-bold text-[#1E293B]">
+                      صورة الكارت الترويجي (اختياري — يُنشر الكارت بدون صورة عند تركه فارغاً)
+                    </label>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={offerDraft.image_url}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val.startsWith('data:') || val.startsWith('blob:')) {
+                            setOfferImgError('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع ImgBB أو رابط https.');
+                            return;
+                          }
+                          setOfferImgError(null);
+                          setOfferDraft({ ...offerDraft, image_url: val });
+                        }}
+                        placeholder="https://... (اختياري)"
+                        className="box-border min-h-[44px] flex-1 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-left text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      />
+                      <input
+                        ref={offerFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handleOfferImageUpload(e.target.files?.[0])}
+                      />
+                      <button
+                        type="button"
+                        disabled={offerUploadingImg}
+                        onClick={() => offerFileInputRef.current?.click()}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60 cursor-pointer"
+                      >
+                        {offerUploadingImg ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Upload className="h-4 w-4" />
+                        )}
+                        <span>{offerUploadingImg ? 'جاري الرفع...' : 'رفع صورة'}</span>
+                      </button>
+                      {offerDraft.image_url && (
+                        <button
+                          type="button"
+                          onClick={() => setOfferDraft({ ...offerDraft, image_url: '' })}
+                          aria-label="مسح صورة العرض"
+                          className="inline-flex min-h-[44px] w-11 shrink-0 items-center justify-center rounded-xl border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6] cursor-pointer"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                    {offerImgError && (
+                      <p className="text-[11px] font-semibold text-[#E11D48]">{offerImgError}</p>
+                    )}
+                    {offerDraft.image_url && isSafeMediaUrl(offerDraft.image_url) && (
+                      <div className="mt-2 h-16 w-28 overflow-hidden rounded-lg border border-[#CBD5E1] bg-[#F8FAFC]">
+                        <img
+                          src={offerDraft.image_url}
+                          alt="معاينة صورة العرض"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain p-1"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 space-y-1 lg:col-span-3">
+                    <label className="block text-xs font-bold text-[#1E293B]">نوع الخصم</label>
+                    <select
+                      value={offerDraft.discount_type}
+                      onChange={(e) =>
+                        setOfferDraft({
+                          ...offerDraft,
+                          discount_type: e.target.value as 'percentage' | 'fixed_price',
+                        })
+                      }
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none cursor-pointer"
+                    >
+                      <option value="percentage">نسبة مئوية (%)</option>
+                      <option value="fixed_price">سعر ثابت (ج.م)</option>
+                    </select>
+                  </div>
+
+                  <div className="min-w-0 space-y-1 lg:col-span-3">
+                    <label className="block text-xs font-bold text-[#1E293B]">
+                      {offerDraft.discount_type === 'percentage' ? 'نسبة الخصم %' : 'السعر الثابت (ج.م)'}
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={offerDraft.discount_value}
+                      onChange={(e) =>
+                        setOfferDraft({ ...offerDraft, discount_value: e.target.value })
+                      }
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-sm font-bold text-[#1E3A8A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Row 3: Start & End Datetimes */}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="min-w-0 space-y-1">
+                    <label className="block text-xs font-bold text-[#1E293B]">
+                      تاريخ ووقت البداية
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={offerDraft.starts_at}
+                      onChange={(e) => setOfferDraft({ ...offerDraft, starts_at: e.target.value })}
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <label className="block text-xs font-bold text-[#1E293B]">
+                      تاريخ ووقت الانتهاء
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={offerDraft.ends_at}
+                      onChange={(e) => setOfferDraft({ ...offerDraft, ends_at: e.target.value })}
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Row 4: Scope Targeting ("نطاق التطبيق") */}
+                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[#1E293B]">نطاق التطبيق</span>
+                    <span className="rounded-lg border border-[#CBD5E1] bg-[#F1F5F9] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#1E3A8A] tabular-nums">
+                      المختار: {offerDraft.target_ids.length}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        { id: 'category', label: 'أقسام كاملة' },
+                        { id: 'branch', label: 'فروع محددة' },
+                        { id: 'products', label: 'منتجات محددة' },
+                      ] as const
+                    ).map((mode) => {
+                      const active = offerDraft.target_type === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => {
+                            setOfferDraft({
+                              ...offerDraft,
+                              target_type: mode.id,
+                              target_ids: [],
+                            });
+                            setOfferScopeSearch('');
+                          }}
+                          className={`min-h-[40px] rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                            active
+                              ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-xs'
+                              : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:border-[#0284C7]'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Checklist Container matching 99.png */}
+                  <div className="space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <div className="relative flex-1 min-w-0">
+                        <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                          value={offerScopeSearch}
+                          onChange={(e) => setOfferScopeSearch(e.target.value)}
+                          placeholder={
+                            offerDraft.target_type === 'category'
+                              ? 'ابحث عن قسم...'
+                              : offerDraft.target_type === 'branch'
+                              ? 'ابحث عن فرع...'
+                              : 'ابحث عن منتج أو كود...'
+                          }
+                          className="box-border min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white pr-9 pl-3 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSelectVisibleOfferTargets}
+                        className="min-h-[42px] shrink-0 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-bold text-[#1E293B] hover:border-[#0284C7] hover:text-[#1D4ED8] cursor-pointer"
+                      >
+                        تحديد الظاهر ({offerScopeItems.length})
+                      </button>
+                    </div>
+
+                    {offerScopeItems.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-slate-500">
+                        لا توجد عناصر مطابقة للبحث ضمن هذا النطاق.
+                      </p>
+                    ) : (
+                      <div className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+                        {offerScopeItems.map((it) => {
+                          const checked = offerDraft.target_ids.includes(it.id);
+                          return (
+                            <label
+                              key={it.id}
+                              className={`flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                                checked
+                                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
+                                  : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:border-[#0284C7]'
+                              }`}
+                            >
+                              <span className="min-w-0 truncate">
+                                {it.label}
+                                {it.meta && (
+                                  <span className="mr-1.5 font-mono text-[10px] font-normal text-slate-500">
+                                    ({it.meta})
+                                  </span>
+                                )}
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleOfferTargetId(it.id)}
+                                className="h-4 w-4 shrink-0 accent-[#2563EB]"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Bottom Row: Toggle & Submit */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+                  <label className="inline-flex min-h-[44px] items-center gap-2 text-xs font-bold text-[#1E293B] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={offerDraft.is_active}
+                      onChange={(e) =>
+                        setOfferDraft({ ...offerDraft, is_active: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[#2563EB]"
+                    />
+                    <span>تشغيل العرض</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#2563EB] px-6 py-2.5 text-sm font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
+                  >
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    <span>{editingOfferId ? 'حفظ تعديلات العرض' : 'حفظ ونشر العرض'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Saved Offers List (including paused offers) */}
+              <div className="space-y-2.5">
+                {liveOffers.length === 0 ? (
+                  <div className="rounded-2xl border border-[#CBD5E1] bg-white p-8 text-center text-xs text-slate-500">
+                    لا توجد عروض ترويجية مسجلة حالياً.
+                  </div>
+                ) : (
+                  liveOffers.map((o) => {
+                    const img = offerImageOverrides[o.id];
+                    const scopeLabel =
+                      o.target_type === 'category'
+                        ? 'أقسام كاملة'
+                        : o.target_type === 'branch'
+                        ? 'فروع محددة'
+                        : o.target_type === 'products'
+                        ? 'منتجات محددة'
+                        : 'جميع المنتجات';
+                    const targetCount = Array.isArray(o.target_ids)
+                      ? o.target_ids.length
+                      : typeof o.target_ids === 'string' && o.target_ids.trim()
+                      ? o.target_ids.split(',').filter(Boolean).length
+                      : 0;
+
+                    return (
+                      <div
+                        key={o.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#CBD5E1] bg-white px-4 py-3 text-sm shadow-xs"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {img && (
+                            <img
+                              src={img}
+                              alt={o.title}
+                              referrerPolicy="no-referrer"
+                              className="h-12 w-16 shrink-0 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] object-contain p-0.5"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-bold text-[#0F172A] truncate">{o.title}</p>
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                  o.is_active
+                                    ? 'bg-[#2563EB]/12 text-[#1D4ED8]'
+                                    : 'bg-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {o.is_active ? 'نشط' : 'متوقف'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              {o.discount_type === 'percentage'
+                                ? `خصم ${o.discount_value}%`
+                                : `سعر ثابت ${formatCurrency(o.discount_value)}`}{' '}
+                              · {scopeLabel}
+                              {o.target_type !== 'all' ? ` (${targetCount})` : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleOfferActive(o)}
+                            className={`rounded-lg border px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
+                              o.is_active
+                                ? 'border-[#F59E0B]/50 bg-[#FFFBEB] text-[#B45309]'
+                                : 'border-[#DBEAFE] bg-[#F0F9FF] text-[#1D4ED8]'
+                            }`}
+                          >
+                            {o.is_active ? 'إيقاف' : 'تشغيل'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditOffer(o)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#1E293B] hover:border-[#0284C7] cursor-pointer"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>تعديل</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteOffer(o)}
+                            aria-label="حذف العرض"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6] cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
 
-          {/* ITEM 4: SHIPPING & GOVERNORATES */}
+          {/* ITEM 4: SHIPPING & GOVERNORATES (Matching 999.png) */}
           {activeTab === 'shipping' && (
-            <div className="space-y-5">
-              {/* Top Store-Wide Shipping Toggle Card */}
-              <div
-                className={`rounded-2xl border p-5 shadow-xs ${
-                  shippingStopped
-                    ? 'border-red-200 bg-red-50'
-                    : 'border-[#DBEAFE] bg-[#F0F9FF]'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-base font-extrabold text-[#1E293B]">
-                        حالة الشحن على مستوى المتجر
+            <div className="box-border min-w-0 space-y-5">
+              {/* Card 1: Store-Wide Shipping Status Card */}
+              <div className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Truck className="h-5 w-5 shrink-0 text-[#1E3A8A]" />
+                      <h2 className="font-display text-base font-extrabold text-[#0F172A] sm:text-lg">
+                        حالة حساب الشحن على المتجر بالكامل
                       </h2>
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-xs font-bold ${
-                          shippingStopped
-                            ? 'bg-[#E11D48] text-white'
-                            : 'bg-[#2563EB] text-white'
-                        }`}
-                      >
-                        {shippingStopped ? (
-                          <>
-                            <Lock className="h-3 w-3" />
-                            <span>الشحن موقوف</span>
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="h-3 w-3" />
-                            <span>الشحن نشط</span>
-                          </>
-                        )}
-                      </span>
                     </div>
-                    <p className="text-xs text-slate-600">
-                      {shippingStopped
-                        ? 'تم قفل الشحن وإخفاء بنود الشحن في السلة والفاتورة (الحد الأدنى للشحن المجاني مقفول على 0).'
-                        : 'الشحن مفعّل لجميع المحافظات النشطة ويُحتسب تلقائياً عند إتمام الطلب.'}
+                    <p className="text-xs leading-relaxed text-slate-600">
+                      تحكّم فوري في تفعيل أو إلغاء حساب مصاريف الشحن لجميع المنتجات وفي إجمالي فاتورة واتساب.
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleToggleStoreShipping(!shippingStopped)}
-                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white shadow-sm transition cursor-pointer ${
+                  <span
+                    className={`inline-flex shrink-0 items-center justify-center rounded-full border px-4 py-1.5 text-xs font-bold ${
                       shippingStopped
-                        ? 'bg-[#2563EB] hover:bg-[#1D4ED8]'
-                        : 'bg-[#E11D48] hover:bg-[#BE123C]'
+                        ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]'
+                        : 'border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1]'
                     }`}
                   >
-                    <Power className="h-4 w-4" />
-                    <span>{shippingStopped ? 'تفعيل الشحن الآن' : 'إيقاف الشحن فوراً'}</span>
-                  </button>
+                    {shippingStopped
+                      ? 'الشحن متوقف / ملغي على المتجر'
+                      : 'حساب الشحن مفعّل على المتجر'}
+                  </span>
                 </div>
-              </div>
 
-              {/* Automatic Free-Shipping Threshold Controls */}
-              <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h3 className="font-display text-sm font-extrabold text-[#1D4ED8]">
-                  إعداد الشحن المجاني التلقائي
-                </h3>
-                <div className="mt-3 flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-2 text-xs font-bold text-[#1E293B]">
-                    <input
-                      type="checkbox"
-                      checked={freeShippingEnabledDraft}
-                      disabled={shippingStopped}
-                      onChange={(e) => setFreeShippingEnabledDraft(e.target.checked)}
-                      className="accent-[#2563EB]"
-                    />
-                    <span>تفعيل الشحن المجاني التلقائي عند تجاوز الحد</span>
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-500">الحد الأدنى:</span>
-                    <input
-                      type="number"
-                      min={0}
-                      disabled={shippingStopped}
-                      value={shippingThresholdDraft}
-                      onChange={(e) => setShippingThresholdDraft(e.target.value)}
-                      className="w-32 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-mono disabled:opacity-60"
-                    />
-                    <span className="text-xs text-slate-500">ج.م</span>
-                  </div>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    disabled={busy || !shippingStopped}
+                    onClick={() => void handleToggleStoreShipping(false)}
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-5 py-2.5 text-xs font-bold transition cursor-pointer disabled:cursor-default ${
+                      !shippingStopped
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-xs'
+                        : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:border-[#1E3A8A] hover:text-[#1E3A8A]'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>تفعيل حساب الشحن على المتجر</span>
+                  </button>
+
                   <button
                     type="button"
                     disabled={busy || shippingStopped}
-                    onClick={() => void handleSaveShippingThreshold()}
-                    className="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                    onClick={() => void handleToggleStoreShipping(true)}
+                    className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white shadow-xs transition cursor-pointer disabled:cursor-default ${
+                      shippingStopped
+                        ? 'bg-[#E11D48]/65'
+                        : 'bg-[#E11D48] hover:bg-[#BE123C]'
+                    }`}
                   >
-                    حفظ الحد
+                    <Power className="h-4 w-4 shrink-0" />
+                    <span>إلغاء / إيقاف حساب الشحن على المتجر بالكامل</span>
                   </button>
                 </div>
               </div>
 
-              {/* Governorates CRUD */}
-              <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
-                <h3 className="font-display text-base font-extrabold text-[#1D4ED8]">
-                  إدارة المحافظات وأسعار الشحن ({allGovernorates.length})
+              {/* Card 2: Automatic Free-Shipping Threshold */}
+              <div className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs space-y-4">
+                <h3 className="font-display text-base font-extrabold text-[#0F172A]">
+                  إعداد الشحن المجاني التلقائي
                 </h3>
 
-                <form onSubmit={handleAddGov} className="flex flex-wrap items-center gap-2">
-                  <input
-                    required
-                    value={newGovName}
-                    onChange={(e) => setNewGovName(e.target.value)}
-                    placeholder="اسم المحافظة الجديدة"
-                    className="flex-1 min-w-[180px] rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs"
-                  />
-                  <input
-                    required
-                    type="number"
-                    min={0}
-                    value={newGovFee}
-                    onChange={(e) => setNewGovFee(e.target.value)}
-                    placeholder="سعر الشحن"
-                    className="w-28 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-mono"
-                  />
+                {shippingStopped && (
+                  <div className="flex items-start gap-2 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-xs font-bold text-[#E11D48]">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>
+                      حساب الشحن متوقف حالياً على المتجر بالكامل — لا تُضاف أي مصاريف شحن في السلة أو فاتورة واتساب. لإدارة حد الشحن المجاني أعد تفعيل حساب الشحن أولاً.
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+                  <label
+                    className={`inline-flex min-h-[44px] items-center gap-2 text-xs font-bold ${
+                      shippingStopped ? 'text-slate-400 cursor-not-allowed' : 'text-[#1E293B] cursor-pointer'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={!shippingStopped && freeShippingEnabledDraft}
+                      disabled={shippingStopped}
+                      onChange={(e) => setFreeShippingEnabledDraft(e.target.checked)}
+                      className="h-4 w-4 accent-[#2563EB] disabled:opacity-50"
+                    />
+                    <span>تفعيل الشحن المجاني عند تجاوز حد الطلب</span>
+                  </label>
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-[#1E293B]">
+                        الحد الأدنى لإجمالي الطلب بعد الخصم (ج.م)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={shippingStopped}
+                        value={shippingStopped ? '' : shippingThresholdDraft}
+                        onChange={(e) => setShippingThresholdDraft(e.target.value)}
+                        placeholder={shippingStopped ? 'متوقف' : '15000'}
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-sm text-[#0F172A] placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 sm:w-44"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={busy || shippingStopped}
+                      onClick={() => void handleSaveShippingThreshold()}
+                      className="min-h-[44px] rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                    >
+                      حفظ الشحن المجاني
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 3: Add Governorate & List (Matching 999.png) */}
+              <div className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs space-y-5">
+                <h3 className="font-display text-base font-extrabold text-[#0F172A]">
+                  إضافة محافظة أو منطقة جديدة
+                </h3>
+
+                <form
+                  onSubmit={handleAddGov}
+                  className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end"
+                >
+                  <div className="space-y-1 md:col-span-5">
+                    <label className="block text-[11px] font-bold text-[#1E293B]">
+                      اسم المحافظة / المنطقة <span className="text-[#E11D48]">*</span>
+                    </label>
+                    <input
+                      required
+                      value={newGovName}
+                      onChange={(e) => setNewGovName(e.target.value)}
+                      placeholder="مثال: القاهرة"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1 md:col-span-3">
+                    <label className="block text-[11px] font-bold text-[#1E293B]">
+                      سعر الشحن (ج.م) <span className="text-[#E11D48]">*</span>
+                    </label>
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      value={newGovFee}
+                      onChange={(e) => setNewGovFee(e.target.value)}
+                      placeholder="70"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <label className="inline-flex min-h-[44px] items-center justify-center gap-2 text-xs font-bold text-[#1E293B] md:col-span-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newGovActive}
+                      onChange={(e) => setNewGovActive(e.target.checked)}
+                      className="h-4 w-4 accent-[#2563EB]"
+                    />
+                    <span>التوصيل متاح</span>
+                  </label>
+
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                    disabled={busy}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60 md:col-span-2 cursor-pointer"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>إضافة محافظة</span>
+                    <Plus className="h-4 w-4" />
+                    <span>إضافة</span>
                   </button>
                 </form>
 
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {allGovernorates.map((g) => (
-                    <div
-                      key={g.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl border p-3 ${
-                        g.is_active ? 'border-[#E2E8F0] bg-[#F8FAFC]' : 'border-slate-200 bg-slate-100 opacity-70'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-bold text-[#1E293B]">{g.name}</p>
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleGovActive(g)}
-                          className={`text-[10px] font-bold hover:underline cursor-pointer ${
-                            g.is_active ? 'text-[#0284C7]' : 'text-[#E11D48]'
-                          }`}
+                {/* 3-Column Governorate Cards Grid */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {allGovernorates.map((g) => {
+                    const isEditing = editingGovId === g.id;
+                    if (isEditing) {
+                      return (
+                        <div
+                          key={g.id}
+                          className="space-y-2.5 rounded-xl border border-[#0284C7] bg-[#F0F9FF] p-3.5"
                         >
-                          {g.is_active ? 'نشط (اضغط للإيقاف)' : 'موقوف (اضغط للتفعيل)'}
-                        </button>
+                          <input
+                            value={editingGovDraft.name}
+                            onChange={(e) =>
+                              setEditingGovDraft({ ...editingGovDraft, name: e.target.value })
+                            }
+                            placeholder="اسم المحافظة"
+                            className="box-border min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-bold text-[#0F172A]"
+                          />
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={0}
+                              value={editingGovDraft.shipping_fee}
+                              onChange={(e) =>
+                                setEditingGovDraft({
+                                  ...editingGovDraft,
+                                  shipping_fee: e.target.value,
+                                })
+                              }
+                              className="box-border min-h-[40px] w-24 rounded-lg border border-[#CBD5E1] bg-white px-2.5 font-mono text-xs text-[#0F172A]"
+                            />
+                            <span className="text-[11px] text-slate-600">ج.م</span>
+                            <label className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-[#1E293B] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editingGovDraft.is_active}
+                                onChange={(e) =>
+                                  setEditingGovDraft({
+                                    ...editingGovDraft,
+                                    is_active: e.target.checked,
+                                  })
+                                }
+                                className="h-3.5 w-3.5 accent-[#2563EB]"
+                              />
+                              <span>متاح</span>
+                            </label>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSaveGovEdit(g.id)}
+                              className="flex-1 min-h-[36px] rounded-lg bg-[#1E3A8A] text-[11px] font-bold text-white cursor-pointer"
+                            >
+                              حفظ
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGovId(null)}
+                              className="flex-1 min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white text-[11px] font-bold text-[#1E293B] cursor-pointer"
+                            >
+                              إلغاء
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={g.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border p-3.5 transition ${
+                          g.is_active
+                            ? 'border-[#CBD5E1] bg-[#F8FAFC]'
+                            : 'border-slate-200 bg-slate-100 opacity-75'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-extrabold text-[#0F172A]">
+                              {g.name}
+                            </p>
+                            {!g.is_active && (
+                              <span className="shrink-0 rounded bg-[#FFF1F2] px-1.5 py-0.5 text-[9px] font-bold text-[#E11D48]">
+                                متوقف
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 font-mono text-xs font-bold text-[#0284C7] tabular-nums">
+                            {formatCurrency(g.shipping_fee)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditGov(g)}
+                            className="min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white px-3 text-[11px] font-bold text-[#1E293B] hover:border-[#0284C7] hover:text-[#1D4ED8] cursor-pointer"
+                          >
+                            تعديل
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDeleteGov(g)}
+                            aria-label={`حذف ${g.name}`}
+                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6] cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <input
-                          type="number"
-                          defaultValue={g.shipping_fee}
-                          onBlur={(e) => void handleUpdateGovFee(g, Number(e.target.value) || 0)}
-                          className="w-18 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-mono text-left"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteGov(g)}
-                          aria-label={`حذف ${g.name}`}
-                          className="rounded p-1 text-red-600 hover:bg-red-50 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
