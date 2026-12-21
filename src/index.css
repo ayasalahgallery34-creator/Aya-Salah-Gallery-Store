@@ -1,9 +1,10 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Cairo", "Tajawal", sans-serif;
-  --font-body: "Tajawal", "Cairo", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-display: "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-body: "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-sans: "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Cairo", ui-monospace, monospace;
   --color-brand-burgundy: #4A1525;
   --color-brand-plum: #350D19;
   --color-brand-wine: #6B1D34;
@@ -24,9 +25,26 @@
   html {
     direction: rtl;
     font-family: var(--font-body);
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.65;
     background-color: #FAF7F5;
     color: #1F1216;
     scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  @media (min-width: 768px) {
+    html {
+      font-size: 16.5px;
+    }
+  }
+
+  body {
+    font-family: var(--font-body);
+    font-weight: 500;
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -34,8 +52,27 @@
     text-wrap: balance;
   }
 
-  button, a, select, input, textarea {
+  button, a, select, input, textarea, label, th, td, option {
+    font-family: inherit;
     outline-color: #D97706;
+  }
+
+  input, select, textarea {
+    font-weight: 600;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    font-weight: 500;
+    opacity: 0.85;
+  }
+
+  label, th {
+    font-weight: 700;
+  }
+
+  td {
+    font-weight: 500;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -47,6 +84,28 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
+  }
+}
+
+@layer utilities {
+  /* Gentle readability floor for very small badges, helper notes, and table meta */
+  .text-\[10px\] {
+    font-size: 0.72rem;
+    line-height: 1.35;
+    font-weight: 600;
+  }
+
+  .text-\[11px\] {
+    font-size: 0.77rem;
+    line-height: 1.45;
+  }
+
+  .text-xs {
+    line-height: 1.5;
+  }
+
+  .font-normal {
+    font-weight: 500;
   }
 }
 
