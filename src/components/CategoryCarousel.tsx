@@ -204,7 +204,8 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
             const isFiltered = selectedCategoryId === cat.id && !discountedOnly;
             const remoteImgUrl = getCategoryCardImageUrl(cat, categoryImageOverrides);
             const fallbackImgUrl =
-              getBundledShelfFallback(cat.slug) || getBundledShelfFallback(cat.id);
+              getBundledShelfFallback(cat.slug, cat.name) ||
+              getBundledShelfFallback(cat.id, cat.name);
             const useRemote = Boolean(remoteImgUrl && failedImages[cat.id] !== remoteImgUrl);
             const activeImgUrl = useRemote ? remoteImgUrl : fallbackImgUrl;
             const showImage = Boolean(activeImgUrl);
@@ -256,13 +257,15 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                     : 'border border-[#E7DED8] shadow-md hover:border-[#D6C7BE]'
                 }`}
               >
-                {/* Top corner type badge (non-green) */}
-                <span
-                  aria-hidden="true"
-                  className={`absolute right-3.5 top-3.5 z-10 flex h-8 w-8 items-center justify-center rounded-xl shadow-xs ${badgeTone}`}
-                >
-                  {renderCategoryIcon(cat.icon_name, 'h-4 w-4')}
-                </span>
+                {/* Top corner type badge — shown only when no photo is available */}
+                {!showImage && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute right-3.5 top-3.5 z-10 flex h-8 w-8 items-center justify-center rounded-xl shadow-xs ${badgeTone}`}
+                  >
+                    {renderCategoryIcon(cat.icon_name, 'h-4 w-4')}
+                  </span>
+                )}
 
                 {/* Admin quick image upload button */}
                 {isAdminLoggedIn && onEditCategoryImage && isCenter && (
