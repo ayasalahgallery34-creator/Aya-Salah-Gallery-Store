@@ -10,6 +10,7 @@ import {
 } from './pricing';
 import { getProductImages, isSafeMediaUrl } from './productMedia';
 import { STORE_CATEGORIES } from './brand';
+import { normalizeProductCode } from './productCode';
 
 export interface ParsedExcelProductRow {
   product_code?: string;
@@ -208,8 +209,21 @@ export async function parseProductsExcelFile(file: File): Promise<ParsedExcelPro
         ? true
         : !['0', 'false', 'no', 'لا', 'مخفي', 'غير نشط'].includes(activeStr);
 
+    const rawCode = pick(row, [
+      'product_code',
+      'code',
+      'sku',
+      'item_code',
+      'الكود',
+      'كود المنتج',
+      'كود الصنف',
+      'رمز الصنف',
+      'الرمز',
+    ]);
+    const normalizedCode = normalizeProductCode(rawCode);
+
     rows.push({
-      product_code: pick(row, ['product_code', 'code', 'الكود', 'كود المنتج']) || undefined,
+      product_code: normalizedCode || undefined,
       name,
       category_name: pick(row, ['category_name', 'category', 'القسم', 'التصنيف']) || undefined,
       branch_name: pick(row, ['branch_name', 'branch', 'الفرع', 'النوع']) || undefined,

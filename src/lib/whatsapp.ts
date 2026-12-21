@@ -1,6 +1,7 @@
 import type { Order, OrderItem, StoreSettings } from '../types';
 import { BRAND_NAME, BRAND_WHATSAPP_INTL, getPaymentMethodConfig } from './brand';
 import { isStoreShippingStopped } from './pricing';
+import { resolveDisplayProductCode } from './productCode';
 
 export function formatCairoDateTime(iso?: string | null): string {
   const date = iso ? new Date(iso) : new Date();
@@ -88,7 +89,8 @@ export function buildWhatsAppInvoiceMessage(
   lines.push('*المنتجات المطلوبة:*');
 
   items.forEach((item, idx) => {
-    const codePart = item.product_code ? ` [${item.product_code}]` : '';
+    const resolvedCode = resolveDisplayProductCode(item);
+    const codePart = resolvedCode ? ` [${resolvedCode}]` : '';
     const variantPart = item.variant_label ? ` (${item.variant_label})` : '';
     const qty = Math.max(1, Math.round(Number(item.quantity || 1)));
     const unitPrice = Math.max(0, Number(item.unit_price || 0));

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
   AuthSession,
@@ -43,8 +43,84 @@ import { ImageUploadField } from './components/admin/ImageUploadField';
 
 const CART_STORAGE_KEY = 'aya_salah_gallery_cart_v1';
 const WISHLIST_STORAGE_KEY = 'aya_salah_gallery_wishlist_v1';
+const NAV_STATE_STORAGE_KEY = 'aya_salah_gallery_nav_state_v1';
+const SCROLL_STATE_STORAGE_KEY = 'aya_salah_gallery_scroll_v1';
+
+interface SavedNavState {
+  selectedCategoryId?: string | 'all';
+  selectedBranchId?: string | 'all';
+  searchQuery?: string;
+  sortBy?: ProductSortKey;
+  discountedOnly?: boolean;
+  activeProductId?: string | null;
+}
+
+const VALID_SORT_KEYS: ProductSortKey[] = [
+  'default',
+  'newest',
+  'price_asc',
+  'price_desc',
+  'discounted',
+];
+
+function readSavedNavState(): SavedNavState {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(NAV_STATE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as SavedNavState;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readInitialNavState(): SavedNavState {
+  const saved = readSavedNavState();
+  if (typeof window === 'undefined') return saved;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlCat = params.get('category');
+    const urlOffers = params.get('offers');
+    const urlSort = params.get('sort') as ProductSortKey | null;
+    return {
+      selectedCategoryId: urlCat || saved.selectedCategoryId || 'all',
+      selectedBranchId: saved.selectedBranchId || 'all',
+      searchQuery: typeof saved.searchQuery === 'string' ? saved.searchQuery : '',
+      sortBy:
+        urlSort && VALID_SORT_KEYS.includes(urlSort)
+          ? urlSort
+          : saved.sortBy && VALID_SORT_KEYS.includes(saved.sortBy)
+          ? saved.sortBy
+          : 'default',
+      discountedOnly: urlOffers === '1' ? true : Boolean(saved.discountedOnly),
+      activeProductId: saved.activeProductId || null,
+    };
+  } catch {
+    return saved;
+  }
+}
+
+function readSavedScrollY(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.sessionStorage.getItem(SCROLL_STATE_STORAGE_KEY);
+    if (!raw) return 0;
+    const val = Number(raw);
+    return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+  } catch {
+    return 0;
+  }
+}
 
 export default function App() {
+  const initialNavRef = useRef<SavedNavState | null>(null);
+  if (initialNavRef.current === null) {
+    initialNavRef.current = readInitialNavState();
+  }
+  const initialScrollRef = useRef<number>(readSavedScrollY());
+  const didRestoreScrollRef = useRef<boolean>(false);
+
   const [settings, setSettings] = useState<StoreSettings>(() => getDefaultStoreSettings());
   const [categories, setCategories] = useState<Category[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -53,11 +129,21 @@ export default function App() {
   const [governorates, setGovernorates] = useState<Governorate[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | 'all'>('all');
-  const [selectedBranchId, setSelectedBranchId] = useState<string | 'all'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<ProductSortKey>('default');
-  const [discountedOnly, setDiscountedOnly] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | 'all'>(
+    () => initialNavRef.current?.selectedCategoryId || 'all'
+  );
+  const [selectedBranchId, setSelectedBranchId] = useState<string | 'all'>(
+    () => initialNavRef.current?.selectedBranchId || 'all'
+  );
+  const [searchQuery, setSearchQuery] = useState<string>(
+    () => initialNavRef.current?.searchQuery || ''
+  );
+  const [sortBy, setSortBy] = useState<ProductSortKey>(
+    () => initialNavRef.current?.sortBy || 'default'
+  );
+  const [discountedOnly, setDiscountedOnly] = useState<boolean>(
+    () => Boolean(initialNavRef.current?.discountedOnly)
+  );
 
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [compareIds, setCompareIds] = useState<string[]>([]);
@@ -183,7 +269,11 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const fromQuery = params.get('product');
       const hashMatch = window.location.hash.match(/product=([^&]+)/);
-      const targetId = fromQuery || (hashMatch ? decodeURIComponent(hashMatch[1]) : '');
+      const savedProductId = !didRestoreScrollRef.current
+        ? initialNavRef.current?.activeProductId || ''
+        : '';
+      const targetId =
+        fromQuery || (hashMatch ? decodeURIComponent(hashMatch[1]) : '') || savedProductId;
       if (targetId) {
         const match = products.find(
           (p) => p.id === targetId || (p.product_code && p.product_code === targetId)
@@ -197,6 +287,103 @@ export default function App() {
     window.addEventListener('popstate', syncProductFromUrl);
     return () => window.removeEventListener('popstate', syncProductFromUrl);
   }, [products]);
+
+  // Persist current route/view/filter state across reloads (never touches auth or cart)
+  useEffect(() => {
+    if (typeof window === 'undefined' || loading) return;
+    try {
+      const payload: SavedNavState = {
+        selectedCategoryId,
+        selectedBranchId,
+        searchQuery,
+        sortBy,
+        discountedOnly,
+        activeProductId: activeProduct ? activeProduct.product_code || activeProduct.id : null,
+      };
+      window.sessionStorage.setItem(NAV_STATE_STORAGE_KEY, JSON.stringify(payload));
+
+      // Keep shareable/reloadable URL params in sync while preserving ?product and #admin/... hash
+      const url = new URL(window.location.href);
+      if (selectedCategoryId && selectedCategoryId !== 'all') {
+        url.searchParams.set('category', selectedCategoryId);
+      } else {
+        url.searchParams.delete('category');
+      }
+      if (discountedOnly) url.searchParams.set('offers', '1');
+      else url.searchParams.delete('offers');
+      if (sortBy && sortBy !== 'default') url.searchParams.set('sort', sortBy);
+      else url.searchParams.delete('sort');
+
+      if (url.toString() !== window.location.href) {
+        window.history.replaceState(window.history.state, '', url.toString());
+      }
+    } catch {
+      // ignore storage/history restrictions
+    }
+  }, [loading, selectedCategoryId, selectedBranchId, searchQuery, sortBy, discountedOnly, activeProduct]);
+
+  // Track and restore scroll position safely across F5 / refresh
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const prevRestoration = window.history.scrollRestoration;
+    try {
+      window.history.scrollRestoration = 'manual';
+    } catch {
+      // ignore unsupported browsers
+    }
+
+    let rafId = 0;
+    const saveScroll = () => {
+      try {
+        window.sessionStorage.setItem(
+          SCROLL_STATE_STORAGE_KEY,
+          String(Math.max(0, Math.round(window.scrollY || 0)))
+        );
+      } catch {
+        // ignore quota errors
+      }
+    };
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        saveScroll();
+      });
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pagehide', saveScroll);
+    window.addEventListener('beforeunload', saveScroll);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pagehide', saveScroll);
+      window.removeEventListener('beforeunload', saveScroll);
+      try {
+        window.history.scrollRestoration = prevRestoration;
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (didRestoreScrollRef.current) return;
+    if (loading) return;
+    didRestoreScrollRef.current = true;
+    const targetY = initialScrollRef.current;
+    if (targetY <= 0) return;
+
+    const applyScroll = () => {
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+    };
+    const raf = window.requestAnimationFrame(applyScroll);
+    const timer = window.setTimeout(applyScroll, 180);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [loading]);
 
   // Keep persisted cart product snapshots synced with live Supabase catalog & stock
   useEffect(() => {
@@ -373,20 +560,9 @@ export default function App() {
     }
 
     const dbCat = categories.find((c) => c.id === catId || c.slug === catId);
-    const currentSaved = (dbCat?.image_url || categoryImageOverrides[catId] || '').trim();
+    const currentSaved = (categoryImageOverrides[catId] || (dbCat ? categoryImageOverrides[dbCat.id] : '') || '').trim();
     if (currentSaved === cleanUrl) {
       return; // No-op guard: never write or bump store_pulse when unchanged
-    }
-
-    if (dbCat) {
-      const { error: catErr } = await supabase
-        .from('categories')
-        .update({ image_url: cleanUrl || null })
-        .eq('id', dbCat.id);
-      if (catErr) {
-        showToast(`تعذر حفظ صورة القسم في جدول categories: ${catErr.message}`);
-        return;
-      }
     }
 
     const nextMap = { ...categoryImageOverrides };
@@ -409,11 +585,7 @@ export default function App() {
       })
       .eq('id', 1);
     if (settingsErr) {
-      showToast(
-        dbCat
-          ? `تم تحديث صورة القسم لكن تعذر مزامنة store_settings: ${settingsErr.message}`
-          : `تعذر حفظ صورة القسم (تحقق من صلاحيات RLS أو الـ RPC): ${settingsErr.message}`
-      );
+      showToast(`تعذر حفظ صورة القسم (تحقق من صلاحيات RLS أو الـ RPC): ${settingsErr.message}`);
       return;
     }
     await loadCatalog(true);

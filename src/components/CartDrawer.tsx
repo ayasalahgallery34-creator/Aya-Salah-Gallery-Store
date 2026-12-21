@@ -39,6 +39,7 @@ import { getPrimaryProductImage } from '../lib/productMedia';
 import { getPaymentMethodConfig, normalizeDigits } from '../lib/brand';
 import { supabase } from '../lib/supabase';
 import { buildWhatsAppInvoiceMessage, buildWhatsAppUrl } from '../lib/whatsapp';
+import { resolveDisplayProductCode } from '../lib/productCode';
 
 interface CartDrawerProps {
   open: boolean;
@@ -236,7 +237,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     try {
       const rpcItems = summary.computedItems.map(({ item, price }) => ({
         product_id: item.product.id,
-        product_code: item.product.product_code || null,
+        product_code: resolveDisplayProductCode(item.product) || null,
         product_name: item.product.name,
         variant_id: item.variant?.id || null,
         variant_label: formatVariantLabel(item.variant) || null,
@@ -299,7 +300,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
       const invoiceItems: OrderItem[] = summary.computedItems.map(({ item, price, lineTotal }) => ({
         product_id: item.product.id,
-        product_code: item.product.product_code || undefined,
+        product_code: resolveDisplayProductCode(item.product) || undefined,
         product_name: item.product.name,
         variant_label: formatVariantLabel(item.variant) || null,
         quantity: item.quantity,

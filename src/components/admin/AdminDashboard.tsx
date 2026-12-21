@@ -90,6 +90,11 @@ import {
   type PrintOrientation,
   type PrintPaperPreset,
 } from '../../lib/print';
+import {
+  ensureUniqueProductCode,
+  normalizeProductCode,
+  resolveDisplayProductCode,
+} from '../../lib/productCode';
 
 interface AdminDashboardProps {
   session: AuthSession;
@@ -1125,20 +1130,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     const dbCat = categories.find((c) => c.id === catId || c.slug === catId);
-    const currentSaved = (dbCat?.image_url || categoryImages[catId] || '').trim();
+    const currentSaved = (categoryImages[catId] || (dbCat ? categoryImages[dbCat.id] : '') || '').trim();
     if (currentSaved === cleanUrl) {
       return; // No-op guard: do not write to DB or bump store_pulse when unchanged
-    }
-
-    if (dbCat) {
-      const { error: catErr } = await supabase
-        .from('categories')
-        .update({ image_url: cleanUrl || null })
-        .eq('id', dbCat.id);
-      if (catErr) {
-        notify(formatDbError(catErr, 'تعذر حفظ صورة القسم في جدول categories'));
-        return;
-      }
     }
 
     const nextMap = { ...categoryImages };
@@ -1163,7 +1157,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .eq('id', 1);
 
     if (error) {
-      notify(formatDbError(error, 'تعذر مزامنة صورة القسم مع إعدادات المتجر'));
+      notify(formatDbError(error, 'تعذر حفظ صورة القسم في إعدادات المتجر'));
       return;
     }
 
@@ -1394,8 +1388,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         notify('تم تجاهل روابط صور غير صالحة (لا يُسمح بـ base64 أو blob، استخدم ImgBB أو روابط https).');
       }
 
+      const usedCodes = new Set<string>();
+      for (const existing of liveProducts) {
+        if (prodDraft.id && existing.id === prodDraft.id) continue;
+        const norm = normalizeProductCode(existing.product_code);
+        if (norm) usedCodes.add(norm);
+      }
+      const selectedCat = categories.find((c) => c.id === validCategoryId);
+      const finalProductCode = ensureUniqueProductCode(
+        prodDraft.product_code,
+        usedCodes,
+        selectedCat?.slug || selectedCat?.name || cleanName
+      );
+
       const payload = {
-        product_code: prodDraft.product_code.trim() || null,
+        product_code: finalProductCode,
         name: cleanName,
         category_id: validCategoryId,
         branch_id: validBranchId,
@@ -1575,20 +1582,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return match ? match.id : null;
       };
 
-      // 1. Run server-side bulk import RPC first and fail loudly on permission/RLS errors
-      const { error: bulkRpcErr } = await supabase.rpc('admin_bulk_import_excel', {
-        p_token: session.token,
-        p_rows: rows,
-      });
-      if (bulkRpcErr) {
-        const msg = String(bulkRpcErr.message || '').toLowerCase();
-        const missingFn = msg.includes('could not find the function') || msg.includes('does not exist');
-        if (!missingFn) {
-          throw new Error(formatDbError(bulkRpcErr, 'تعذر استيراد ملف Excel عبر admin_bulk_import_excel'));
-        }
-      }
-
-      // 2. Ensure full field parity (category_id, branch_id, images, extra_specs with variants/material/before-discount/specs, cost_price)
+      // 1. Pre-load existing products so every Excel row receives a guaranteed unique, normalized code
+      //    before hitting admin_bulk_import_excel or the parity upsert loop.
       const { data: existingData, error: existingErr } = await supabase
         .from('products')
         .select('id, product_code, name');
@@ -1602,15 +1597,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }[];
       const byCode = new Map<string, string>();
       const byName = new Map<string, string>();
+      const codeById = new Map<string, string>();
+      const usedCodes = new Set<string>();
       for (const item of existingList) {
-        if (item.product_code) byCode.set(normalizeArabicText(item.product_code), item.id);
+        const normCode = normalizeProductCode(item.product_code);
+        if (normCode) {
+          byCode.set(normCode, item.id);
+          codeById.set(item.id, normCode);
+          usedCodes.add(normCode);
+        }
         byName.set(normalizeArabicText(item.name), item.id);
       }
 
+      const preparedRows = rows.map((row) => {
+        const catId = resolveCatId(row.category_name);
+        const catObj =
+          (catId && allCats.find((c) => c.id === catId)) ||
+          (row.category_name ? { slug: '', name: row.category_name } : null);
+        const catHint = catObj?.slug || catObj?.name || row.name;
+
+        const normIncoming = normalizeProductCode(row.product_code);
+        const nameKey = normalizeArabicText(row.name);
+        const existingId = (normIncoming && byCode.get(normIncoming)) || byName.get(nameKey) || '';
+        const existingStoredCode = existingId ? codeById.get(existingId) || '' : '';
+
+        let finalCode: string;
+        if (existingId && !normIncoming && existingStoredCode) {
+          finalCode = existingStoredCode;
+        } else if (existingId && normIncoming && normIncoming === existingStoredCode) {
+          finalCode = existingStoredCode;
+        } else {
+          finalCode = ensureUniqueProductCode(normIncoming, usedCodes, catHint);
+        }
+
+        return {
+          ...row,
+          product_code: finalCode,
+        };
+      });
+
+      // 2. Run server-side bulk import RPC first and fail loudly on permission/RLS errors
+      const { error: bulkRpcErr } = await supabase.rpc('admin_bulk_import_excel', {
+        p_token: session.token,
+        p_rows: preparedRows,
+      });
+      if (bulkRpcErr) {
+        const msg = String(bulkRpcErr.message || '').toLowerCase();
+        const missingFn = msg.includes('could not find the function') || msg.includes('does not exist');
+        if (!missingFn) {
+          throw new Error(formatDbError(bulkRpcErr, 'تعذر استيراد ملف Excel عبر admin_bulk_import_excel'));
+        }
+      }
+
+      // 3. Ensure full field parity (product_code, category_id, branch_id, images, extra_specs, cost_price)
       let syncedCount = 0;
       const rowErrors: string[] = [];
-      for (const row of rows) {
-        const codeKey = row.product_code ? normalizeArabicText(row.product_code) : '';
+      for (const row of preparedRows) {
+        const codeKey = normalizeProductCode(row.product_code);
         const nameKey = normalizeArabicText(row.name);
         const existingId = (codeKey && byCode.get(codeKey)) || byName.get(nameKey) || '';
 
@@ -1624,7 +1667,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const safeImages = (row.images || []).filter(isSafeMediaUrl);
 
         const payload = {
-          product_code: row.product_code || null,
+          product_code: row.product_code,
           name: row.name,
           category_id: catId,
           branch_id: brId,
@@ -1649,6 +1692,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             rowErrors.push(formatDbError(updErr, `تعديل "${row.name}"`));
             continue;
           }
+          if (codeKey) byCode.set(codeKey, targetId);
           syncedCount += 1;
         } else {
           const { data: insData, error: insErr } = await supabase
@@ -2467,7 +2511,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 itemsList.map((item, idx) => (
                                   <tr key={item.id || `${ord.id}-item-${idx}`}>
                                     <td className="py-2 font-mono text-[11px] text-[#6E565E]">
-                                      {item.product_code || '—'}
+                                      {resolveDisplayProductCode(item) || '—'}
                                     </td>
                                     <td className="py-2 font-semibold text-[#3B242B]">
                                       {item.product_name}
@@ -2815,12 +2859,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#3B242B]">كود المنتج (SKU)</label>
+                      <label className="block text-xs font-bold text-[#3B242B]">كود الصنف</label>
                       <input
                         dir="ltr"
                         value={prodDraft.product_code}
                         onChange={(e) => setProdDraft({ ...prodDraft, product_code: e.target.value })}
-                        placeholder="ASG-101"
+                        placeholder="اتركه فارغاً للتوليد التلقائي"
                         className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-left font-mono text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                       />
                     </div>
@@ -3411,7 +3455,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {catName}
                               </td>
                               <td dir="ltr" className="p-3 text-right font-mono text-[#5C474E] whitespace-nowrap">
-                                {p.product_code || '—'}
+                                {resolveDisplayProductCode(p) || '—'}
                               </td>
                               <td className="p-3 whitespace-nowrap">
                                 <div className="font-mono font-bold text-[#6B1D34] tabular-nums">
@@ -5473,11 +5517,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {item.variant_label}
                               </span>
                             )}
-                            {item.product_code && (
-                              <span className="block font-mono text-[9px] text-[#5C474E]">
-                                {item.product_code}
-                              </span>
-                            )}
+                            {(() => {
+                              const resolvedCode = resolveDisplayProductCode(item);
+                              return resolvedCode ? (
+                                <span className="block font-mono text-[9px] text-[#5C474E]">
+                                  {resolvedCode}
+                                </span>
+                              ) : null;
+                            })()}
                           </td>
                           <td className="py-1.5 text-center align-top font-mono tabular-nums">
                             {item.quantity}

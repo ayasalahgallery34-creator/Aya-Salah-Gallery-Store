@@ -60,7 +60,7 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
         supabase
           .from('categories')
           .select(
-            'id, name, slug, image_url, icon_name, accent_color, show_in_hero, sort_order, is_active, created_at'
+            'id, name, slug, icon_name, accent_color, show_in_hero, sort_order, is_active, created_at'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),

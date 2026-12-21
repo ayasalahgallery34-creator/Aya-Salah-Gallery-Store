@@ -137,9 +137,9 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
         </div>
       </div>
 
-      {/* Sub-category branches */}
+      {/* Sub-category branches — render-hidden */}
       {visibleBranches.length > 0 && (
-        <div className="mt-4 flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div aria-hidden="true" className="hidden">
           <button
             type="button"
             onClick={() => onBranchChange('all')}
