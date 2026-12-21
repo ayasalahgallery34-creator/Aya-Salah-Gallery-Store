@@ -526,10 +526,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return Math.round(((before - sale) / before) * 100);
   }, [prodDraft.sale_price, prodDraft.before_discount_price]);
 
-  // Quick Category & Branch drafts
+  // Category & Branch drafts ("الأقسام والفروع والهيرو" matching reference 556/5566)
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [catName, setCatName] = useState('');
+  const [catTagline, setCatTagline] = useState('');
+  const [catCardImgUrl, setCatCardImgUrl] = useState('');
+  const [catHeroImgUrl, setCatHeroImgUrl] = useState('');
+  const [catFeaturedProdId, setCatFeaturedProdId] = useState('');
   const [catAccent, setCatAccent] = useState('#4A1525');
+  const [catSortOrder, setCatSortOrder] = useState<number>(0);
+  const [catBadge, setCatBadge] = useState('');
+  const [catIcon, setCatIcon] = useState('box');
   const [catHero, setCatHero] = useState(true);
+  const [catIsActive, setCatIsActive] = useState(true);
+  const [catCardUploading, setCatCardUploading] = useState(false);
+  const [catHeroUploading, setCatHeroUploading] = useState(false);
+  const [catSaving, setCatSaving] = useState(false);
+  const catCardFileInputRef = useRef<HTMLInputElement | null>(null);
+  const catHeroFileInputRef = useRef<HTMLInputElement | null>(null);
+  const catFormTopRef = useRef<HTMLDivElement | null>(null);
   const [branchName, setBranchName] = useState('');
   const [branchCatId, setBranchCatId] = useState(categories[0]?.id || '');
 
@@ -1765,26 +1780,165 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const resetCategoryForm = () => {
+    setEditingCatId(null);
+    setCatName('');
+    setCatTagline('');
+    setCatCardImgUrl('');
+    setCatHeroImgUrl('');
+    setCatFeaturedProdId('');
+    setCatAccent('#4A1525');
+    setCatSortOrder(0);
+    setCatBadge('');
+    setCatIcon('box');
+    setCatHero(true);
+    setCatIsActive(true);
+  };
+
+  const readCategoryMetaMap = (): Record<
+    string,
+    {
+      tagline?: string;
+      hero_image_url?: string;
+      featured_product_id?: string;
+      badge?: string;
+    }
+  > => {
+    const pm = (settings.payment_methods || {}) as Record<string, unknown>;
+    const raw = pm.__category_meta__;
+    if (!raw || typeof raw !== 'object') return {};
+    return { ...(raw as Record<string, { tagline?: string; hero_image_url?: string; featured_product_id?: string; badge?: string }>) };
+  };
+
+  const handleCategoryFileUpload = async (
+    target: 'card' | 'hero',
+    file: File | undefined
+  ) => {
+    if (!file) return;
+    if (target === 'card') setCatCardUploading(true);
+    else setCatHeroUploading(true);
+    try {
+      const url = await uploadImageViaProxy(file, session.token);
+      if (!isValidHttpsImageUrl(url)) {
+        throw new Error('يجب أن يعيد الرفع رابط HTTPS صالحاً (مثل https://i.ibb.co/...).');
+      }
+      if (target === 'card') setCatCardImgUrl(url);
+      else setCatHeroImgUrl(url);
+      notify(target === 'card' ? 'تم رفع صورة كارت القسم بنجاح.' : 'تم رفع صورة الهيرو بنجاح.');
+    } catch (err) {
+      notify((err as Error).message || 'تعذر رفع الصورة');
+    } finally {
+      if (target === 'card') {
+        setCatCardUploading(false);
+        if (catCardFileInputRef.current) catCardFileInputRef.current.value = '';
+      } else {
+        setCatHeroUploading(false);
+        if (catHeroFileInputRef.current) catHeroFileInputRef.current.value = '';
+      }
+    }
+  };
+
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catName.trim()) return;
-    const slug = catName
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, '-')
-      .replace(/[^\u0600-\u06FFa-z0-9-]/g, '');
-    const { error } = await supabase.from('categories').insert({
-      name: catName.trim(),
-      slug: slug || `cat-${Date.now()}`,
-      accent_color: catAccent,
-      show_in_hero: catHero,
-      sort_order: categories.length + 1,
-      is_active: true,
-    });
-    if (error) return notify(formatDbError(error, 'تعذر إضافة القسم'));
-    setCatName('');
-    await onRefreshCatalog();
-    notify('تم إضافة القسم.');
+    const cleanName = catName.trim();
+    if (!cleanName) return;
+
+    const cleanCardUrl = catCardImgUrl.trim();
+    const cleanHeroUrl = catHeroImgUrl.trim();
+    if (cleanCardUrl && (cleanCardUrl.startsWith('data:') || cleanCardUrl.startsWith('blob:') || !isValidHttpsImageUrl(cleanCardUrl))) {
+      notify('صورة كارت القسم يجب أن تكون رابط HTTPS صالحاً.');
+      return;
+    }
+    if (cleanHeroUrl && (cleanHeroUrl.startsWith('data:') || cleanHeroUrl.startsWith('blob:') || !isValidHttpsImageUrl(cleanHeroUrl))) {
+      notify('صورة الهيرو يجب أن تكون رابط HTTPS صالحاً.');
+      return;
+    }
+
+    setCatSaving(true);
+    try {
+      const slugBase = cleanName
+        .toLowerCase()
+        .replace(/\s+/g, '-')
+        .replace(/[^\u0600-\u06FFa-z0-9-]/g, '');
+      const safeOrder = Number.isFinite(Number(catSortOrder)) ? Math.round(Number(catSortOrder)) : 0;
+
+      const corePayload = {
+        name: cleanName,
+        icon_name: catIcon || 'box',
+        accent_color: catAccent || '#4A1525',
+        show_in_hero: catHero,
+        sort_order: safeOrder,
+        is_active: catIsActive,
+      };
+
+      let savedId = editingCatId || '';
+      if (editingCatId) {
+        const { error } = await supabase
+          .from('categories')
+          .update(corePayload)
+          .eq('id', editingCatId);
+        if (error) {
+          notify(formatDbError(error, 'تعذر تعديل القسم'));
+          return;
+        }
+      } else {
+        const { data, error } = await supabase
+          .from('categories')
+          .insert({
+            ...corePayload,
+            slug: slugBase || `cat-${Date.now()}`,
+          })
+          .select('id')
+          .single();
+        if (error || !data?.id) {
+          notify(formatDbError(error || new Error('لم يُعاد معرف القسم'), 'تعذر إضافة القسم'));
+          return;
+        }
+        savedId = String(data.id);
+      }
+
+      // Persist optional images & hero metadata safely inside store_settings.payment_methods
+      const nextImagesMap = { ...categoryImages };
+      if (cleanCardUrl) nextImagesMap[savedId] = cleanCardUrl;
+      else delete nextImagesMap[savedId];
+
+      const nextMetaMap = readCategoryMetaMap();
+      const entryMeta = {
+        ...(catTagline.trim() ? { tagline: catTagline.trim() } : {}),
+        ...(cleanHeroUrl ? { hero_image_url: cleanHeroUrl } : {}),
+        ...(catFeaturedProdId ? { featured_product_id: catFeaturedProdId } : {}),
+        ...(catBadge.trim() ? { badge: catBadge.trim() } : {}),
+      };
+      if (Object.keys(entryMeta).length > 0) nextMetaMap[savedId] = entryMeta;
+      else delete nextMetaMap[savedId];
+
+      const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const { error: settingsErr } = await supabase
+        .from('store_settings')
+        .update({
+          payment_methods: {
+            ...existingPm,
+            __category_images__: nextImagesMap,
+            __category_meta__: nextMetaMap,
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1);
+
+      if (settingsErr) {
+        notify(formatDbError(settingsErr, 'تم حفظ القسم لكن تعذر حفظ الصور/بيانات الهيرو'));
+        await onRefreshCatalog();
+        return;
+      }
+
+      setCategoryImages(nextImagesMap);
+      const wasEdit = Boolean(editingCatId);
+      resetCategoryForm();
+      await onRefreshCatalog();
+      notify(wasEdit ? 'تم حفظ تعديلات القسم بنجاح.' : 'تم إضافة القسم بنجاح.');
+    } finally {
+      setCatSaving(false);
+    }
   };
 
   const handleAddBranch = async (e: React.FormEvent) => {
@@ -2596,101 +2750,373 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
-          {/* CATEGORIES & BRANCHES (including Category Card Images for رف الجهاز التفاعلي) */}
-          {activeTab === 'categories' && (
-            <div className="grid gap-6 md:grid-cols-2">
-              <div className="space-y-4 rounded-2xl border border-[#E7DED8] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#6B1D34]">
-                  الأقسام والفروع والهيرو — صور رف الجهاز التفاعلي ({shelfCategories.length})
-                </h2>
-                <form onSubmit={handleAddCategory} className="space-y-2">
-                  <input
-                    required
-                    value={catName}
-                    onChange={(e) => setCatName(e.target.value)}
-                    placeholder="اسم القسم الجديد"
-                    className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm"
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-xs">
-                      <input type="color" value={catAccent} onChange={(e) => setCatAccent(e.target.value)} />
-                      <span>لون مميز</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={catHero}
-                        onChange={(e) => setCatHero(e.target.checked)}
-                        className="accent-[#4A1525]"
-                      />
-                      <span>عرض بالواجهة</span>
-                    </label>
-                    <button
-                      type="submit"
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>إضافة</span>
-                    </button>
+          {/* CATEGORIES & BRANCHES ("الأقسام والفروع والهيرو" matching reference 556/5566, real Supabase data only) */}
+          {activeTab === 'categories' && (() => {
+            const categoryMetaMap = readCategoryMetaMap();
+            const sortedRealCategories = [...categories].sort(
+              (a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0)
+            );
+            const ICON_OPTIONS: { value: string; label: string }[] = [
+              { value: 'box', label: 'عام' },
+              { value: 'wind', label: 'مكانس كهربائية' },
+              { value: 'coffee', label: 'مكن القهوة' },
+              { value: 'sparkles', label: 'أجهزة البخار' },
+              { value: 'flame', label: 'قلايات' },
+              { value: 'utensils', label: 'مطبخ / حلل' },
+              { value: 'home', label: 'منزل' },
+              { value: 'gift', label: 'هدايا' },
+            ];
+
+            return (
+              <div className="space-y-6">
+                <div
+                  ref={catFormTopRef}
+                  className="rounded-2xl border border-[#E7DED8] bg-white p-5 sm:p-6 shadow-xs"
+                >
+                  <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-display text-lg font-extrabold text-[#1F1216]">
+                      {editingCatId ? 'تعديل القسم' : 'إضافة قسم جديد'}
+                    </h2>
+                    {editingCatId && (
+                      <button
+                        type="button"
+                        onClick={resetCategoryForm}
+                        className="rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs font-bold text-[#4A1525] hover:border-[#D97706] cursor-pointer"
+                      >
+                        إلغاء التعديل
+                      </button>
+                    )}
                   </div>
-                </form>
-                <div className="space-y-3 pt-2">
-                  {shelfCategories.map((c) => {
-                    const isPersisted = categories.some((dbCat) => dbCat.id === c.id);
-                    return (
-                      <div key={c.id} className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3 space-y-2">
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="font-bold text-[#3B242B]">{c.name}</span>
-                          {isPersisted && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const { error } = await supabase.from('categories').delete().eq('id', c.id);
-                                if (error) {
-                                  notify(formatDbError(error, 'تعذر حذف القسم'));
-                                  return;
-                                }
-                                await onRefreshCatalog();
-                              }}
-                              className="rounded p-1 text-red-600 hover:bg-red-50 cursor-pointer"
-                              aria-label="حذف القسم"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-                        <ImageUploadField
-                          label={`صورة بطاقة "${c.name}"`}
-                          value={getCategoryCardImageUrl(c, categoryImages)}
-                          sessionToken={session.token}
-                          onChange={(url) => void handleSaveCategoryImage(c.id, url)}
+
+                  <form onSubmit={handleAddCategory} className="space-y-4">
+                    {/* Row 1: اسم القسم * | الجملة التسويقية في الهيرو */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          اسم القسم <span className="text-[#E11D48]">*</span>
+                        </label>
+                        <input
+                          required
+                          value={catName}
+                          onChange={(e) => setCatName(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-sm text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                         />
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
 
-              <div className="space-y-4 rounded-2xl border border-[#E7DED8] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#6B1D34]">
-                  الفروع ({branches.length})
-                </h2>
-                <form onSubmit={handleAddBranch} className="space-y-2">
-                  <input
-                    required
-                    value={branchName}
-                    onChange={(e) => setBranchName(e.target.value)}
-                    placeholder="اسم الفرع الجديد"
-                    className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm"
-                  />
-                  <div className="flex items-center gap-2">
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          الجملة التسويقية في الهيرو
+                        </label>
+                        <input
+                          value={catTagline}
+                          onChange={(e) => setCatTagline(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-sm text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Row 2: صورة كارت القسم | صورة الهيرو (رفّ الجهاز) */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          صورة كارت القسم
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            dir="ltr"
+                            value={catCardImgUrl}
+                            onChange={(e) => setCatCardImgUrl(e.target.value)}
+                            placeholder="(اختياري) https://..."
+                            className="h-11 min-w-0 flex-1 rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-left text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                          />
+                          <input
+                            ref={catCardFileInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) =>
+                              void handleCategoryFileUpload('card', e.target.files?.[0])
+                            }
+                          />
+                          <button
+                            type="button"
+                            disabled={catCardUploading}
+                            onClick={() => catCardFileInputRef.current?.click()}
+                            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-[#4A1525] px-4 text-xs font-bold text-[#FBBF24] transition hover:bg-[#350D19] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            {catCardUploading ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="h-3.5 w-3.5" />
+                            )}
+                            <span>رفع صورة</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          صورة الهيرو (رفّ الجهاز)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            dir="ltr"
+                            value={catHeroImgUrl}
+                            onChange={(e) => setCatHeroImgUrl(e.target.value)}
+                            placeholder="(اختياري) https://..."
+                            className="h-11 min-w-0 flex-1 rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-left text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                          />
+                          <input
+                            ref={catHeroFileInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) =>
+                              void handleCategoryFileUpload('hero', e.target.files?.[0])
+                            }
+                          />
+                          <button
+                            type="button"
+                            disabled={catHeroUploading}
+                            onClick={() => catHeroFileInputRef.current?.click()}
+                            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-[#4A1525] px-4 text-xs font-bold text-[#FBBF24] transition hover:bg-[#350D19] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                          >
+                            {catHeroUploading ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="h-3.5 w-3.5" />
+                            )}
+                            <span>رفع صورة</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Row 3: المنتج المميز في الهيرو | لون التمييز | ترتيب الأولوية */}
+                    <div className="grid gap-4 md:grid-cols-12">
+                      <div className="space-y-1.5 md:col-span-6">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          المنتج المميز في الهيرو
+                        </label>
+                        <select
+                          value={catFeaturedProdId}
+                          onChange={(e) => setCatFeaturedProdId(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-sm text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30 cursor-pointer"
+                        >
+                          <option value="">تلقائي (صورة القسم)</option>
+                          {liveProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5 md:col-span-3">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          لون التمييز
+                        </label>
+                        <input
+                          type="color"
+                          value={catAccent}
+                          onChange={(e) => setCatAccent(e.target.value)}
+                          aria-label="لون التمييز"
+                          className="h-11 w-full cursor-pointer rounded-xl border border-[#D6C7BE] bg-white p-1"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5 md:col-span-3">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          ترتيب الأولوية
+                        </label>
+                        <input
+                          type="number"
+                          dir="ltr"
+                          value={catSortOrder}
+                          onChange={(e) => setCatSortOrder(Number(e.target.value) || 0)}
+                          className="h-11 w-full rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-left font-mono text-sm text-[#1F1216] tabular-nums focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Row 4: الشارة | أيقونة القسم */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          الشارة (اختياري مثل: الأكثر طلباً)
+                        </label>
+                        <input
+                          value={catBadge}
+                          onChange={(e) => setCatBadge(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-sm text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-[#1F1216]">
+                          أيقونة القسم
+                        </label>
+                        <select
+                          value={catIcon}
+                          onChange={(e) => setCatIcon(e.target.value)}
+                          className="h-11 w-full rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-sm text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30 cursor-pointer"
+                        >
+                          {ICON_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Row 5: Checkboxes */}
+                    <div className="flex flex-wrap items-center gap-6 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-[#1F1216] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={catHero}
+                          onChange={(e) => setCatHero(e.target.checked)}
+                          className="h-4 w-4 accent-[#4A1525]"
+                        />
+                        <span>إظهار في الهيرو (رفّ الجهاز)</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-[#1F1216] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={catIsActive}
+                          onChange={(e) => setCatIsActive(e.target.checked)}
+                          className="h-4 w-4 accent-[#4A1525]"
+                        />
+                        <span>القسم مفعّل بالمتجر</span>
+                      </label>
+                    </div>
+
+                    {/* Row 6: Submit Button */}
+                    <div className="flex items-center justify-end pt-1">
+                      <button
+                        type="submit"
+                        disabled={catSaving}
+                        className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#4A1525] px-6 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#350D19] disabled:opacity-60 cursor-pointer"
+                      >
+                        {catSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>{editingCatId ? 'حفظ التعديلات' : 'إضافة القسم'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Divider */}
+                  <div className="my-6 border-t border-[#E7DED8]" />
+
+                  {/* Real Supabase Categories Rows List */}
+                  {sortedRealCategories.length === 0 ? (
+                    <p className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-6 text-center text-xs text-[#5C474E]">
+                      لا توجد أقسام مسجّلة في قاعدة البيانات حالياً.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {sortedRealCategories.map((c) => {
+                        const meta = categoryMetaMap[c.id] || {};
+                        return (
+                          <div
+                            key={c.id}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-4 py-3"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/10"
+                                style={{ backgroundColor: c.accent_color || '#4A1525' }}
+                              />
+                              <span className="truncate text-sm font-extrabold text-[#1F1216]">
+                                {c.name}
+                              </span>
+                              <span className="shrink-0 text-xs font-medium text-[#5C474E] tabular-nums">
+                                ترتيب: {c.sort_order ?? 0}
+                              </span>
+                              {c.is_active === false && (
+                                <span className="shrink-0 rounded-full bg-[#FFF1F2] px-2 py-0.5 text-[10px] font-bold text-[#E11D48]">
+                                  موقوف
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCatId(c.id);
+                                  setCatName(c.name || '');
+                                  setCatTagline(meta.tagline || c.tagline || '');
+                                  setCatCardImgUrl(
+                                    categoryImages[c.id] || categoryImages[c.slug] || ''
+                                  );
+                                  setCatHeroImgUrl(meta.hero_image_url || '');
+                                  setCatFeaturedProdId(meta.featured_product_id || '');
+                                  setCatAccent(c.accent_color || '#4A1525');
+                                  setCatSortOrder(Number(c.sort_order ?? 0));
+                                  setCatBadge(meta.badge || '');
+                                  setCatIcon(c.icon_name || 'box');
+                                  setCatHero(c.show_in_hero !== false);
+                                  setCatIsActive(c.is_active !== false);
+                                  catFormTopRef.current?.scrollIntoView({
+                                    behavior: 'smooth',
+                                    block: 'start',
+                                  });
+                                }}
+                                className="inline-flex min-h-[36px] items-center rounded-lg border border-[#D6C7BE] bg-white px-4 text-xs font-bold text-[#1F1216] transition hover:border-[#4A1525] hover:text-[#4A1525] cursor-pointer"
+                              >
+                                تعديل
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const { error } = await supabase
+                                    .from('categories')
+                                    .delete()
+                                    .eq('id', c.id);
+                                  if (error) {
+                                    notify(formatDbError(error, 'تعذر حذف القسم'));
+                                    return;
+                                  }
+                                  if (editingCatId === c.id) resetCategoryForm();
+                                  await onRefreshCatalog();
+                                  notify(`تم حذف القسم "${c.name}".`);
+                                }}
+                                aria-label="حذف القسم"
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#E11D48] transition hover:bg-[#FFF1F2] cursor-pointer"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Real Supabase Branches section (no dummy/hardcoded branches) */}
+                <div className="rounded-2xl border border-[#E7DED8] bg-white p-5 sm:p-6 shadow-xs space-y-4">
+                  <h3 className="font-display text-base font-extrabold text-[#1F1216]">
+                    الفروع ({branches.length})
+                  </h3>
+                  <form onSubmit={handleAddBranch} className="grid gap-3 md:grid-cols-[1fr_1fr_auto]">
+                    <input
+                      required
+                      value={branchName}
+                      onChange={(e) => setBranchName(e.target.value)}
+                      placeholder="اسم الفرع الجديد"
+                      className="h-11 rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-sm text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                    />
                     <select
                       value={branchCatId}
                       onChange={(e) => setBranchCatId(e.target.value)}
-                      className="flex-1 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs"
+                      className="h-11 rounded-xl border border-[#D6C7BE] bg-white px-3.5 text-sm text-[#1F1216] focus:border-[#D97706] focus:outline-none cursor-pointer"
                     >
                       <option value="">بدون قسم محدد</option>
-                      {categories.map((c) => (
+                      {sortedRealCategories.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
                         </option>
@@ -2698,38 +3124,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </select>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                      className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[#4A1525] px-5 text-xs font-extrabold text-white hover:bg-[#350D19] cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>إضافة</span>
                     </button>
-                  </div>
-                </form>
-                <div className="divide-y divide-[#F0E9E4]">
-                  {branches.map((b) => (
-                    <div key={b.id} className="flex items-center justify-between py-2.5 text-sm">
-                      <span>{b.name}</span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const { error } = await supabase.from('branches').delete().eq('id', b.id);
-                          if (error) {
-                            notify(formatDbError(error, 'تعذر حذف الفرع'));
-                            return;
-                          }
-                          await onRefreshCatalog();
-                        }}
-                        className="rounded p-1 text-red-600 hover:bg-red-50 cursor-pointer"
-                        aria-label="حذف الفرع"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                  </form>
+                  {branches.length === 0 ? (
+                    <p className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-4 text-center text-xs text-[#5C474E]">
+                      لا توجد فروع مسجّلة في قاعدة البيانات حالياً.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {branches.map((b) => (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-4 py-2.5 text-sm"
+                        >
+                          <span className="font-bold text-[#1F1216]">{b.name}</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const { error } = await supabase
+                                .from('branches')
+                                .delete()
+                                .eq('id', b.id);
+                              if (error) {
+                                notify(formatDbError(error, 'تعذر حذف الفرع'));
+                                return;
+                              }
+                              await onRefreshCatalog();
+                            }}
+                            aria-label="حذف الفرع"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#E11D48] hover:bg-[#FFF1F2] cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* PRODUCTS & EXCEL */}
           {activeTab === 'products' && (
