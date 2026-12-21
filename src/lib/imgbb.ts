@@ -1,0 +1,69 @@
+export async function compressImageToJpegBase64(
+  file: File,
+  maxDimension = 1400,
+  quality = 0.84
+): Promise<{ base64: string; mimeType: string; width: number; height: number }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('تعذر قراءة الصورة المختارة'));
+      el.src = objectUrl;
+    });
+
+    let { naturalWidth: width, naturalHeight: height } = img;
+    if (width > maxDimension || height > maxDimension) {
+      if (width >= height) {
+        height = Math.round((height / width) * maxDimension);
+        width = maxDimension;
+      } else {
+        width = Math.round((width / height) * maxDimension);
+        height = maxDimension;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('تعذر معالجة الصورة في المتصفح');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    const base64 = dataUrl.split(',')[1] || '';
+    if (!base64) throw new Error('فشل ضغط الصورة');
+    return { base64, mimeType: 'image/jpeg', width, height };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function uploadImageViaProxy(
+  file: File,
+  sessionToken: string
+): Promise<string> {
+  if (!sessionToken) {
+    throw new Error('يرجى تسجيل الدخول كمدير لرفع الصور');
+  }
+  const { base64, mimeType } = await compressImageToJpegBase64(file);
+  const res = await fetch('/api/upload-image', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    },
+    body: JSON.stringify({
+      imageBase64: base64,
+      mimeType,
+      filename: file.name || 'image.jpg',
+    }),
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok || !payload?.url) {
+    throw new Error(payload?.error || 'تعذر رفع الصورة عبر الخادم');
+  }
+  return String(payload.url);
+}

@@ -1,0 +1,293 @@
+import React, { useMemo, useState } from 'react';
+import { Printer, TrendingUp, Wallet, ShoppingBag, Truck } from 'lucide-react';
+import type { Expense, Order, StoreSettings } from '../../types';
+import { formatCurrency } from '../../lib/pricing';
+import { BRAND_NAME } from '../../lib/brand';
+
+interface FinancialReportsTabProps {
+  orders: Order[];
+  expenses: Expense[];
+  settings: StoreSettings;
+}
+
+type RangePreset = 'today' | 'month' | 'year' | 'custom';
+type PaperPreset = '57mm' | '80mm' | '110mm' | 'a5' | 'a4' | 'custom';
+
+export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
+  orders,
+  expenses,
+  settings,
+}) => {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [range, setRange] = useState<RangePreset>('month');
+  const [fromDate, setFromDate] = useState(todayStr.slice(0, 8) + '01');
+  const [toDate, setToDate] = useState(todayStr);
+  const [paperPreset, setPaperPreset] = useState<PaperPreset>('a4');
+  const [customWidthMm, setCustomWidthMm] = useState(80);
+  const [includeSizesSummary, setIncludeSizesSummary] = useState(true);
+
+  const bounds = useMemo(() => {
+    const now = new Date();
+    if (range === 'today') {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      return { start, end: start + 86400000 - 1, label: `تقرير اليوم (${todayStr})` };
+    }
+    if (range === 'month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
+      return { start, end, label: `تقرير الشهر الحالي` };
+    }
+    if (range === 'year') {
+      const start = new Date(now.getFullYear(), 0, 1).getTime();
+      const end = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
+      return { start, end, label: `تقرير السنة (${now.getFullYear()})` };
+    }
+    const start = Date.parse(`${fromDate}T00:00:00`);
+    const end = Date.parse(`${toDate}T23:59:59`);
+    return { start, end, label: `من ${fromDate} إلى ${toDate}` };
+  }, [range, fromDate, toDate, todayStr]);
+
+  const stats = useMemo(() => {
+    const validOrders = orders.filter((o) => {
+      if (o.status === 'cancelled') return false;
+      const ms = Date.parse(o.created_at);
+      return !Number.isNaN(ms) && ms >= bounds.start && ms <= bounds.end;
+    });
+
+    const filteredExpenses = expenses.filter((e) => {
+      const ms = Date.parse(`${e.expense_date}T12:00:00`);
+      return !Number.isNaN(ms) && ms >= bounds.start && ms <= bounds.end;
+    });
+
+    let sales = 0;
+    let shipping = 0;
+    let costTotal = 0;
+    const sizeMap: Record<string, number> = {};
+
+    for (const o of validOrders) {
+      shipping += Number(o.shipping_fee || 0);
+      sales += Math.max(0, Number(o.total_amount || 0) - Number(o.shipping_fee || 0));
+      for (const item of o.items || []) {
+        costTotal += Number(item.cost_unit_price || 0) * Number(item.quantity || 0);
+        if (item.variant_label) {
+          const k = `${item.product_name} (${item.variant_label})`;
+          sizeMap[k] = (sizeMap[k] || 0) + Number(item.quantity || 0);
+        }
+      }
+    }
+
+    const expensesTotal = filteredExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+    const netProfit = sales - costTotal - expensesTotal;
+
+    return {
+      ordersCount: validOrders.length,
+      sales,
+      shipping,
+      costTotal,
+      expensesTotal,
+      netProfit,
+      sizeEntries: Object.entries(sizeMap).sort((a, b) => b[1] - a[1]),
+    };
+  }, [orders, expenses, bounds]);
+
+  const paperWidthStyle =
+    paperPreset === '57mm'
+      ? '57mm'
+      : paperPreset === '80mm'
+      ? '80mm'
+      : paperPreset === '110mm'
+      ? '110mm'
+      : paperPreset === 'custom'
+      ? `${Math.max(57, Math.min(210, customWidthMm))}mm`
+      : paperPreset === 'a5'
+      ? '148mm'
+      : '210mm';
+
+  return (
+    <div className="space-y-6">
+      <div className="no-print flex flex-wrap items-end justify-between gap-4 rounded-2xl border border-[#E2E8F0] bg-white p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              ['today', 'اليوم'],
+              ['month', 'هذا الشهر'],
+              ['year', 'هذا العام'],
+              ['custom', 'فترة مخصصة'],
+            ] as [RangePreset, string][]
+          ).map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setRange(k)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                range === k ? 'bg-[#2563EB] text-white' : 'bg-[#F0F9FF] text-[#1D4ED8]'
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+          {range === 'custom' && (
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="rounded-lg border border-[#E2E8F0] px-2 py-1 text-xs"
+              />
+              <span className="text-xs">إلى</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="rounded-lg border border-[#E2E8F0] px-2 py-1 text-xs"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={paperPreset}
+            onChange={(e) => setPaperPreset(e.target.value as PaperPreset)}
+            className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-semibold"
+          >
+            <option value="57mm">إيصال حراري 57mm</option>
+            <option value="80mm">إيصال حراري 80mm</option>
+            <option value="110mm">إيصال حراري 110mm</option>
+            <option value="a5">ورق A5</option>
+            <option value="a4">ورق A4</option>
+            <option value="custom">عرض مخصص</option>
+          </select>
+          {paperPreset === 'custom' && (
+            <input
+              type="number"
+              min={57}
+              max={210}
+              value={customWidthMm}
+              onChange={(e) => setCustomWidthMm(Number(e.target.value) || 80)}
+              className="w-20 rounded-lg border border-[#E2E8F0] px-2 py-1.5 text-xs font-mono"
+            />
+          )}
+          <label className="flex items-center gap-1.5 text-xs text-slate-600">
+            <input
+              type="checkbox"
+              checked={includeSizesSummary}
+              onChange={(e) => setIncludeSizesSummary(e.target.checked)}
+              className="accent-[#2563EB]"
+            />
+            <span>ملخص المقاسات</span>
+          </label>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#1D4ED8]"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>طباعة التقرير</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>صافي المبيعات (دون الشحن)</span>
+            <ShoppingBag className="h-4 w-4 text-[#2563EB]" />
+          </div>
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#1E293B] tabular-nums">
+            {formatCurrency(stats.sales)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            {stats.ordersCount} طلب فعّال
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>إجمالي الشحن (منفصل)</span>
+            <Truck className="h-4 w-4 text-[#06B6D4]" />
+          </div>
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#1E293B] tabular-nums">
+            {formatCurrency(stats.shipping)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>التكلفة والمصروفات</span>
+            <Wallet className="h-4 w-4 text-[#F97316]" />
+          </div>
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#1E293B] tabular-nums">
+            {formatCurrency(stats.costTotal + stats.expensesTotal)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+            تكلفة {formatCurrency(stats.costTotal)} · مصروفات {formatCurrency(stats.expensesTotal)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#2563EB] bg-[#2563EB] p-4 text-white">
+          <div className="flex items-center justify-between text-xs text-[#F0F9FF]">
+            <span>صافي الربح</span>
+            <TrendingUp className="h-4 w-4" />
+          </div>
+          <p className="mt-2 font-mono text-xl font-extrabold tabular-nums">
+            {formatCurrency(stats.netProfit)}
+          </p>
+        </div>
+      </div>
+
+      <div
+        className="print-area mx-auto rounded-2xl border border-[#E2E8F0] bg-white p-6 text-[#1E293B]"
+        style={{ maxWidth: paperWidthStyle }}
+      >
+        <div className="border-b border-[#E2E8F0] pb-3 text-center">
+          <h3 className="font-display text-lg font-extrabold text-[#1D4ED8]">
+            {settings.store_name || BRAND_NAME}
+          </h3>
+          <p className="text-xs text-slate-500">{bounds.label}</p>
+        </div>
+
+        <dl className="mt-4 divide-y divide-[#F1F5F9] text-xs">
+          <div className="flex justify-between py-2">
+            <dt>عدد الطلبات غير الملغاة</dt>
+            <dd className="font-mono font-bold tabular-nums">{stats.ordersCount}</dd>
+          </div>
+          <div className="flex justify-between py-2">
+            <dt>إجمالي المبيعات (بدون شحن)</dt>
+            <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.sales)}</dd>
+          </div>
+          <div className="flex justify-between py-2">
+            <dt>تكلفة البضاعة المباعة</dt>
+            <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.costTotal)}</dd>
+          </div>
+          <div className="flex justify-between py-2">
+            <dt>المصروفات التشغيلية</dt>
+            <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.expensesTotal)}</dd>
+          </div>
+          <div className="flex justify-between py-2 text-sm font-extrabold text-[#1D4ED8]">
+            <dt>صافي الربح</dt>
+            <dd className="font-mono tabular-nums">{formatCurrency(stats.netProfit)}</dd>
+          </div>
+          <div className="flex justify-between py-2 text-slate-500">
+            <dt>إجمالي الشحن (محصّل منفصل)</dt>
+            <dd className="font-mono tabular-nums">{formatCurrency(stats.shipping)}</dd>
+          </div>
+        </dl>
+
+        {includeSizesSummary && stats.sizeEntries.length > 0 && (
+          <div className="mt-5 border-t border-[#E2E8F0] pt-3">
+            <h4 className="mb-2 font-display text-xs font-bold">ملخص المقاسات والأصناف المباعة</h4>
+            <ul className="space-y-1 text-[11px]">
+              {stats.sizeEntries.map(([label, qty]) => (
+                <li key={label} className="flex justify-between">
+                  <span>{label}</span>
+                  <span className="font-mono font-bold tabular-nums">×{qty}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

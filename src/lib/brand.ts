@@ -1,0 +1,408 @@
+import type { Category, HeaderBannersConfig, PaymentMethodConfig, StoreSettings } from '../types';
+
+export const BRAND_NAME = 'AYA SALAH GALLERY';
+export const BRAND_ARABIC_TAGLINE = 'المنتجات السعودية في بيتك';
+export const BRAND_SUBTITLE = 'جودة .. أناقة .. ثقة — للأجهزة المنزلية والمنتجات السعودية الأصلية';
+export const BRAND_HERO_WELCOME =
+  'اكتشفي تشكيلة مختارة من المنتجات السعودية والأجهزة المنزلية الفاخرة لبيتك — جودة مضمونة، شحن سريع لجميع محافظات مصر، ودفع آمن بكل سهولة.';
+export const BRAND_LOGO_URL = '/logo.jpeg';
+export const BRAND_HEADER_SLOT_1 = '/header-1.jpeg';
+export const BRAND_WHATSAPP_NUMBER = '01555089792';
+export const BRAND_WHATSAPP_INTL = '201555089792';
+export const BRAND_ADDRESS = 'توصيل لجميع أنحاء جمهورية مصر العربية';
+export const BRAND_FACEBOOK_URL =
+  'https://www.facebook.com/profile.php?id=100084152984161&sk=directory_contact_info';
+export const CACHE_NAMESPACE = 'aya-salah-gallery';
+
+const LEGACY_PATTERNS = [
+  'أحمد عثمان',
+  'احمد عثمان',
+  'خال العروسة',
+  'khal_al3rosa',
+  'khal.al3rosa',
+  'khal-al3rosa',
+  '01550025751',
+  '201550025751',
+  '61593109514472',
+  'ais-pre-5t22fjmhoaxyxbrohb5zlk-732111366275.europe-west3.run.app',
+];
+
+function containsLegacyToken(val: unknown): boolean {
+  if (typeof val !== 'string' || !val.trim()) return false;
+  return LEGACY_PATTERNS.some((p) => val.toLowerCase().includes(p.toLowerCase()));
+}
+
+export function normalizeDigits(input: string): string {
+  return input
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+}
+
+export function normalizeArabicText(input: string): string {
+  return normalizeDigits(input || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '') // diacritics
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ');
+}
+
+export function getDefaultPaymentMethods(): Record<string, PaymentMethodConfig> {
+  return {
+    cod: {
+      enabled: true,
+      label: 'الدفع عند الاستلام',
+      badge: 'شحن مجاني',
+      badge_enabled: false,
+      instructions: 'ادفع نقداً للمندوب عند الاستلام ومعاينة المنتج والتأكد من مطابقته.',
+    },
+    instapay: {
+      enabled: true,
+      label: 'إنستا باي (InstaPay)',
+      badge: 'تحويل فوري',
+      badge_enabled: true,
+      account_name: BRAND_NAME,
+      account_number: BRAND_WHATSAPP_NUMBER,
+      payment_link: '',
+      instructions: 'حوّل إجمالي الطلب عبر إنستا باي ثم أرسل صورة إيصال التحويل عبر واتساب لتأكيد الطلب فوراً.',
+    },
+    vodafone_cash: {
+      enabled: true,
+      label: 'فودافون كاش',
+      badge: 'شحن مجاني بدون حد أدنى',
+      badge_enabled: false,
+      account_name: BRAND_NAME,
+      account_number: BRAND_WHATSAPP_NUMBER,
+      payment_link: '',
+      instructions: 'حوّل المبلغ إلى رقم فودافون كاش ثم أرسل لقطة شاشة التحويل عبر واتساب المتجر.',
+    },
+    easycash: {
+      enabled: true,
+      label: 'الدفع الإلكتروني والتقسيط (إيزي كاش)',
+      badge: 'بطاقات · محافظ · تقسيط',
+      badge_enabled: true,
+      account_name: BRAND_NAME,
+      account_number: '',
+      instructions: 'بوابة دفع آمنة تدعم البطاقات البنكية، Apple Pay، ميزة، المحافظ الإلكترونية، فوري والتقسيط.',
+      installment_min_amount: 1000,
+      installment_min_amounts: {},
+      group_badges: {
+        bank_cards: 'فوري وآمن',
+        apple_pay: 'دفع سريع',
+        meeza: 'بطاقة وطنية',
+        wallets: 'محافظ · فوري · أمان',
+        installments: 'تقسيط حتى 18 شهر',
+      },
+      enabled_options: {
+        card: true,
+        apple_pay: true,
+        meeza: true,
+        mobile_wallets: true,
+        fawry: true,
+        aman_cash: true,
+        valu_direct: true,
+        souhoola: true,
+        aman_installments: true,
+        klivvr: true,
+        tru: true,
+        contact: true,
+        nbe_12m: true,
+        nbe_18m: true,
+      },
+    },
+  };
+}
+
+export function getDefaultStoreSettings(): StoreSettings {
+  return {
+    id: 1,
+    store_name: BRAND_NAME,
+    brand_subtitle: BRAND_SUBTITLE,
+    hero_welcome_text: BRAND_HERO_WELCOME,
+    logo_url: BRAND_LOGO_URL,
+    header_banner_url: BRAND_HEADER_SLOT_1,
+    header_banners: {
+      slot_1: BRAND_HEADER_SLOT_1,
+      slot_2: '',
+      slot_3: '',
+    },
+    address: BRAND_ADDRESS,
+    whatsapp_number: BRAND_WHATSAPP_NUMBER,
+    whatsapp_intl: BRAND_WHATSAPP_INTL,
+    facebook_url: BRAND_FACEBOOK_URL,
+    instagram_url: '',
+    free_shipping_enabled: false,
+    free_shipping_threshold: 15000,
+    payment_methods: getDefaultPaymentMethods(),
+  };
+}
+
+export function extractHeaderBanners(settings: StoreSettings | null | undefined): HeaderBannersConfig {
+  const pm = (settings?.payment_methods ?? {}) as Record<string, unknown>;
+  const raw = pm.__header_banners__ as Partial<HeaderBannersConfig> | undefined;
+  const legacySingle = (settings?.header_banner_url || '').trim();
+
+  if (raw && typeof raw === 'object') {
+    const slot1 = typeof raw.slot_1 === 'string' ? raw.slot_1.trim() : legacySingle;
+    const slot2 = typeof raw.slot_2 === 'string' ? raw.slot_2.trim() : '';
+    const slot3 = typeof raw.slot_3 === 'string' ? raw.slot_3.trim() : '';
+    // Keep Header 1 default only if all slots are untouched and empty
+    if (!slot1 && !slot2 && !slot3 && !raw.__initialized_empty__) {
+      return { slot_1: BRAND_HEADER_SLOT_1, slot_2: '', slot_3: '' };
+    }
+    return { slot_1: slot1, slot_2: slot2, slot_3: slot3 };
+  }
+
+  return {
+    slot_1: legacySingle && !containsLegacyToken(legacySingle) ? legacySingle : BRAND_HEADER_SLOT_1,
+    slot_2: '',
+    slot_3: '',
+  };
+}
+
+export function getActiveHeaderBannerList(settings: StoreSettings | null | undefined): {
+  slot: 1 | 2 | 3;
+  url: string;
+}[] {
+  const banners = settings?.header_banners ?? extractHeaderBanners(settings);
+  const candidates: { slot: 1 | 2 | 3; url: string }[] = [
+    { slot: 1, url: (banners.slot_1 || '').trim() },
+    { slot: 2, url: (banners.slot_2 || '').trim() },
+    { slot: 3, url: (banners.slot_3 || '').trim() },
+  ];
+  return candidates.filter((item) => {
+    if (!item.url) return false;
+    if (item.url.startsWith('data:') || item.url.startsWith('blob:')) return false;
+    return item.url.startsWith('/') || item.url.startsWith('https://') || item.url.startsWith('http://');
+  });
+}
+
+export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | undefined): StoreSettings {
+  const defaults = getDefaultStoreSettings();
+  if (!raw) return defaults;
+
+  const isLegacyStore = containsLegacyToken(raw.store_name);
+  const storeName = !raw.store_name || isLegacyStore ? BRAND_NAME : raw.store_name;
+  const brandSubtitle =
+    !raw.brand_subtitle || isLegacyStore || containsLegacyToken(raw.brand_subtitle)
+      ? BRAND_SUBTITLE
+      : raw.brand_subtitle;
+  const heroWelcome =
+    !raw.hero_welcome_text || isLegacyStore || containsLegacyToken(raw.hero_welcome_text)
+      ? BRAND_HERO_WELCOME
+      : raw.hero_welcome_text;
+  const logoUrl =
+    !raw.logo_url || raw.logo_url === '/logo.jpg' || containsLegacyToken(raw.logo_url)
+      ? BRAND_LOGO_URL
+      : raw.logo_url;
+  const address =
+    !raw.address || isLegacyStore || containsLegacyToken(raw.address)
+      ? BRAND_ADDRESS
+      : raw.address;
+  const whatsappNumber =
+    !raw.whatsapp_number || containsLegacyToken(raw.whatsapp_number)
+      ? BRAND_WHATSAPP_NUMBER
+      : raw.whatsapp_number;
+  const whatsappIntl =
+    !raw.whatsapp_intl || containsLegacyToken(raw.whatsapp_intl)
+      ? BRAND_WHATSAPP_INTL
+      : raw.whatsapp_intl;
+  const facebookUrl =
+    !raw.facebook_url || containsLegacyToken(raw.facebook_url)
+      ? BRAND_FACEBOOK_URL
+      : raw.facebook_url;
+  const instagramUrl = containsLegacyToken(raw.instagram_url) ? '' : raw.instagram_url || '';
+
+  const rawPm = (raw.payment_methods || {}) as Record<string, Record<string, unknown>>;
+  const defaultPm = getDefaultPaymentMethods();
+  const mergedPm: Record<string, unknown> = { ...rawPm };
+
+  (['cod', 'instapay', 'vodafone_cash', 'easycash'] as const).forEach((key) => {
+    const incoming = (rawPm[key] || {}) as Partial<PaymentMethodConfig>;
+    const cleanIncoming: Partial<PaymentMethodConfig> = { ...incoming };
+    if (containsLegacyToken(cleanIncoming.account_name)) {
+      cleanIncoming.account_name = BRAND_NAME;
+    }
+    if (containsLegacyToken(cleanIncoming.account_number)) {
+      cleanIncoming.account_number = key === 'easycash' ? '' : BRAND_WHATSAPP_NUMBER;
+    }
+    mergedPm[key] = {
+      ...defaultPm[key],
+      ...cleanIncoming,
+      group_badges:
+        key === 'easycash'
+          ? { ...(defaultPm.easycash.group_badges || {}), ...(incoming.group_badges || {}) }
+          : undefined,
+      enabled_options:
+        key === 'easycash'
+          ? { ...(defaultPm.easycash.enabled_options || {}), ...(incoming.enabled_options || {}) }
+          : undefined,
+      installment_min_amounts:
+        key === 'easycash'
+          ? {
+              ...(defaultPm.easycash.installment_min_amounts || {}),
+              ...(incoming.installment_min_amounts || {}),
+            }
+          : undefined,
+    };
+  });
+
+  const normalized: StoreSettings = {
+    id: raw.id ?? 1,
+    store_name: storeName,
+    brand_subtitle: brandSubtitle,
+    hero_welcome_text: heroWelcome,
+    logo_url: logoUrl,
+    header_banner_url: raw.header_banner_url || BRAND_HEADER_SLOT_1,
+    address,
+    whatsapp_number: whatsappNumber,
+    whatsapp_intl: whatsappIntl,
+    facebook_url: facebookUrl,
+    instagram_url: instagramUrl,
+    free_shipping_enabled: Boolean(raw.free_shipping_enabled),
+    free_shipping_threshold: Number(raw.free_shipping_threshold ?? 15000),
+    payment_methods: mergedPm,
+    updated_at: raw.updated_at,
+  };
+  normalized.header_banners = extractHeaderBanners(normalized);
+  normalized.header_banner_url = normalized.header_banners.slot_1 || '';
+  return normalized;
+}
+
+export function extractCategoryImageOverrides(
+  settings: StoreSettings | null | undefined
+): Record<string, string> {
+  const pm = (settings?.payment_methods ?? {}) as Record<string, unknown>;
+  const raw = pm.__category_images__;
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string' && v.trim() && !v.startsWith('data:') && !v.startsWith('blob:')) {
+      result[k] = v.trim();
+    }
+  }
+  return result;
+}
+
+export const STORE_CATEGORIES: Category[] = [
+  {
+    id: 'vacuums',
+    slug: 'vacuums',
+    name: 'المكانس الكهربائية',
+    icon_name: 'wind',
+    accent_color: '#2563EB',
+    tagline: 'مكانس قوية وعملية لكل بيت',
+    sort_order: 1,
+    is_active: true,
+  },
+  {
+    id: 'coffee-makers',
+    slug: 'coffee-makers',
+    name: 'مكن القهوة',
+    icon_name: 'coffee',
+    accent_color: '#06B6D4',
+    tagline: 'ماكينات قهوة وإسبريسو أصلية',
+    sort_order: 2,
+    is_active: true,
+  },
+  {
+    id: 'steamers',
+    slug: 'steamers',
+    name: 'أجهزة البخار',
+    icon_name: 'sparkles',
+    accent_color: '#38BDF8',
+    tagline: 'مكاوي وأجهزة تنظيف بالبخار',
+    sort_order: 3,
+    is_active: true,
+  },
+  {
+    id: 'air-fryers',
+    slug: 'air-fryers',
+    name: 'القلايات',
+    icon_name: 'flame',
+    accent_color: '#F97316',
+    tagline: 'قلايات هوائية صحية وموفرة',
+    sort_order: 4,
+    is_active: true,
+  },
+  {
+    id: 'pressure-cookers',
+    slug: 'pressure-cookers',
+    name: 'حلل الضغط',
+    icon_name: 'utensils',
+    accent_color: '#1D4ED8',
+    tagline: 'حلل ضغط كهربائية وآمنة',
+    sort_order: 5,
+    is_active: true,
+  },
+  {
+    id: 'food-processors',
+    slug: 'food-processors',
+    name: 'عجان خلاط كبة محضر طعام',
+    icon_name: 'kitchen',
+    accent_color: '#0284C7',
+    tagline: 'عجانات وخلاطات وكبات ومحضرات طعام',
+    sort_order: 6,
+    is_active: true,
+  },
+];
+
+export function resolveStoreCategories(dbCategories: Category[]): Category[] {
+  return STORE_CATEGORIES.map((canonical) => {
+    const targetName = normalizeArabicText(canonical.name);
+    const targetSlug = canonical.slug.toLowerCase();
+    const matched = dbCategories.find((c) => {
+      if (c.is_active === false) return false;
+      const slug = (c.slug || '').trim().toLowerCase();
+      const name = normalizeArabicText(c.name || '');
+      return slug === targetSlug || name === targetName;
+    });
+    if (matched) {
+      return {
+        ...canonical,
+        ...matched,
+        name: canonical.name,
+        sort_order: canonical.sort_order,
+        is_active: true,
+      };
+    }
+    return canonical;
+  });
+}
+
+export function getCategoryCardImageUrl(
+  category: Category,
+  overrides: Record<string, string>
+): string {
+  const candidates = [
+    overrides[category.id],
+    overrides[category.slug],
+    category.image_url || '',
+  ];
+  for (const raw of candidates) {
+    const url = (raw || '').trim();
+    if (!url) continue;
+    if (url.startsWith('data:') || url.startsWith('blob:')) continue;
+    if (url.startsWith('/') || url.startsWith('https://') || url.startsWith('http://')) {
+      return url;
+    }
+  }
+  return '';
+}
+
+export function getPaymentMethodConfig(
+  settings: StoreSettings | null | undefined,
+  key: 'cod' | 'instapay' | 'vodafone_cash' | 'easycash'
+): PaymentMethodConfig {
+  const defaults = getDefaultPaymentMethods();
+  const pm = (settings?.payment_methods ?? {}) as Record<string, Partial<PaymentMethodConfig>>;
+  const current = pm[key] ?? {};
+  return {
+    ...defaults[key],
+    ...current,
+  };
+}
