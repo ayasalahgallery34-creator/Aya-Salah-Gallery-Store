@@ -140,18 +140,32 @@ const WARRANTY_PRESETS = [
 ];
 
 const formatDbError = (err: unknown, context: string): string => {
-  const e = err as { message?: string; code?: string; details?: string } | null;
-  const raw = String(e?.message || e?.details || 'خطأ غير متوقع');
-  const lower = raw.toLowerCase();
+  const e = err as {
+    code?: string | null;
+    message?: string | null;
+    details?: string | null;
+    hint?: string | null;
+  } | null;
+  const code = e?.code ? String(e.code).trim() : '';
+  const message = e?.message ? String(e.message).trim() : '';
+  const details = e?.details ? String(e.details).trim() : '';
+  const hint = e?.hint ? String(e.hint).trim() : '';
+  const parts: string[] = [];
+  if (code) parts.push(`code=${code}`);
+  if (message) parts.push(`message=${message}`);
+  if (details) parts.push(`details=${details}`);
+  if (hint) parts.push(`hint=${hint}`);
+  const exact = parts.length > 0 ? parts.join(' | ') : 'خطأ غير متوقع';
+  const lower = `${message} ${details}`.toLowerCase();
   if (
-    e?.code === '42501' ||
+    code === '42501' ||
     lower.includes('row-level security') ||
     lower.includes('permission denied') ||
     lower.includes('rls')
   ) {
-    return `${context}: تم رفض العملية بسبب صلاحيات قاعدة البيانات (RLS). يرجى التحقق من جلسة الإدارة أو تشغيل دالة RPC الآمنة.`;
+    return `${context}: تم رفض العملية بسبب صلاحيات قاعدة البيانات (RLS) — ${exact}`;
   }
-  return `${context}: ${raw}`;
+  return `${context}: ${exact}`;
 };
 
 type RefreshScope =
@@ -799,6 +813,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       if (stfRes) {
         if (stfRes.error) {
+          console.error('[staff_accounts] loadAdminTables error:', {
+            code: stfRes.error.code,
+            message: stfRes.error.message,
+            details: stfRes.error.details,
+            hint: stfRes.error.hint,
+          });
           errs.push(formatDbError(stfRes.error, 'تعذر تحميل قائمة الموظفين (staff_accounts)'));
         } else {
           setStaffList((stfRes.data || []) as StaffMember[]);
