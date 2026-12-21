@@ -19,8 +19,8 @@ export const TopCategoryBar: React.FC<TopCategoryBarProps> = ({
 }) => {
   return (
     <nav
-      aria-label="شريط الأقسام العلوي"
-      className="relative z-40 border-b border-white/15 bg-[#172554] text-white"
+      aria-label="شريط الأقسام"
+      className="relative z-30 border-b border-[#E7DED8] bg-white text-[#1F1216] shadow-xs"
     >
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 overflow-x-auto px-4 py-2 sm:px-6 no-scrollbar">
         <div className="flex items-center gap-1.5 shrink-0">
@@ -32,10 +32,10 @@ export const TopCategoryBar: React.FC<TopCategoryBarProps> = ({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onSelectCategory(cat.id)}
-                className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+                className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] ${
                   active
-                    ? 'bg-[#0284C7] text-white shadow-sm ring-1 ring-[#38BDF8]/70'
-                    : 'text-slate-100 hover:bg-white/12 hover:text-white'
+                    ? 'bg-[#4A1525] text-white shadow-sm ring-1 ring-[#D97706]/60'
+                    : 'text-[#3B242B] hover:bg-[#FAF7F5] hover:text-[#4A1525]'
                 }`}
               >
                 {cat.name}
@@ -48,10 +48,10 @@ export const TopCategoryBar: React.FC<TopCategoryBarProps> = ({
           type="button"
           aria-pressed={discountedOnly}
           onClick={onSelectOffers}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition whitespace-nowrap cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition whitespace-nowrap cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] ${
             discountedOnly
-              ? 'bg-gradient-to-l from-[#EA580C] to-[#F97316] text-white ring-2 ring-white/80'
-              : 'bg-gradient-to-l from-[#F97316] to-[#EA580C] text-white hover:brightness-105'
+              ? 'bg-gradient-to-l from-[#EA580C] to-[#D97706] text-white ring-2 ring-[#4A1525]/30'
+              : 'bg-gradient-to-l from-[#EA580C] to-[#F97316] text-white hover:brightness-105'
           }`}
         >
           <span>العروض</span>

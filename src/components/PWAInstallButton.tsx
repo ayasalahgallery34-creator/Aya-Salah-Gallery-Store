@@ -36,20 +36,20 @@ export const PWAInstallButton: React.FC = () => {
 
         {showIOSGuide && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-sm rounded-2xl border border-[#E2E8F0] bg-white p-6 text-[#1E293B] shadow-2xl">
+            <div className="w-full max-w-sm rounded-2xl border border-[#E7DED8] bg-white p-6 text-[#1F1216] shadow-2xl">
               <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold">تثبيت المتجر على iPhone</h3>
+                <h3 className="text-lg font-bold text-[#4A1525]">تثبيت المتجر على iPhone</h3>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="rounded-lg p-1.5 text-slate-500 hover:bg-[#F0F9FF]"
+                  className="rounded-lg p-1.5 text-[#5C474E] hover:bg-[#FAF7F5]"
                   aria-label="إغلاق"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <p className="mt-3 text-sm leading-relaxed text-slate-600">
-                1. اضغط على زر <Share className="inline h-4 w-4 mx-1 text-[#2563EB]" />{' '}
+              <p className="mt-3 text-sm leading-relaxed text-[#5C474E]">
+                1. اضغط على زر <Share className="inline h-4 w-4 mx-1 text-[#D97706]" />{' '}
                 <strong>مشاركة</strong> في متصفح Safari.
                 <br />
                 2. مرر للأسفل واختر <strong>إضافة إلى الشاشة الرئيسية</strong>.
@@ -57,7 +57,7 @@ export const PWAInstallButton: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-5 w-full rounded-xl bg-[#2563EB] py-2.5 text-sm font-semibold text-white transition hover:bg-[#1D4ED8]"
+                className="mt-5 w-full rounded-xl bg-[#4A1525] py-2.5 text-sm font-semibold text-white transition hover:bg-[#6B1D34]"
               >
                 حسناً
               </button>
@@ -76,8 +76,8 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-[90] flex items-center gap-2 rounded-xl border border-[#F97316]/40 bg-white px-4 py-2 text-xs font-semibold text-[#1E293B] shadow-lg">
-      <WifiOff className="h-4 w-4 shrink-0 text-[#F97316]" />
+    <div className="fixed bottom-4 right-4 z-[90] flex items-center gap-2 rounded-xl border border-[#EA580C]/40 bg-white px-4 py-2 text-xs font-semibold text-[#1F1216] shadow-lg">
+      <WifiOff className="h-4 w-4 shrink-0 text-[#EA580C]" />
       <span>وضع عدم الاتصال — يتم عرض البيانات المحفوظة مؤقتاً</span>
     </div>
   );

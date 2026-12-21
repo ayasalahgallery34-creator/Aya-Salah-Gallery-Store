@@ -95,27 +95,27 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       aria-modal="true"
       aria-label="دخول الإدارة"
     >
-      <div className="relative w-full max-w-md rounded-2xl border border-[#CBD5E1] bg-white p-6 text-[#0F172A] shadow-2xl">
+      <div className="relative w-full max-w-md rounded-2xl border border-[#E7DED8] bg-white p-6 text-[#1F1216] shadow-2xl">
         <button
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-600 hover:bg-[#F4F6FA] cursor-pointer"
+          className="absolute left-4 top-4 rounded-lg p-1.5 text-[#5C474E] hover:bg-[#FAF7F5] cursor-pointer"
         >
           <X className="h-5 w-5" />
         </button>
 
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] text-white shadow-sm">
-            <Lock className="h-5 w-5" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] text-white shadow-sm">
+            <Lock className="h-5 w-5 text-[#FBBF24]" />
           </div>
           <div>
-            <h2 className="font-display text-lg font-extrabold text-[#1E3A8A]">دخول لوحة الإدارة</h2>
-            <p className="text-xs text-slate-600">AYA SALAH GALLERY</p>
+            <h2 className="font-display text-lg font-extrabold text-[#4A1525]">دخول لوحة الإدارة</h2>
+            <p className="text-xs text-[#5C474E]">AYA SALAH GALLERY</p>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] p-1">
+        <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-1">
           <button
             type="button"
             onClick={() => {
@@ -123,7 +123,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               setError(null);
             }}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
-              mode === 'admin' ? 'bg-white text-[#1D4ED8] shadow-sm' : 'text-slate-500'
+              mode === 'admin' ? 'bg-white text-[#4A1525] shadow-sm' : 'text-[#5C474E]'
             }`}
           >
             <Shield className="h-3.5 w-3.5" />
@@ -136,7 +136,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
               setError(null);
             }}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
-              mode === 'staff' ? 'bg-white text-[#1D4ED8] shadow-sm' : 'text-slate-500'
+              mode === 'staff' ? 'bg-white text-[#4A1525] shadow-sm' : 'text-[#5C474E]'
             }`}
           >
             <UserCheck className="h-3.5 w-3.5" />
@@ -147,7 +147,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
         <form onSubmit={handleSubmit} className="mt-5 space-y-3">
           {mode === 'staff' && (
             <div>
-              <label className="mb-1 block text-xs font-bold text-[#1E293B]">رقم الهاتف</label>
+              <label className="mb-1 block text-xs font-bold text-[#3B242B]">رقم الهاتف</label>
               <input
                 required
                 dir="ltr"
@@ -155,26 +155,26 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="01xxxxxxxxx"
-                className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-right focus:border-[#2563EB] focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm text-right focus:border-[#D97706] focus:bg-white focus:outline-none"
               />
             </div>
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-bold text-[#1E293B]">كلمة المرور</label>
+            <label className="mb-1 block text-xs font-bold text-[#3B242B]">كلمة المرور</label>
             <input
               required
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm focus:border-[#2563EB] focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none"
             />
           </div>
 
           {mode === 'staff' && (
             <div>
-              <label className="mb-1 block text-xs font-bold text-[#1E293B]">
+              <label className="mb-1 block text-xs font-bold text-[#3B242B]">
                 الرمز الإضافي (PIN)
               </label>
               <input
@@ -184,7 +184,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 placeholder="••••"
-                className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm text-right focus:border-[#2563EB] focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm text-right focus:border-[#D97706] focus:bg-white focus:outline-none"
               />
             </div>
           )}
@@ -198,7 +198,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           <button
             type="submit"
             disabled={loading}
-            className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] py-3 text-sm font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60 cursor-pointer"
+            className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] py-3 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>دخول</span>

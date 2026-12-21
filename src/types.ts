@@ -52,6 +52,14 @@ export interface HeaderBannersConfig {
   __initialized_empty__?: boolean;
 }
 
+export interface PromoBannerConfig {
+  enabled: boolean;
+  title: string;
+  subtitle: string;
+  cta_label: string;
+  ends_at: string;
+}
+
 export interface StoreSettings {
   id: number;
   store_name: string;

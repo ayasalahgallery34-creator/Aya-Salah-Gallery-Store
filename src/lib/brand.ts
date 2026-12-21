@@ -1,4 +1,4 @@
-import type { Category, HeaderBannersConfig, PaymentMethodConfig, StoreSettings } from '../types';
+import type { Category, HeaderBannersConfig, PaymentMethodConfig, PromoBannerConfig, StoreSettings } from '../types';
 
 export const BRAND_NAME = 'AYA SALAH GALLERY';
 export const BRAND_ARABIC_TAGLINE = 'المنتجات السعودية في بيتك';
@@ -288,13 +288,41 @@ export function extractCategoryImageOverrides(
   return result;
 }
 
+export const DEFAULT_PROMO_BANNER: PromoBannerConfig = {
+  enabled: true,
+  title: 'عروض حصرية لفترة محدودة',
+  subtitle: 'خصومات مميزة على الأجهزة المنزلية والمنتجات السعودية الأصلية',
+  cta_label: 'تسوّق العروض',
+  ends_at: '',
+};
+
+export function extractPromoBannerConfig(
+  settings: StoreSettings | null | undefined
+): PromoBannerConfig {
+  const pm = (settings?.payment_methods ?? {}) as Record<string, unknown>;
+  const raw = pm.__promo_banner__ as Partial<PromoBannerConfig> | undefined;
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_PROMO_BANNER };
+  }
+  return {
+    enabled: raw.enabled !== false,
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : DEFAULT_PROMO_BANNER.title,
+    subtitle: typeof raw.subtitle === 'string' ? raw.subtitle.trim() : DEFAULT_PROMO_BANNER.subtitle,
+    cta_label:
+      typeof raw.cta_label === 'string' && raw.cta_label.trim()
+        ? raw.cta_label.trim()
+        : DEFAULT_PROMO_BANNER.cta_label,
+    ends_at: typeof raw.ends_at === 'string' ? raw.ends_at.trim() : '',
+  };
+}
+
 export const STORE_CATEGORIES: Category[] = [
   {
     id: 'vacuums',
     slug: 'vacuums',
     name: 'المكانس الكهربائية',
     icon_name: 'wind',
-    accent_color: '#2563EB',
+    accent_color: '#4A1525',
     tagline: 'مكانس قوية وعملية لكل بيت',
     sort_order: 1,
     is_active: true,
@@ -304,7 +332,7 @@ export const STORE_CATEGORIES: Category[] = [
     slug: 'coffee-makers',
     name: 'مكن القهوة',
     icon_name: 'coffee',
-    accent_color: '#06B6D4',
+    accent_color: '#D97706',
     tagline: 'ماكينات قهوة وإسبريسو أصلية',
     sort_order: 2,
     is_active: true,
@@ -314,7 +342,7 @@ export const STORE_CATEGORIES: Category[] = [
     slug: 'steamers',
     name: 'أجهزة البخار',
     icon_name: 'sparkles',
-    accent_color: '#38BDF8',
+    accent_color: '#6B1D34',
     tagline: 'مكاوي وأجهزة تنظيف بالبخار',
     sort_order: 3,
     is_active: true,
@@ -324,7 +352,7 @@ export const STORE_CATEGORIES: Category[] = [
     slug: 'air-fryers',
     name: 'القلايات',
     icon_name: 'flame',
-    accent_color: '#F97316',
+    accent_color: '#EA580C',
     tagline: 'قلايات هوائية صحية وموفرة',
     sort_order: 4,
     is_active: true,
@@ -334,7 +362,7 @@ export const STORE_CATEGORIES: Category[] = [
     slug: 'pressure-cookers',
     name: 'حلل الضغط',
     icon_name: 'utensils',
-    accent_color: '#1D4ED8',
+    accent_color: '#B45309',
     tagline: 'حلل ضغط كهربائية وآمنة',
     sort_order: 5,
     is_active: true,
@@ -344,7 +372,7 @@ export const STORE_CATEGORIES: Category[] = [
     slug: 'food-processors',
     name: 'عجان خلاط كبة محضر طعام',
     icon_name: 'kitchen',
-    accent_color: '#0284C7',
+    accent_color: '#881337',
     tagline: 'عجانات وخلاطات وكبات ومحضرات طعام',
     sort_order: 6,
     is_active: true,

@@ -4,30 +4,28 @@
   --font-display: "Cairo", "Tajawal", sans-serif;
   --font-body: "Tajawal", "Cairo", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
-  --color-brand-sapphire: #1E3A8A;
-  --color-brand-blue: #2563EB;
-  --color-brand-indigo: #1D4ED8;
-  --color-brand-sky: #38BDF8;
-  --color-brand-cobalt: #0284C7;
-  --color-brand-violet: #4F46E5;
-  --color-brand-coral: #F97316;
-  --color-brand-vermilion: #EA580C;
+  --color-brand-burgundy: #4A1525;
+  --color-brand-plum: #350D19;
+  --color-brand-wine: #6B1D34;
   --color-brand-amber: #D97706;
   --color-brand-gold: #B45309;
-  --color-canvas-light: #F4F6FA;
+  --color-brand-gold-soft: #FBBF24;
+  --color-brand-coral: #F97316;
+  --color-brand-vermilion: #EA580C;
+  --color-canvas-light: #FAF7F5;
   --color-surface-card: #FFFFFF;
-  --color-border-crisp: #CBD5E1;
-  --color-border-strong: #94A3B8;
-  --color-text-ink: #0F172A;
-  --color-text-slate: #1E293B;
+  --color-border-crisp: #E7DED8;
+  --color-border-strong: #D6C7BE;
+  --color-text-ink: #1F1216;
+  --color-text-muted: #5C474E;
 }
 
 @layer base {
   html {
     direction: rtl;
     font-family: var(--font-body);
-    background-color: #F4F6FA;
-    color: #0F172A;
+    background-color: #FAF7F5;
+    color: #1F1216;
     scroll-behavior: smooth;
   }
 
@@ -37,7 +35,7 @@
   }
 
   button, a, select, input, textarea {
-    outline-color: #2563EB;
+    outline-color: #D97706;
   }
 
   @media (prefers-reduced-motion: reduce) {

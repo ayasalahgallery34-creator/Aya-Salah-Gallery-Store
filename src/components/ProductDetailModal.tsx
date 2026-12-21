@@ -68,19 +68,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       aria-modal="true"
       aria-label={product.name}
     >
-      <div className="relative my-auto max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] text-[#0F172A] shadow-2xl">
+      <div className="relative my-auto max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#E7DED8] bg-[#FAF7F5] text-[#1F1216] shadow-2xl">
         <button
           type="button"
           onClick={onClose}
           aria-label="إغلاق التفاصيل"
-          className="absolute left-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] shadow-sm transition hover:border-[#0284C7] cursor-pointer"
+          className="absolute left-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#D6C7BE] bg-white text-[#1F1216] shadow-sm transition hover:border-[#D97706] cursor-pointer"
         >
           <X className="h-5 w-5" />
         </button>
 
         <div className="grid gap-6 p-4 sm:p-6 md:grid-cols-12">
           <div className="md:col-span-6">
-            <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white">
+            <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[#E7DED8] bg-white">
               {activeImg ? (
                 <img
                   src={activeImg}
@@ -89,9 +89,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   className="h-full w-full object-contain p-2"
                 />
               ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#F0F9FF] text-slate-400">
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#FAF7F5] text-[#D6C7BE]">
                   <Package className="h-12 w-12" />
-                  <span className="text-xs font-medium">لا توجد صورة متاحة</span>
+                  <span className="text-xs font-medium text-[#5C474E]">لا توجد صورة متاحة</span>
                 </div>
               )}
             </div>
@@ -104,7 +104,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     type="button"
                     onClick={() => setActiveImgIdx(i)}
                     className={`h-16 w-16 shrink-0 overflow-hidden rounded-xl border bg-white p-1 transition cursor-pointer ${
-                      i === activeImgIdx ? 'border-[#2563EB] ring-1 ring-[#2563EB]' : 'border-[#E2E8F0]'
+                      i === activeImgIdx ? 'border-[#4A1525] ring-1 ring-[#D97706]' : 'border-[#E7DED8]'
                     }`}
                   >
                     <img
@@ -138,19 +138,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               )}
             </div>
 
-            <h2 className="mt-2 font-display text-xl font-extrabold text-[#1E293B] sm:text-2xl">
+            <h2 className="mt-2 font-display text-xl font-extrabold text-[#1F1216] sm:text-2xl">
               {product.name}
             </h2>
 
-            <div className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+            <div className="mt-2 flex items-center gap-2 text-xs text-[#5C474E]">
               <div className="flex items-center gap-0.5">
                 {[1, 2, 3, 4, 5].map((s) => (
                   <Star
                     key={s}
                     className={`h-3.5 w-3.5 ${
                       s <= Math.round(reviewsData.ratingAverage)
-                        ? 'fill-[#F97316] text-[#F97316]'
-                        : 'text-slate-300'
+                        ? 'fill-[#D97706] text-[#D97706]'
+                        : 'text-[#D6C7BE]'
                     }`}
                   />
                 ))}
@@ -160,16 +160,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <span className="tabular-nums">{reviewsData.reviewCount} تقييم</span>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-baseline gap-3 border-y border-[#CBD5E1] py-3">
-              <span className="font-mono text-2xl font-extrabold text-[#1E3A8A] tabular-nums">
+            <div className="mt-4 flex flex-wrap items-baseline gap-3 border-y border-[#E7DED8] py-3">
+              <span className="font-mono text-2xl font-extrabold text-[#4A1525] tabular-nums">
                 {formatCurrency(pricing.finalPrice)}
               </span>
               {pricing.compareAtPrice && pricing.hasDiscount && (
                 <>
-                  <span className="font-mono text-sm text-slate-500 line-through tabular-nums">
+                  <span className="font-mono text-sm text-[#7A6169] line-through tabular-nums">
                     {formatCurrency(pricing.compareAtPrice)}
                   </span>
-                  <span className="rounded-md bg-gradient-to-l from-[#F97316] to-[#EA580C] px-2 py-0.5 font-mono text-xs font-bold text-white tabular-nums">
+                  <span className="rounded-md bg-gradient-to-l from-[#EA580C] to-[#F97316] px-2 py-0.5 font-mono text-xs font-bold text-white tabular-nums">
                     وفر {pricing.discountPercent}%
                   </span>
                 </>
@@ -177,18 +177,18 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-medium">
-              <span className={outOfStock ? 'font-bold text-[#E11D48]' : 'font-semibold text-[#0284C7]'}>
+              <span className={outOfStock ? 'font-bold text-[#E11D48]' : 'font-semibold text-[#B45309]'}>
                 {outOfStock
                   ? 'غير متوفر حالياً'
                   : `متوفر بالمخزون (${product.stock_quantity} قطعة)`}
               </span>
               {product.warranty && (
                 <>
-                  <span aria-hidden="true" className="text-slate-300">
+                  <span aria-hidden="true" className="text-[#D6C7BE]">
                     ·
                   </span>
-                  <span className="inline-flex items-center gap-1 font-medium text-[#4F46E5]">
-                    <ShieldCheck className="h-3.5 w-3.5 text-[#6366F1]" />
+                  <span className="inline-flex items-center gap-1 font-medium text-[#4A1525]">
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#D97706]" />
                     {product.warranty}
                   </span>
                 </>
@@ -197,7 +197,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
             {variants.length > 0 && (
               <div className="mt-4">
-                <p className="text-xs font-bold text-[#1E293B]">اختر المقاس / السعة / اللون:</p>
+                <p className="text-xs font-bold text-[#1F1216]">اختر المقاس / السعة / اللون:</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {variants.map((v) => {
                     const isSelected = activeVariant?.id === v.id;
@@ -208,8 +208,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         onClick={() => setSelectedVariantId(v.id)}
                         className={`rounded-xl border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
                           isSelected
-                            ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                            : 'border-[#E2E8F0] bg-white text-[#1E293B] hover:border-[#2563EB]'
+                            ? 'border-[#4A1525] bg-[#4A1525] text-white'
+                            : 'border-[#E7DED8] bg-white text-[#1F1216] hover:border-[#D97706]'
                         }`}
                       >
                         {formatVariantLabel(v) || 'اختيار'}
@@ -221,7 +221,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             )}
 
             {product.description && (
-              <p className="mt-4 text-sm leading-relaxed text-slate-600">{product.description}</p>
+              <p className="mt-4 text-sm leading-relaxed text-[#5C474E]">{product.description}</p>
             )}
 
             <div className="mt-5 flex flex-wrap gap-2">
@@ -229,7 +229,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 type="button"
                 disabled={outOfStock}
                 onClick={() => onAddToCart(product, activeVariant)}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-5 py-3 text-sm font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-5 py-3 text-sm font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
                 <ShoppingBag className="h-4 w-4" />
                 <span>{outOfStock ? 'نفذت الكمية' : 'أضف إلى السلة'}</span>
@@ -240,8 +240,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 onClick={() => onToggleCompare(product)}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-4 py-3 text-xs font-semibold transition cursor-pointer ${
                   isCompared
-                    ? 'border-[#06B6D4] bg-[#F0F9FF] text-[#1D4ED8]'
-                    : 'border-[#E2E8F0] bg-white text-[#1E293B] hover:border-[#2563EB]'
+                    ? 'border-[#D97706] bg-[#FEF3C7]/60 text-[#4A1525]'
+                    : 'border-[#E7DED8] bg-white text-[#1F1216] hover:border-[#D97706]'
                 }`}
                 title="مقارنة المنتج"
               >
@@ -252,46 +252,46 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <button
                 type="button"
                 onClick={handleCopyDeepLink}
-                className="inline-flex items-center justify-center rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-3 text-[#1E293B] transition hover:border-[#2563EB] cursor-pointer"
+                className="inline-flex items-center justify-center rounded-xl border border-[#E7DED8] bg-white px-3.5 py-3 text-[#1F1216] transition hover:border-[#D97706] cursor-pointer"
                 title="نسخ رابط المنتج"
               >
-                {copiedLink ? <Check className="h-4 w-4 text-[#0284C7]" /> : <Share2 className="h-4 w-4" />}
+                {copiedLink ? <Check className="h-4 w-4 text-[#D97706]" /> : <Share2 className="h-4 w-4" />}
               </button>
             </div>
           </div>
         </div>
 
-        <div className="grid gap-6 border-t border-[#E2E8F0] bg-white p-4 sm:p-6 md:grid-cols-2">
+        <div className="grid gap-6 border-t border-[#E7DED8] bg-white p-4 sm:p-6 md:grid-cols-2">
           <div>
-            <h3 className="font-display text-sm font-bold text-[#1D4ED8]">المواصفات</h3>
+            <h3 className="font-display text-sm font-bold text-[#4A1525]">المواصفات</h3>
             {specs.length > 0 ? (
-              <dl className="mt-3 divide-y divide-[#F1F5F9] text-sm">
+              <dl className="mt-3 divide-y divide-[#F0E9E4] text-sm">
                 {specs.map((spec) => (
                   <div key={spec.key} className="flex items-center justify-between gap-4 py-2">
-                    <dt className="text-slate-500">{spec.key}</dt>
-                    <dd className="font-semibold text-[#1E293B] text-left">{spec.value}</dd>
+                    <dt className="text-[#5C474E]">{spec.key}</dt>
+                    <dd className="font-semibold text-[#1F1216] text-left">{spec.value}</dd>
                   </div>
                 ))}
               </dl>
             ) : (
-              <p className="mt-2 text-xs text-slate-500">
+              <p className="mt-2 text-xs text-[#5C474E]">
                 تواصل معنا عبر واتساب لأي استفسارات إضافية حول المواصفات الفنية.
               </p>
             )}
           </div>
 
           <div>
-            <h3 className="font-display text-sm font-bold text-[#1D4ED8]">آراء العملاء</h3>
+            <h3 className="font-display text-sm font-bold text-[#4A1525]">آراء العملاء</h3>
             <div className="mt-3 space-y-3">
               {reviewsData.reviews.map((rev) => (
-                <div key={rev.id} className="rounded-xl border border-[#DBEAFE] bg-[#F0F9FF]/60 p-3">
+                <div key={rev.id} className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#1E293B]">
-                      {rev.author} <span className="font-normal text-slate-500">· {rev.city}</span>
+                    <span className="font-bold text-[#1F1216]">
+                      {rev.author} <span className="font-normal text-[#5C474E]">· {rev.city}</span>
                     </span>
-                    <span className="text-slate-400">{rev.dateLabel}</span>
+                    <span className="text-[#7A6169]">{rev.dateLabel}</span>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{rev.comment}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#5C474E]">{rev.comment}</p>
                 </div>
               ))}
             </div>

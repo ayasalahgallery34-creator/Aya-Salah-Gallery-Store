@@ -38,9 +38,9 @@ export const CompareModal: React.FC<CompareModalProps> = ({
       aria-modal="true"
       aria-label="مقارنة المنتجات"
     >
-      <div className="my-auto max-h-[90vh] w-full max-w-5xl overflow-auto rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-5 text-[#0F172A] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#CBD5E1] pb-3">
-          <h2 className="font-display text-lg font-extrabold text-[#1E3A8A]">
+      <div className="my-auto max-h-[90vh] w-full max-w-5xl overflow-auto rounded-2xl border border-[#E7DED8] bg-[#FAF7F5] p-5 text-[#1F1216] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#E7DED8] pb-3">
+          <h2 className="font-display text-lg font-extrabold text-[#4A1525]">
             مقارنة المنتجات ({products.length})
           </h2>
           <button
@@ -62,14 +62,14 @@ export const CompareModal: React.FC<CompareModalProps> = ({
             <table className="w-full min-w-[600px] border-collapse text-sm">
               <thead>
                 <tr>
-                  <th className="w-36 border-b border-[#E2E8F0] p-3 text-right text-xs font-bold text-slate-500">
+                  <th className="w-36 border-b border-[#E7DED8] p-3 text-right text-xs font-bold text-[#5C474E]">
                     البند
                   </th>
                   {products.map((p) => {
                     const img = getPrimaryProductImage(p);
                     return (
-                      <th key={p.id} className="border-b border-[#E2E8F0] p-3 text-center align-top">
-                        <div className="relative mx-auto h-24 w-24 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-1">
+                      <th key={p.id} className="border-b border-[#E7DED8] p-3 text-center align-top">
+                        <div className="relative mx-auto h-24 w-24 overflow-hidden rounded-xl border border-[#E7DED8] bg-white p-1">
                           {img ? (
                             <img
                               src={img}
@@ -78,7 +78,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                               className="h-full w-full object-contain"
                             />
                           ) : (
-                            <div className="flex h-full w-full items-center justify-center text-slate-300">
+                            <div className="flex h-full w-full items-center justify-center text-[#D6C7BE]">
                               <Package className="h-7 w-7" />
                             </div>
                           )}
@@ -87,7 +87,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemove(p.id)}
-                          className="mt-1 inline-flex items-center gap-1 text-[11px] text-red-600 hover:underline cursor-pointer"
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] text-[#E11D48] hover:underline cursor-pointer"
                         >
                           <Trash2 className="h-3 w-3" />
                           <span>إزالة</span>
@@ -97,13 +97,13 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                   })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2E8F0] bg-white">
+              <tbody className="divide-y divide-[#E7DED8] bg-white">
                 <tr>
-                  <td className="p-3 text-xs font-bold text-slate-600">السعر النهائي</td>
+                  <td className="p-3 text-xs font-bold text-[#5C474E]">السعر النهائي</td>
                   {products.map((p) => {
                     const pr = computeEffectivePrice(p, offers, null, categories, branches);
                     return (
-                      <td key={p.id} className="p-3 text-center font-mono font-bold text-[#1D4ED8] tabular-nums">
+                      <td key={p.id} className="p-3 text-center font-mono font-bold text-[#4A1525] tabular-nums">
                         {formatCurrency(pr.finalPrice)}
                       </td>
                     );
@@ -146,7 +146,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
                         type="button"
                         disabled={p.stock_quantity <= 0}
                         onClick={() => onAddToCart(p)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#4A1525] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#6B1D34] disabled:opacity-50 cursor-pointer"
                       >
                         <ShoppingBag className="h-3.5 w-3.5" />
                         <span>أضف للسلة</span>

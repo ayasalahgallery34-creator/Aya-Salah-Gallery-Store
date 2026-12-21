@@ -25,6 +25,7 @@ import { TopCategoryBar } from './components/TopCategoryBar';
 import { StoreHeader } from './components/StoreHeader';
 import { HeaderBannerCarousel } from './components/HeaderBannerCarousel';
 import { BridesShelfHero } from './components/BridesShelfHero';
+import { PromoCountdownBanner } from './components/PromoCountdownBanner';
 import { PromoOffersStrip } from './components/PromoOffersStrip';
 import { CategoryCarousel } from './components/CategoryCarousel';
 import { StorefrontCatalog } from './components/StorefrontCatalog';
@@ -267,13 +268,11 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6FA] text-[#0F172A]">
-      <TopCategoryBar
-        categories={storeCategories}
-        selectedCategoryId={selectedCategoryId}
-        discountedOnly={discountedOnly}
-        onSelectCategory={handleSelectCategoryAndScroll}
-        onSelectOffers={() => {
+    <div className="min-h-screen bg-[#FAF7F5] text-[#1F1216]">
+      <PromoCountdownBanner
+        settings={settings}
+        offers={offers}
+        onShopOffers={() => {
           setSelectedCategoryId('all');
           setSelectedBranchId('all');
           setDiscountedOnly(true);
@@ -291,6 +290,19 @@ export default function App() {
         onOpenCompare={() => setCompareOpen(true)}
         onOpenAdmin={handleOpenAdmin}
         isAdminLoggedIn={Boolean(adminSession)}
+      />
+
+      <TopCategoryBar
+        categories={storeCategories}
+        selectedCategoryId={selectedCategoryId}
+        discountedOnly={discountedOnly}
+        onSelectCategory={handleSelectCategoryAndScroll}
+        onSelectOffers={() => {
+          setSelectedCategoryId('all');
+          setSelectedBranchId('all');
+          setDiscountedOnly(true);
+          scrollToCatalog();
+        }}
       />
 
       <main>
@@ -352,24 +364,24 @@ export default function App() {
       <OfflineIndicator />
 
       {toast && (
-        <div className="fixed bottom-20 left-1/2 z-[80] -translate-x-1/2 rounded-xl border border-white/20 bg-[#1E3A8A] px-5 py-2.5 text-xs font-bold text-white shadow-xl whitespace-nowrap">
+        <div className="fixed bottom-20 left-1/2 z-[80] -translate-x-1/2 rounded-xl border border-[#D97706]/50 bg-[#4A1525] px-5 py-2.5 text-xs font-bold text-white shadow-xl whitespace-nowrap">
           {toast}
         </div>
       )}
 
       {/* Quick Category Image Edit Modal for Admins */}
       {editingCategoryImage && adminSession && (
-        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-2xl">
+        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+          <div className="relative w-full max-w-md rounded-2xl border border-[#E7DED8] bg-white p-5 shadow-2xl">
             <button
               type="button"
               onClick={() => setEditingCategoryImage(null)}
               aria-label="إغلاق"
-              className="absolute left-3 top-3 rounded-lg p-1.5 text-slate-600 hover:bg-[#F4F6FA] cursor-pointer"
+              className="absolute left-3 top-3 rounded-lg p-1.5 text-[#5C474E] hover:bg-[#FAF7F5] cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
-            <h3 className="font-display text-base font-extrabold text-[#1E3A8A] mb-3">
+            <h3 className="font-display text-base font-extrabold text-[#4A1525] mb-3">
               تعديل صورة قسم: {editingCategoryImage.name}
             </h3>
             <ImageUploadField

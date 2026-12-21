@@ -48,6 +48,7 @@ import { supabase } from '../../lib/supabase';
 import {
   extractCategoryImageOverrides,
   extractHeaderBanners,
+  extractPromoBannerConfig,
   getCategoryCardImageUrl,
   getPaymentMethodConfig,
   normalizeStoreSettings,
@@ -378,6 +379,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     target_ids: '',
     ends_at: '',
   });
+
+  // Top Promo Countdown Banner draft (stored in existing store_settings.payment_methods.__promo_banner__)
+  const [promoBannerDraft, setPromoBannerDraft] = useState(() => {
+    const initial = extractPromoBannerConfig(settings);
+    return {
+      ...initial,
+      ends_at_local: initial.ends_at
+        ? new Date(initial.ends_at).toISOString().slice(0, 16)
+        : '',
+    };
+  });
+  const [promoBannerSaving, setPromoBannerSaving] = useState(false);
+
+  useEffect(() => {
+    const synced = extractPromoBannerConfig(settings);
+    setPromoBannerDraft({
+      ...synced,
+      ends_at_local: synced.ends_at && !Number.isNaN(Date.parse(synced.ends_at))
+        ? new Date(Date.parse(synced.ends_at) - new Date().getTimezoneOffset() * 60000)
+            .toISOString()
+            .slice(0, 16)
+        : '',
+    });
+  }, [settings]);
 
   // Quick Expense draft
   const [expDraft, setExpDraft] = useState({
@@ -901,6 +926,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     broadcastCatalogInvalidation();
     await onRefreshCatalog();
     notify('تم إضافة العرض.');
+  };
+
+  const handleSavePromoBanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPromoBannerSaving(true);
+    try {
+      const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const endsAtIso = promoBannerDraft.ends_at_local
+        ? new Date(promoBannerDraft.ends_at_local).toISOString()
+        : '';
+      const { error } = await supabase
+        .from('store_settings')
+        .update({
+          payment_methods: {
+            ...existingPm,
+            __promo_banner__: {
+              enabled: promoBannerDraft.enabled,
+              title: promoBannerDraft.title.trim(),
+              subtitle: promoBannerDraft.subtitle.trim(),
+              cta_label: promoBannerDraft.cta_label.trim() || 'تسوّق العروض',
+              ends_at: endsAtIso,
+            },
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1);
+      if (error) {
+        notify(`تعذر حفظ بانر العد التنازلي: ${error.message}`);
+        return;
+      }
+      broadcastCatalogInvalidation();
+      await onRefreshCatalog();
+      notify('تم حفظ إعدادات بانر العد التنازلي بنجاح.');
+    } finally {
+      setPromoBannerSaving(false);
+    }
   };
 
   const handleAddExpense = async (e: React.FormEvent) => {
@@ -1741,27 +1802,113 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* OFFERS */}
           {activeTab === 'offers' && (
             <div className="space-y-5">
+              <form
+                onSubmit={handleSavePromoBanner}
+                className="space-y-3 rounded-2xl border border-[#D97706]/40 bg-white p-5 shadow-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-extrabold text-[#4A1525]">
+                      بانر العد التنازلي العلوي
+                    </h2>
+                    <p className="text-xs text-[#5C474E]">
+                      يتحكم في الشريط الترويجي أعلى المتجر (العنوان، الوصف، العداد التنازلي، وزر تسوّق العروض).
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={promoBannerDraft.enabled}
+                      onChange={(e) =>
+                        setPromoBannerDraft({ ...promoBannerDraft, enabled: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-[#4A1525]"
+                    />
+                    <span>{promoBannerDraft.enabled ? 'مفعّل وظاهر' : 'مخفي حالياً'}</span>
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <input
+                    value={promoBannerDraft.title}
+                    onChange={(e) =>
+                      setPromoBannerDraft({ ...promoBannerDraft, title: e.target.value })
+                    }
+                    placeholder="عنوان البانر"
+                    className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={promoBannerDraft.subtitle}
+                    onChange={(e) =>
+                      setPromoBannerDraft({ ...promoBannerDraft, subtitle: e.target.value })
+                    }
+                    placeholder="النص الفرعي"
+                    className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={promoBannerDraft.cta_label}
+                    onChange={(e) =>
+                      setPromoBannerDraft({ ...promoBannerDraft, cta_label: e.target.value })
+                    }
+                    placeholder="نص الزر (مثال: تسوّق العروض)"
+                    className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="datetime-local"
+                    value={promoBannerDraft.ends_at_local}
+                    onChange={(e) =>
+                      setPromoBannerDraft({ ...promoBannerDraft, ends_at_local: e.target.value })
+                    }
+                    aria-label="تاريخ انتهاء العد التنازلي"
+                    className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={promoBannerSaving}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>{promoBannerSaving ? 'جاري الحفظ...' : 'حفظ البانر العلوي'}</span>
+                  </button>
+                  {promoBannerDraft.ends_at_local && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPromoBannerDraft({ ...promoBannerDraft, ends_at_local: '' })
+                      }
+                      className="text-xs font-bold text-[#EA580C] hover:underline cursor-pointer"
+                    >
+                      مسح التاريخ (استخدام أقرب عرض نشط)
+                    </button>
+                  )}
+                </div>
+              </form>
+
               <form onSubmit={handleAddOffer} className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#1D4ED8]">
+                <h2 className="font-display text-base font-extrabold text-[#4A1525]">
                   إضافة عرض ترويجي
                 </h2>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <input required value={offerDraft.title} onChange={(e) => setOfferDraft({ ...offerDraft, title: e.target.value })} placeholder="عنوان العرض *" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm" />
-                  <select value={offerDraft.discount_type} onChange={(e) => setOfferDraft({ ...offerDraft, discount_type: e.target.value as 'percentage' | 'fixed_price' })} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm">
+                  <input required value={offerDraft.title} onChange={(e) => setOfferDraft({ ...offerDraft, title: e.target.value })} placeholder="عنوان العرض *" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm" />
+                  <input value={offerDraft.description} onChange={(e) => setOfferDraft({ ...offerDraft, description: e.target.value })} placeholder="وصف مختصر للعرض" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm" />
+                  <select value={offerDraft.discount_type} onChange={(e) => setOfferDraft({ ...offerDraft, discount_type: e.target.value as 'percentage' | 'fixed_price' })} className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm">
                     <option value="percentage">نسبة خصم (%)</option>
                     <option value="fixed_price">سعر ثابت (ج.م)</option>
                   </select>
-                  <input required type="number" value={offerDraft.discount_value} onChange={(e) => setOfferDraft({ ...offerDraft, discount_value: e.target.value })} placeholder="القيمة" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-mono" />
-                  <select value={offerDraft.target_type} onChange={(e) => setOfferDraft({ ...offerDraft, target_type: e.target.value as 'all' | 'category' | 'branch' | 'products' })} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm">
+                  <input required type="number" value={offerDraft.discount_value} onChange={(e) => setOfferDraft({ ...offerDraft, discount_value: e.target.value })} placeholder="القيمة" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm font-mono" />
+                  <select value={offerDraft.target_type} onChange={(e) => setOfferDraft({ ...offerDraft, target_type: e.target.value as 'all' | 'category' | 'branch' | 'products' })} className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm">
                     <option value="all">جميع المنتجات</option>
                     <option value="category">قسم محدد</option>
                     <option value="branch">فرع محدد</option>
                     <option value="products">منتجات محددة</option>
                   </select>
-                  <input value={offerDraft.target_ids} onChange={(e) => setOfferDraft({ ...offerDraft, target_ids: e.target.value })} placeholder="معرّفات/أسماء (مفصولة بفاصلة)" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm" />
-                  <input type="datetime-local" value={offerDraft.ends_at} onChange={(e) => setOfferDraft({ ...offerDraft, ends_at: e.target.value })} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs" />
+                  <input value={offerDraft.target_ids} onChange={(e) => setOfferDraft({ ...offerDraft, target_ids: e.target.value })} placeholder="معرّفات/أسماء (مفصولة بفاصلة)" className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-sm" />
+                  <input type="datetime-local" value={offerDraft.ends_at} onChange={(e) => setOfferDraft({ ...offerDraft, ends_at: e.target.value })} className="rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] px-3 py-2 text-xs" />
                 </div>
-                <button type="submit" className="rounded-xl bg-[#2563EB] px-5 py-2 text-xs font-bold text-white cursor-pointer">
+                <button type="submit" className="rounded-xl bg-[#4A1525] px-5 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#6B1D34]">
                   حفظ العرض
                 </button>
               </form>
