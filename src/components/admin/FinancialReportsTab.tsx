@@ -189,46 +189,46 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
+        <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-slate-600">
             <span>صافي المبيعات (دون الشحن)</span>
             <ShoppingBag className="h-4 w-4 text-[#2563EB]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-extrabold text-[#1E293B] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#0F172A] tabular-nums">
             {formatCurrency(stats.sales)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+          <p className="mt-1 text-[11px] text-slate-600 tabular-nums">
             {stats.ordersCount} طلب فعّال
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
+        <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-slate-600">
             <span>إجمالي الشحن (منفصل)</span>
-            <Truck className="h-4 w-4 text-[#06B6D4]" />
+            <Truck className="h-4 w-4 text-[#0284C7]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-extrabold text-[#1E293B] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#0F172A] tabular-nums">
             {formatCurrency(stats.shipping)}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
+        <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-slate-600">
             <span>التكلفة والمصروفات</span>
-            <Wallet className="h-4 w-4 text-[#F97316]" />
+            <Wallet className="h-4 w-4 text-[#EA580C]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-extrabold text-[#1E293B] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#0F172A] tabular-nums">
             {formatCurrency(stats.costTotal + stats.expensesTotal)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+          <p className="mt-1 text-[11px] text-slate-600 tabular-nums">
             تكلفة {formatCurrency(stats.costTotal)} · مصروفات {formatCurrency(stats.expensesTotal)}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#2563EB] bg-[#2563EB] p-4 text-white">
-          <div className="flex items-center justify-between text-xs text-[#F0F9FF]">
+        <div className="rounded-2xl border border-[#1E3A8A] bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] p-4 text-white shadow-sm">
+          <div className="flex items-center justify-between text-xs text-slate-100">
             <span>صافي الربح</span>
-            <TrendingUp className="h-4 w-4" />
+            <TrendingUp className="h-4 w-4 text-[#38BDF8]" />
           </div>
           <p className="mt-2 font-mono text-xl font-extrabold tabular-nums">
             {formatCurrency(stats.netProfit)}

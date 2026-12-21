@@ -283,14 +283,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-start bg-slate-900/45 backdrop-blur-sm">
-      <div className="flex h-full w-full max-w-lg flex-col bg-[#F8FAFC] text-[#1E293B] shadow-2xl">
+      <div className="flex h-full w-full max-w-lg flex-col bg-[#F4F6FA] text-[#0F172A] shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#DBEAFE] bg-white px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[#1E3A8A] bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-5 py-4 text-white">
           <div>
-            <h2 className="font-display text-lg font-extrabold text-[#1D4ED8]">
+            <h2 className="font-display text-lg font-extrabold text-white">
               سلة التسوق وإتمام الطلب
             </h2>
-            <p className="text-xs text-slate-500 tabular-nums">{items.length} صنف في السلة</p>
+            <p className="text-xs text-slate-200 tabular-nums">{items.length} صنف في السلة</p>
           </div>
           <button
             type="button"
@@ -299,7 +299,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               onClose();
             }}
             aria-label="إغلاق السلة"
-            className="rounded-lg p-1.5 text-slate-500 hover:bg-[#F0F9FF] hover:text-[#1D4ED8] cursor-pointer"
+            className="rounded-lg p-1.5 text-white/90 hover:bg-white/15 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -427,21 +427,23 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               {/* Free shipping progress */}
               {!shippingStopped && settings.free_shipping_enabled && settings.free_shipping_threshold > 0 && (
-                <div className="rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] p-3 text-xs text-[#1E293B]">
+                <div className="rounded-xl border border-[#CBD5E1] bg-white p-3 text-xs text-[#0F172A] shadow-xs">
                   {summary.shipping.isFree ? (
-                    <p className="font-bold text-[#0369A1]">مبروك! طلبك مؤهل للشحن المجاني.</p>
+                    <span className="inline-flex items-center rounded-full bg-gradient-to-l from-[#D97706] to-[#B45309] px-3 py-1 text-[11px] font-bold text-white shadow-xs">
+                      مبروك! طلبك مؤهل للشحن المجاني.
+                    </span>
                   ) : (
                     <>
                       <p>
                         أضيفي منتجات بقيمة{' '}
-                        <strong className="font-mono text-[#1D4ED8] tabular-nums">
+                        <strong className="font-mono text-[#1E3A8A] tabular-nums">
                           {formatCurrency(summary.shipping.remainingForFree)}
                         </strong>{' '}
                         للحصول على شحن مجاني!
                       </p>
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#DBEAFE]">
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E2E8F0]">
                         <div
-                          className="h-full rounded-full bg-[#0284C7] transition-all"
+                          className="h-full rounded-full bg-gradient-to-l from-[#D97706] to-[#F59E0B] transition-all"
                           style={{
                             width: `${Math.min(
                               100,
@@ -516,11 +518,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               {/* Payment Methods */}
-              <div className="space-y-2.5 rounded-2xl border border-[#E2E8F0] bg-white p-4">
-                <h3 className="font-display text-sm font-bold text-[#1D4ED8]">طريقة الدفع</h3>
+              <div className="space-y-2.5 rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
+                <h3 className="font-display text-sm font-extrabold text-[#1E3A8A]">طريقة الدفع</h3>
 
                 {codCfg.enabled && (
-                  <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${paymentMethod === 'cod' ? 'border-[#2563EB] bg-[#F0F9FF]' : 'border-[#E2E8F0]'}`}>
+                  <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${paymentMethod === 'cod' ? 'border-[#2563EB] bg-[#EFF6FF] ring-1 ring-[#2563EB]/20' : 'border-[#CBD5E1] hover:border-[#94A3B8]'}`}>
                     <input
                       type="radio"
                       name="payment_method"
@@ -529,24 +531,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       className="mt-1 accent-[#2563EB]"
                     />
                     <div className="flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#0F172A]">
                         <Banknote className="h-4 w-4 text-[#2563EB]" />
                         <span>{codCfg.label}</span>
                         {codCfg.badge_enabled && codCfg.badge && (
-                          <span className="rounded-md bg-[#D97706] px-2 py-0.5 text-[10px] font-bold text-white">
+                          <span className="rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                             {codCfg.badge}
                           </span>
                         )}
                       </div>
                       {codCfg.instructions && (
-                        <p className="mt-0.5 text-xs text-slate-500">{codCfg.instructions}</p>
+                        <p className="mt-0.5 text-xs text-slate-600">{codCfg.instructions}</p>
                       )}
                     </div>
                   </label>
                 )}
 
                 {instapayCfg.enabled && (
-                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'instapay' ? 'border-[#2563EB] bg-[#F0F9FF]' : 'border-[#E2E8F0]'}`}>
+                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'instapay' ? 'border-[#2563EB] bg-[#EFF6FF] ring-1 ring-[#2563EB]/20' : 'border-[#CBD5E1] hover:border-[#94A3B8]'}`}>
                     <div className="flex items-start gap-3">
                       <input
                         type="radio"
@@ -556,21 +558,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         className="mt-1 accent-[#2563EB]"
                       />
                       <div className="flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
-                          <Smartphone className="h-4 w-4 text-[#06B6D4]" />
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#0F172A]">
+                          <Smartphone className="h-4 w-4 text-[#0284C7]" />
                           <span>{instapayCfg.label}</span>
                           {instapayCfg.badge_enabled && instapayCfg.badge && (
-                            <span className="rounded-md bg-[#0369A1] px-2 py-0.5 text-[10px] font-bold text-white">
+                            <span className="rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                               {instapayCfg.badge}
                             </span>
                           )}
                         </div>
                         {paymentMethod === 'instapay' && (
-                          <div className="mt-2 space-y-1.5 rounded-lg border border-[#DBEAFE] bg-white p-2.5 text-xs">
+                          <div className="mt-2 space-y-1.5 rounded-lg border border-[#CBD5E1] bg-white p-2.5 text-xs">
                             {instapayCfg.account_name && <p>اسم الحساب: <strong>{instapayCfg.account_name}</strong></p>}
                             {instapayCfg.account_number && (
                               <div className="flex items-center justify-between gap-2">
-                                <span dir="ltr" className="font-mono font-bold text-[#1D4ED8]">{instapayCfg.account_number}</span>
+                                <span dir="ltr" className="font-mono font-bold text-[#1E3A8A]">{instapayCfg.account_number}</span>
                                 <button
                                   type="button"
                                   onClick={() => handleCopyAccount(instapayCfg.account_number || '')}
@@ -581,7 +583,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 </button>
                               </div>
                             )}
-                            {instapayCfg.instructions && <p className="text-slate-500">{instapayCfg.instructions}</p>}
+                            {instapayCfg.instructions && <p className="text-slate-600">{instapayCfg.instructions}</p>}
                           </div>
                         )}
                       </div>
@@ -590,7 +592,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 )}
 
                 {vfCfg.enabled && (
-                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'vodafone_cash' ? 'border-[#2563EB] bg-[#F0F9FF]' : 'border-[#E2E8F0]'}`}>
+                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'vodafone_cash' ? 'border-[#2563EB] bg-[#EFF6FF] ring-1 ring-[#2563EB]/20' : 'border-[#CBD5E1] hover:border-[#94A3B8]'}`}>
                     <div className="flex items-start gap-3">
                       <input
                         type="radio"
@@ -600,21 +602,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         className="mt-1 accent-[#2563EB]"
                       />
                       <div className="flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
-                          <Wallet className="h-4 w-4 text-[#F97316]" />
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#0F172A]">
+                          <Wallet className="h-4 w-4 text-[#EA580C]" />
                           <span>{vfCfg.label}</span>
                           {vfCfg.badge_enabled && vfCfg.badge && (
-                            <span className="rounded-md bg-[#D97706] px-2 py-0.5 text-[10px] font-bold text-white">
+                            <span className="rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                               {vfCfg.badge}
                             </span>
                           )}
                         </div>
                         {paymentMethod === 'vodafone_cash' && (
-                          <div className="mt-2 space-y-1.5 rounded-lg border border-[#DBEAFE] bg-white p-2.5 text-xs">
+                          <div className="mt-2 space-y-1.5 rounded-lg border border-[#CBD5E1] bg-white p-2.5 text-xs">
                             {vfCfg.account_name && <p>اسم صاحب المحفظة: <strong>{vfCfg.account_name}</strong></p>}
                             {vfCfg.account_number && (
                               <div className="flex items-center justify-between gap-2">
-                                <span dir="ltr" className="font-mono font-bold text-[#1D4ED8]">{vfCfg.account_number}</span>
+                                <span dir="ltr" className="font-mono font-bold text-[#1E3A8A]">{vfCfg.account_number}</span>
                                 <button
                                   type="button"
                                   onClick={() => handleCopyAccount(vfCfg.account_number || '')}
@@ -625,7 +627,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 </button>
                               </div>
                             )}
-                            {vfCfg.instructions && <p className="text-slate-500">{vfCfg.instructions}</p>}
+                            {vfCfg.instructions && <p className="text-slate-600">{vfCfg.instructions}</p>}
                           </div>
                         )}
                       </div>
@@ -634,7 +636,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 )}
 
                 {ekCfg.enabled && (
-                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'easycash' ? 'border-[#2563EB] bg-[#F0F9FF]' : 'border-[#E2E8F0]'}`}>
+                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'easycash' ? 'border-[#2563EB] bg-[#EFF6FF] ring-1 ring-[#2563EB]/20' : 'border-[#CBD5E1] hover:border-[#94A3B8]'}`}>
                     <div className="flex items-start gap-3">
                       <input
                         type="radio"
@@ -644,11 +646,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         className="mt-1 accent-[#2563EB]"
                       />
                       <div className="flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
-                          <CreditCard className="h-4 w-4 text-[#2563EB]" />
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#0F172A]">
+                          <CreditCard className="h-4 w-4 text-[#4F46E5]" />
                           <span>{ekCfg.label}</span>
                           {ekCfg.badge_enabled && ekCfg.badge && (
-                            <span className="rounded-md bg-[#4F46E5] px-2 py-0.5 text-[10px] font-bold text-white">
+                            <span className="rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                               {ekCfg.badge}
                             </span>
                           )}
@@ -703,26 +705,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
         {/* Footer totals */}
         {!submittedResult && items.length > 0 && (
-          <div className="border-t border-[#E2E8F0] bg-white px-5 py-4">
+          <div className="border-t border-[#CBD5E1] bg-white px-5 py-4 shadow-[0_-4px_12px_rgba(15,23,42,0.06)]">
             <div className="space-y-1 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-500">المجموع الفرعي</span>
-                <span className="font-mono font-semibold tabular-nums">
+                <span className="text-slate-600">المجموع الفرعي</span>
+                <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
                   {formatCurrency(summary.subtotal)}
                 </span>
               </div>
               {summary.discountTotal > 0 && (
-                <div className="flex justify-between font-semibold text-[#F97316]">
+                <div className="flex justify-between font-bold text-[#EA580C]">
                   <span>إجمالي الخصم</span>
-                  <span className="font-mono font-semibold tabular-nums">
+                  <span className="font-mono font-bold tabular-nums">
                     -{formatCurrency(summary.discountTotal)}
                   </span>
                 </div>
               )}
               {!shippingStopped && (
                 <div className="flex justify-between">
-                  <span className="text-slate-500">الشحن</span>
-                  <span className="font-mono font-semibold tabular-nums">
+                  <span className="text-slate-600">الشحن</span>
+                  <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
                     {summary.shipping.isFree
                       ? 'مجاني'
                       : summary.selectedGov
@@ -731,7 +733,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </span>
                 </div>
               )}
-              <div className="flex justify-between border-t border-[#E2E8F0] pt-2 text-base font-extrabold text-[#1D4ED8]">
+              <div className="flex justify-between border-t border-[#CBD5E1] pt-2 text-base font-extrabold text-[#1E3A8A]">
                 <span>الإجمالي النهائي</span>
                 <span className="font-mono tabular-nums">{formatCurrency(summary.total)}</span>
               </div>
@@ -741,7 +743,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               type="submit"
               form="checkout-form"
               disabled={submitting}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] py-3 text-sm font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60 cursor-pointer"
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] py-3 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>

@@ -4,25 +4,30 @@
   --font-display: "Cairo", "Tajawal", sans-serif;
   --font-body: "Tajawal", "Cairo", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-brand-sapphire: #1E3A8A;
   --color-brand-blue: #2563EB;
   --color-brand-indigo: #1D4ED8;
   --color-brand-sky: #38BDF8;
-  --color-brand-ice: #F0F9FF;
-  --color-brand-cyan: #06B6D4;
+  --color-brand-cobalt: #0284C7;
+  --color-brand-violet: #4F46E5;
   --color-brand-coral: #F97316;
-  --color-canvas-light: #F8FAFC;
+  --color-brand-vermilion: #EA580C;
+  --color-brand-amber: #D97706;
+  --color-brand-gold: #B45309;
+  --color-canvas-light: #F4F6FA;
   --color-surface-card: #FFFFFF;
-  --color-border-ice: #DBEAFE;
-  --color-border-soft: #E2E8F0;
-  --color-text-ink: #1E293B;
+  --color-border-crisp: #CBD5E1;
+  --color-border-strong: #94A3B8;
+  --color-text-ink: #0F172A;
+  --color-text-slate: #1E293B;
 }
 
 @layer base {
   html {
     direction: rtl;
     font-family: var(--font-body);
-    background-color: #F8FAFC;
-    color: #1E293B;
+    background-color: #F4F6FA;
+    color: #0F172A;
     scroll-behavior: smooth;
   }
 

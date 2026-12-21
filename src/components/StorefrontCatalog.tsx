@@ -61,17 +61,47 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
       ? branches
       : branches.filter((b) => b.category_id === selectedCategoryId);
 
+  const activeCategory =
+    selectedCategoryId === 'all'
+      ? null
+      : categories.find((c) => c.id === selectedCategoryId) || null;
   const intl = (settings.whatsapp_intl || BRAND_WHATSAPP_INTL).replace(/[^\d]/g, '') || BRAND_WHATSAPP_INTL;
 
   return (
-    <section id="catalog" className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+    <section id="catalog" className="mx-auto max-w-7xl px-4 py-8 sm:px-6 scroll-mt-20">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#CBD5E1] pb-4">
         <div>
-          <h2 className="font-display text-xl font-extrabold text-[#1E293B] sm:text-2xl">
-            جميع المنتجات
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="font-display text-xl font-extrabold text-[#0F172A] sm:text-2xl">
+              {discountedOnly
+                ? 'العروض والخصومات'
+                : activeCategory
+                ? activeCategory.name
+                : 'جميع المنتجات'}
+            </h2>
+            {(activeCategory || discountedOnly) && (
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold text-white ${
+                  discountedOnly
+                    ? 'bg-gradient-to-l from-[#F97316] to-[#EA580C]'
+                    : 'bg-[#0284C7]'
+                }`}
+              >
+                {discountedOnly ? 'خصومات نشطة' : 'قسم مفعّل'}
+              </span>
+            )}
+            {(activeCategory || discountedOnly || selectedBranchId !== 'all') && (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="text-xs font-bold text-[#1E3A8A] underline-offset-2 hover:underline cursor-pointer"
+              >
+                عرض الكل
+              </button>
+            )}
+          </div>
+          <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
             عرض {products.length} منتج
             {selectedCategoryId !== 'all' || discountedOnly ? ' ضمن التصفية الحالية' : ''}
           </p>
@@ -83,8 +113,8 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
             onClick={onToggleDiscountedOnly}
             className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
               discountedOnly
-                ? 'border-[#F97316] bg-[#F97316] text-white'
-                : 'border-[#E2E8F0] bg-white text-[#1E293B] hover:border-[#F97316] hover:text-[#F97316]'
+                ? 'border-[#EA580C] bg-gradient-to-l from-[#F97316] to-[#EA580C] text-white shadow-xs'
+                : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:border-[#EA580C] hover:text-[#EA580C]'
             }`}
           >
             العروض والخصومات
@@ -94,7 +124,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
             value={sortBy}
             onChange={(e) => onSortChange(e.target.value as ProductSortKey)}
             aria-label="ترتيب المنتجات"
-            className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#1E293B] focus:border-[#2563EB] focus:outline-none cursor-pointer"
+            className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40 cursor-pointer"
           >
             <option value="default">الترتيب الافتراضي</option>
             <option value="newest">الأحدث</option>
@@ -111,10 +141,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
           <button
             type="button"
             onClick={() => onBranchChange('all')}
-            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+            className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
               selectedBranchId === 'all'
-                ? 'bg-[#2563EB] text-white'
-                : 'bg-[#F0F9FF] text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                ? 'border-[#0284C7] bg-[#0284C7] text-white shadow-xs'
+                : 'border-[#CBD5E1] bg-white text-[#1E3A8A] hover:border-[#0284C7]'
             }`}
           >
             كل الفروع
@@ -124,10 +154,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
               key={br.id}
               type="button"
               onClick={() => onBranchChange(br.id)}
-              className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 selectedBranchId === br.id
-                  ? 'bg-[#2563EB] text-white'
-                  : 'bg-[#F0F9FF] text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                  ? 'border-[#0284C7] bg-[#0284C7] text-white shadow-xs'
+                  : 'border-[#CBD5E1] bg-white text-[#1E3A8A] hover:border-[#0284C7]'
               }`}
             >
               {br.name}
@@ -140,25 +170,25 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
       {loading && products.length === 0 ? (
         <div className="mt-6 grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-3 xl:grid-cols-4">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="animate-pulse rounded-2xl border border-[#E2E8F0] bg-white p-3">
-              <div className="aspect-[4/3] rounded-xl bg-[#F0F9FF]" />
-              <div className="mt-3 h-3 w-1/2 rounded bg-[#F0F9FF]" />
-              <div className="mt-2 h-4 w-4/5 rounded bg-[#F0F9FF]" />
-              <div className="mt-4 h-8 w-full rounded-xl bg-[#F0F9FF]" />
+            <div key={i} className="animate-pulse rounded-2xl border border-[#CBD5E1] bg-white p-3">
+              <div className="aspect-[4/3] rounded-xl bg-[#E2E8F0]" />
+              <div className="mt-3 h-3 w-1/2 rounded bg-[#E2E8F0]" />
+              <div className="mt-2 h-4 w-4/5 rounded bg-[#E2E8F0]" />
+              <div className="mt-4 h-8 w-full rounded-xl bg-[#E2E8F0]" />
             </div>
           ))}
         </div>
       ) : products.length === 0 ? (
-        <div className="mt-8 rounded-2xl border border-[#DBEAFE] bg-white px-6 py-14 text-center shadow-xs">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F0F9FF] text-[#2563EB]">
+        <div className="mt-8 rounded-2xl border border-[#CBD5E1] bg-white px-6 py-14 text-center shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] text-[#1E3A8A]">
             <Package className="h-7 w-7" />
           </div>
-          <h3 className="mt-4 font-display text-lg font-bold text-[#1E293B]">
+          <h3 className="mt-4 font-display text-lg font-extrabold text-[#0F172A]">
             {allProductsCount === 0
               ? 'جاري تجهيز تشكيلة المنتجات الجديدة'
               : 'لا توجد منتجات مطابقة للبحث'}
           </h3>
-          <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
+          <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
             {allProductsCount === 0
               ? 'يتم حالياً تحديث كتالوج AYA SALAH GALLERY. يمكنك التواصل معنا مباشرة عبر واتساب لطلب أي منتج أو الدخول إلى لوحة الإدارة لإضافة المنتجات أو استيراد ملف Excel.'
               : 'جربي مسح كلمات البحث أو اختيار قسم آخر لعرض جميع المنتجات المتاحة.'}
@@ -168,7 +198,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
               <button
                 type="button"
                 onClick={onClearFilters}
-                className="rounded-xl bg-[#2563EB] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#1D4ED8] cursor-pointer"
+                className="rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-5 py-2.5 text-sm font-bold text-white transition hover:brightness-110 cursor-pointer"
               >
                 عرض كل المنتجات
               </button>
@@ -178,7 +208,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                   href={`https://wa.me/${intl}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#1D4ED8]"
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-5 py-2.5 text-sm font-bold text-white transition hover:brightness-110"
                 >
                   <MessageCircle className="h-4 w-4" />
                   <span>تواصل عبر واتساب</span>
@@ -186,7 +216,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                 <button
                   type="button"
                   onClick={onOpenAdmin}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] px-5 py-2.5 text-sm font-bold text-[#1D4ED8] transition hover:bg-[#DBEAFE] cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] px-5 py-2.5 text-sm font-bold text-[#1E3A8A] transition hover:border-[#0284C7] cursor-pointer"
                 >
                   <Lock className="h-4 w-4" />
                   <span>دخول لوحة الإدارة</span>
@@ -216,13 +246,13 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
             return (
               <article
                 key={product.id}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white transition duration-200 hover:-translate-y-0.5 hover:border-[#38BDF8] hover:shadow-lg"
+                className="group flex flex-col overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-[#0284C7] hover:shadow-lg"
               >
                 {/* Product image */}
                 <button
                   type="button"
                   onClick={() => onOpenProduct(product)}
-                  className="relative block aspect-[4/3] w-full overflow-hidden bg-[#F8FAFC] text-right cursor-pointer"
+                  className="relative block aspect-[4/3] w-full overflow-hidden bg-[#F4F6FA] border-b border-[#E2E8F0] text-right cursor-pointer"
                 >
                   {img ? (
                     <img
@@ -239,18 +269,24 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                   )}
 
                   {pricing.hasDiscount && pricing.discountPercent > 0 && (
-                    <span className="absolute right-3 top-3 rounded-lg bg-gradient-to-l from-[#F97316] to-[#EF4444] px-2 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums shadow-xs">
+                    <span className="absolute right-3 top-3 rounded-lg bg-gradient-to-l from-[#F97316] to-[#EA580C] px-2.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums shadow-sm">
                       -{pricing.discountPercent}%
+                    </span>
+                  )}
+
+                  {product.is_featured && (
+                    <span className="absolute left-3 top-3 rounded-lg bg-[#4F46E5] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                      مميز
                     </span>
                   )}
                 </button>
 
                 {/* Info */}
                 <div className="flex flex-1 flex-col p-4">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span className="truncate">{category?.name || 'منتج مميز'}</span>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span className="truncate font-semibold">{category?.name || 'منتج مميز'}</span>
                     {product.product_code && (
-                      <span dir="ltr" className="font-mono shrink-0">
+                      <span dir="ltr" className="font-mono shrink-0 text-slate-500">
                         {product.product_code}
                       </span>
                     )}
@@ -259,7 +295,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenProduct(product)}
-                    className="mt-1.5 text-right font-display text-sm font-bold leading-snug text-[#1E293B] hover:text-[#2563EB] line-clamp-2 cursor-pointer"
+                    className="mt-1.5 text-right font-display text-sm font-extrabold leading-snug text-[#0F172A] hover:text-[#1D4ED8] line-clamp-2 cursor-pointer"
                   >
                     {product.name}
                   </button>
@@ -275,10 +311,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                             onClick={() =>
                               setSelectedVariants((prev) => ({ ...prev, [product.id]: v.id }))
                             }
-                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
                               selected
-                                ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                                : 'border-[#E2E8F0] text-slate-600 hover:border-[#2563EB]'
+                                ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                                : 'border-[#CBD5E1] text-[#1E293B] hover:border-[#0284C7]'
                             }`}
                           >
                             {v.label || v.size_or_capacity || v.color || 'خيار'}
@@ -290,22 +326,24 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
 
                   <div className="mt-auto pt-4">
                     <div className="flex items-baseline gap-2">
-                      <span className="font-mono text-base font-extrabold text-[#1D4ED8] tabular-nums">
+                      <span className="font-mono text-base font-extrabold text-[#1E3A8A] tabular-nums">
                         {formatCurrency(pricing.finalPrice)}
                       </span>
                       {pricing.compareAtPrice && pricing.hasDiscount && (
-                        <span className="font-mono text-xs text-slate-400 line-through tabular-nums">
+                        <span className="font-mono text-xs text-slate-500 line-through tabular-nums">
                           {formatCurrency(pricing.compareAtPrice)}
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
-                      <span className={outOfStock ? 'font-bold text-[#E11D48]' : 'font-semibold text-[#0284C7]'}>
+                    <div className="mt-1 flex items-center justify-between text-[11px]">
+                      <span className={outOfStock ? 'font-bold text-[#E11D48]' : 'font-bold text-[#0284C7]'}>
                         {outOfStock ? 'غير متوفر' : 'متوفر'}
                       </span>
                       {product.warranty && (
-                        <span className="truncate font-medium text-[#4F46E5]">{product.warranty}</span>
+                        <span className="truncate rounded bg-[#4F46E5]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#4F46E5]">
+                          {product.warranty}
+                        </span>
                       )}
                     </div>
 
@@ -314,7 +352,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                         type="button"
                         disabled={outOfStock}
                         onClick={() => onAddToCart(product, activeVariant)}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] py-2.5 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] py-2.5 text-xs font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                       >
                         <ShoppingBag className="h-3.5 w-3.5" />
                         <span>{outOfStock ? 'نفذت الكمية' : 'أضف للسلة'}</span>
@@ -326,8 +364,8 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                         aria-label="إضافة للمقارنة"
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
                           isCompared
-                            ? 'border-[#06B6D4] bg-[#F0F9FF] text-[#06B6D4]'
-                            : 'border-[#E2E8F0] text-slate-500 hover:border-[#2563EB] hover:text-[#2563EB]'
+                            ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                            : 'border-[#CBD5E1] text-slate-600 hover:border-[#0284C7] hover:text-[#0284C7]'
                         }`}
                       >
                         <Scale className="h-4 w-4" />
@@ -337,7 +375,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                         type="button"
                         onClick={() => onOpenProduct(product)}
                         aria-label="عرض التفاصيل"
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] text-slate-500 transition hover:border-[#2563EB] hover:text-[#2563EB] cursor-pointer"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#CBD5E1] text-slate-600 transition hover:border-[#1E3A8A] hover:text-[#1E3A8A] cursor-pointer"
                       >
                         <Eye className="h-4 w-4" />
                       </button>

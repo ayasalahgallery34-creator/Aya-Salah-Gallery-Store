@@ -38,16 +38,16 @@ export const CompareModal: React.FC<CompareModalProps> = ({
       aria-modal="true"
       aria-label="مقارنة المنتجات"
     >
-      <div className="my-auto max-h-[90vh] w-full max-w-5xl overflow-auto rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-5 text-[#1E293B] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-          <h2 className="font-display text-lg font-extrabold text-[#1D4ED8]">
+      <div className="my-auto max-h-[90vh] w-full max-w-5xl overflow-auto rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-5 text-[#0F172A] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#CBD5E1] pb-3">
+          <h2 className="font-display text-lg font-extrabold text-[#1E3A8A]">
             مقارنة المنتجات ({products.length})
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="rounded-lg p-1.5 hover:bg-[#F0F9FF] cursor-pointer"
+            className="rounded-lg p-1.5 hover:bg-white cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>

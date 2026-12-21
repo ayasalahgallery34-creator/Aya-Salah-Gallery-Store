@@ -20,7 +20,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
   const facebookUrl = BRAND_FACEBOOK_URL;
 
   return (
-    <footer className="mt-16 border-t border-[#DBEAFE] bg-white text-[#1E293B]">
+    <footer className="mt-16 border-t border-[#CBD5E1] bg-white text-[#0F172A]">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
         <div className="grid gap-8 md:grid-cols-3">
           <div>
@@ -29,13 +29,13 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
                 src={settings.logo_url || BRAND_LOGO_URL}
                 alt={settings.store_name || BRAND_NAME}
                 referrerPolicy="no-referrer"
-                className="h-12 w-12 rounded-full border border-[#DBEAFE] bg-[#F0F9FF] object-cover"
+                className="h-12 w-12 rounded-full border border-[#CBD5E1] bg-[#F4F6FA] object-cover"
               />
               <div>
-                <h3 dir="ltr" className="font-display text-lg font-extrabold text-[#1D4ED8] text-right">
+                <h3 dir="ltr" className="font-display text-lg font-extrabold text-[#1E3A8A] text-right">
                   {settings.store_name || BRAND_NAME}
                 </h3>
-                <p className="text-xs text-slate-500">{settings.brand_subtitle}</p>
+                <p className="text-xs text-slate-600">{settings.brand_subtitle}</p>
               </div>
             </div>
             <p className="mt-4 text-sm leading-relaxed text-slate-600">
@@ -44,8 +44,8 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
           </div>
 
           <div>
-            <h4 className="font-display text-sm font-bold text-[#1D4ED8]">التواصل والموقع</h4>
-            <ul className="mt-4 space-y-3 text-sm text-slate-600">
+            <h4 className="font-display text-sm font-extrabold text-[#1E3A8A]">التواصل والموقع</h4>
+            <ul className="mt-4 space-y-3 text-sm text-[#1E293B]">
               <li className="flex items-center gap-2.5">
                 <Phone className="h-4 w-4 shrink-0 text-[#2563EB]" />
                 <a
@@ -57,7 +57,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
                 </a>
               </li>
               <li className="flex items-center gap-2.5">
-                <MessageCircle className="h-4 w-4 shrink-0 text-[#06B6D4]" />
+                <MessageCircle className="h-4 w-4 shrink-0 text-[#0284C7]" />
                 <a
                   href={`https://wa.me/${intl}`}
                   target="_blank"
@@ -77,7 +77,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
           </div>
 
           <div>
-            <h4 className="font-display text-sm font-bold text-[#1D4ED8]">روابط سريعة</h4>
+            <h4 className="font-display text-sm font-extrabold text-[#1E3A8A]">روابط سريعة</h4>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <a
                 href={facebookUrl}
@@ -94,32 +94,32 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
                   href={settings.instagram_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] px-3.5 py-2 text-xs font-semibold text-[#1D4ED8] transition hover:bg-[#DBEAFE]"
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] px-3.5 py-2 text-xs font-bold text-[#1E3A8A] transition hover:border-[#0284C7]"
                 >
-                  <Instagram className="h-4 w-4 text-[#F97316]" />
+                  <Instagram className="h-4 w-4 text-[#EA580C]" />
                   <span>إنستجرام</span>
                 </a>
               )}
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs font-semibold text-[#1E293B] transition hover:border-[#2563EB] hover:text-[#1D4ED8] cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] px-3.5 py-2 text-xs font-bold text-[#0F172A] transition hover:border-[#1E3A8A] hover:text-[#1E3A8A] cursor-pointer"
               >
                 <Lock className="h-4 w-4" />
                 <span>لوحة الإدارة</span>
               </button>
             </div>
-            <p className="mt-6 text-xs text-slate-500">
+            <p className="mt-6 text-xs text-slate-600">
               طرق الدفع المتاحة: الدفع عند الاستلام · إنستا باي · فودافون كاش · إيزي كاش (بطاقات، محافظ وتقسيط).
             </p>
           </div>
         </div>
 
-        <div className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-5 text-xs text-slate-500">
+        <div className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-[#CBD5E1] pt-5 text-xs text-slate-600">
           <span>
             © {new Date().getFullYear()} {settings.store_name || BRAND_NAME}. جميع الحقوق محفوظة.
           </span>
-          <span dir="ltr" className="font-mono">
+          <span dir="ltr" className="font-mono font-semibold text-[#0F172A]">
             {phone}
           </span>
         </div>

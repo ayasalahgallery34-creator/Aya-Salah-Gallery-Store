@@ -29,10 +29,10 @@ interface CategoryCarouselProps {
 
 const BADGE_PALETTE = [
   'bg-[#0284C7] text-white', // electric cobalt-cyan
-  'bg-[#4F46E5] text-white', // royal indigo-violet
-  'bg-[#F97316] text-white', // coral-orange
-  'bg-[#06B6D4] text-white', // cyan
-  'bg-[#2563EB] text-white', // royal blue
+  'bg-[#4F46E5] text-white', // violet-indigo
+  'bg-[#EA580C] text-white', // coral-vermilion
+  'bg-[#D97706] text-white', // amber-gold
+  'bg-[#1E3A8A] text-white', // royal sapphire
   'bg-[#6366F1] text-white', // indigo-violet
 ];
 
@@ -148,15 +148,15 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
     >
       {/* Header matching reference composition */}
       <div className="mb-4 flex items-center justify-between gap-3">
-        <p className="font-display text-sm font-extrabold text-[#1E293B] sm:text-base">
+        <p className="font-display text-sm font-extrabold text-[#0F172A] sm:text-base">
           رف الجهاز التفاعلي{' '}
-          <span className="font-sans text-xs font-medium text-slate-500">
+          <span className="font-sans text-xs font-medium text-slate-600">
             · اسحب أو حرّك بالأسهم واختر القسم لتصفح منتجاته
           </span>
         </p>
         <span
           dir="ltr"
-          className="shrink-0 rounded-full border border-[#DBEAFE] bg-[#F0F9FF] px-3 py-1 font-mono text-xs font-extrabold text-[#0284C7] tabular-nums"
+          className="shrink-0 rounded-full border border-[#0284C7] bg-[#0284C7] px-3 py-1 font-mono text-xs font-extrabold text-white shadow-xs tabular-nums"
         >
           {activeIndex + 1}/{total}
         </span>
@@ -179,7 +179,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
           data-no-drag="true"
           onClick={goPrev}
           aria-label="القسم السابق"
-          className="absolute right-0 sm:right-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-[#DBEAFE] bg-white text-[#1D4ED8] shadow-md transition hover:border-[#2563EB] hover:bg-[#2563EB] hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+          className="absolute right-0 sm:right-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#1E3A8A] shadow-md transition hover:border-[#0284C7] hover:bg-[#1E3A8A] hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
         >
           <ChevronRight className="h-5 w-5" />
         </button>
@@ -189,7 +189,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
           data-no-drag="true"
           onClick={goNext}
           aria-label="القسم التالي"
-          className="absolute left-0 sm:left-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-[#DBEAFE] bg-white text-[#1D4ED8] shadow-md transition hover:border-[#2563EB] hover:bg-[#2563EB] hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+          className="absolute left-0 sm:left-2 top-1/2 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#1E3A8A] shadow-md transition hover:border-[#0284C7] hover:bg-[#1E3A8A] hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
@@ -247,8 +247,8 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                 }}
                 className={`absolute flex h-[300px] w-[240px] flex-col justify-between overflow-hidden rounded-3xl bg-white p-4 text-center transition-all duration-500 ease-out sm:h-[325px] sm:w-[270px] ${
                   isCenter
-                    ? `border-2 ${isFiltered ? 'border-[#0284C7] ring-4 ring-[#38BDF8]/30' : 'border-[#0284C7] ring-2 ring-[#38BDF8]/20'} shadow-2xl`
-                    : 'border border-[#DBEAFE] shadow-md hover:border-[#38BDF8]'
+                    ? `border-2 ${isFiltered ? 'border-[#0284C7] ring-4 ring-[#38BDF8]/35' : 'border-[#0284C7] ring-2 ring-[#38BDF8]/25'} shadow-2xl`
+                    : 'border border-[#CBD5E1] shadow-md hover:border-[#94A3B8]'
                 }`}
               >
                 {/* Top corner type badge (non-green) */}
@@ -269,7 +269,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                       onEditCategoryImage(cat);
                     }}
                     title="تعديل صورة القسم"
-                    className="absolute left-3.5 top-3.5 z-10 inline-flex items-center gap-1 rounded-lg border border-[#DBEAFE] bg-white/95 px-2 py-1 text-[10px] font-bold text-[#1D4ED8] shadow-sm transition hover:bg-[#2563EB] hover:text-white cursor-pointer"
+                    className="absolute left-3.5 top-3.5 z-10 inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white/95 px-2 py-1 text-[10px] font-bold text-[#1E3A8A] shadow-sm transition hover:bg-[#1E3A8A] hover:text-white cursor-pointer"
                   >
                     <Camera className="h-3 w-3" />
                     <span>صورة</span>
@@ -299,7 +299,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                   className="flex flex-1 flex-col items-center justify-between pt-3 cursor-pointer"
                 >
                   {/* Image or clean fallback icon */}
-                  <div className="flex h-36 w-full items-center justify-center overflow-hidden rounded-2xl bg-[#F0F9FF] p-3">
+                  <div className="flex h-36 w-full items-center justify-center overflow-hidden rounded-2xl bg-[#F4F6FA] border border-[#E2E8F0] p-3">
                     {showImage ? (
                       <img
                         src={imgUrl}
@@ -315,7 +315,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                         className="h-full w-full object-contain transition duration-300"
                       />
                     ) : (
-                      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-[#0284C7] shadow-xs">
+                      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white border border-[#CBD5E1] text-[#0284C7] shadow-xs">
                         {renderCategoryIcon(cat.icon_name, 'h-8 w-8')}
                       </div>
                     )}
@@ -325,12 +325,12 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                   <div className="my-2 px-1">
                     <h3
                       className={`font-display text-base font-extrabold leading-snug line-clamp-2 ${
-                        isCenter ? 'text-[#1D4ED8]' : 'text-[#1E293B]'
+                        isCenter ? 'text-[#1E3A8A]' : 'text-[#0F172A]'
                       }`}
                     >
                       {cat.name}
                     </h3>
-                    <p className="mt-1 text-xs font-semibold text-slate-500 tabular-nums">
+                    <p className="mt-1 text-xs font-semibold text-slate-600 tabular-nums">
                       {count} منتج
                     </p>
                   </div>
@@ -349,8 +349,8 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                   }}
                   className={`mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl py-2.5 text-xs font-extrabold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
                     isCenter
-                      ? 'bg-[#2563EB] text-white shadow-sm hover:bg-[#1D4ED8]'
-                      : 'bg-[#F0F9FF] text-[#0284C7] hover:bg-[#DBEAFE]'
+                      ? 'bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] text-white shadow-sm hover:brightness-110'
+                      : 'bg-[#F4F6FA] border border-[#CBD5E1] text-[#1E3A8A] hover:border-[#0284C7] hover:text-[#0284C7]'
                   }`}
                 >
                   <span>تصفح القسم</span>
@@ -377,7 +377,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
               aria-label={`الانتقال إلى ${cat.name}`}
               aria-current={current ? 'true' : undefined}
               className={`h-2 rounded-full transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
-                current ? 'w-7 bg-[#0284C7]' : 'w-2 bg-[#BAE6FD] hover:bg-[#38BDF8]'
+                current ? 'w-7 bg-[#0284C7]' : 'w-2 bg-[#CBD5E1] hover:bg-[#38BDF8]'
               }`}
             />
           );

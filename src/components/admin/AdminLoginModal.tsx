@@ -95,27 +95,27 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
       aria-modal="true"
       aria-label="دخول الإدارة"
     >
-      <div className="relative w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-[#1E293B] shadow-2xl">
+      <div className="relative w-full max-w-md rounded-2xl border border-[#CBD5E1] bg-white p-6 text-[#0F172A] shadow-2xl">
         <button
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-[#F0F9FF] cursor-pointer"
+          className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-600 hover:bg-[#F4F6FA] cursor-pointer"
         >
           <X className="h-5 w-5" />
         </button>
 
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2563EB] text-white">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] text-white shadow-sm">
             <Lock className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="font-display text-lg font-extrabold text-[#1D4ED8]">دخول لوحة الإدارة</h2>
-            <p className="text-xs text-slate-500">AYA SALAH GALLERY</p>
+            <h2 className="font-display text-lg font-extrabold text-[#1E3A8A]">دخول لوحة الإدارة</h2>
+            <p className="text-xs text-slate-600">AYA SALAH GALLERY</p>
           </div>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-[#F0F9FF] p-1">
+        <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] p-1">
           <button
             type="button"
             onClick={() => {

@@ -24,17 +24,17 @@ export const PromoOffersStrip: React.FC<PromoOffersStripProps> = ({
   if (activeOffers.length === 0) return null;
 
   return (
-    <section className="border-b border-[#DBEAFE] bg-[#F0F9FF]">
+    <section className="border-b border-[#CBD5E1] bg-white">
       <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-bold text-[#1D4ED8]">
-            <Tag className="h-4 w-4 text-[#F97316]" />
+          <div className="flex items-center gap-2 text-sm font-extrabold text-[#1E3A8A]">
+            <Tag className="h-4 w-4 text-[#EA580C]" />
             <span>العروض النشطة الآن</span>
           </div>
           <button
             type="button"
             onClick={onFilterDiscounted}
-            className="text-xs font-bold text-[#F97316] hover:underline cursor-pointer whitespace-nowrap shrink-0"
+            className="rounded-lg bg-gradient-to-l from-[#F97316] to-[#EA580C] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0"
           >
             عرض المنتجات المخفضة فقط
           </button>
@@ -46,28 +46,28 @@ export const PromoOffersStrip: React.FC<PromoOffersStripProps> = ({
             return (
               <div
                 key={offer.id}
-                className="flex min-w-[260px] flex-col justify-between rounded-xl border border-[#DBEAFE] bg-white p-3.5 shadow-xs"
+                className="flex min-w-[260px] flex-col justify-between rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] p-3.5 shadow-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="font-display text-sm font-bold text-[#1E293B]">{offer.title}</p>
+                    <p className="font-display text-sm font-extrabold text-[#0F172A]">{offer.title}</p>
                     {offer.description && (
-                      <p className="mt-0.5 text-xs text-slate-500 line-clamp-1">
+                      <p className="mt-0.5 text-xs text-slate-600 line-clamp-1">
                         {offer.description}
                       </p>
                     )}
                   </div>
-                  <span className="shrink-0 font-mono text-xs font-bold text-[#F97316] tabular-nums">
+                  <span className="shrink-0 rounded-md bg-gradient-to-l from-[#F97316] to-[#EA580C] px-2 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
                     {offer.discount_type === 'percentage'
                       ? `خصم ${offer.discount_value}%`
                       : `${offer.discount_value} ج.م`}
                   </span>
                 </div>
                 {countdown && (
-                  <div className="mt-2.5 flex items-center gap-1.5 border-t border-[#E2E8F0] pt-2 text-[11px] font-medium text-slate-500">
-                    <Clock className="h-3.5 w-3.5 text-[#06B6D4]" />
+                  <div className="mt-2.5 flex items-center gap-1.5 border-t border-[#CBD5E1] pt-2 text-[11px] font-semibold text-slate-600">
+                    <Clock className="h-3.5 w-3.5 text-[#0284C7]" />
                     <span>ينتهي خلال:</span>
-                    <span dir="ltr" className="font-mono font-semibold text-[#1E293B] tabular-nums">
+                    <span dir="ltr" className="font-mono font-bold text-[#0F172A] tabular-nums">
                       {countdown}
                     </span>
                   </div>

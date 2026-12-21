@@ -164,67 +164,151 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   ];
 
   const allowedTabs = tabs.filter((t) => can(t.perm));
-  const [activeTab, setActiveTab] = useState<AdminTab>(allowedTabs[0]?.id || 'orders');
+  const allowedTabIds = allowedTabs.map((t) => t.id);
+
+  const readTabFromHash = useCallback((): AdminTab | null => {
+    if (typeof window === 'undefined') return null;
+    const m = window.location.hash.match(/^#admin\/([a-z]+)$/i);
+    const candidate = m?.[1]?.toLowerCase() as AdminTab | undefined;
+    if (candidate && allowedTabIds.includes(candidate)) {
+      return candidate;
+    }
+    return null;
+  }, [allowedTabIds.join(',')]);
+
+  const [activeTab, setActiveTabState] = useState<AdminTab>(
+    () => readTabFromHash() || allowedTabs[0]?.id || 'orders'
+  );
+
+  const setActiveTab = useCallback((tab: AdminTab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      const nextHash = `#admin/${tab}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${window.location.search}${nextHash}`
+        );
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.location.hash.startsWith('#admin/')) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}#admin/${activeTab}`
+      );
+    }
+    const onHashChange = () => {
+      const fromHash = readTabFromHash();
+      if (fromHash) setActiveTabState(fromHash);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [activeTab, readTabFromHash]);
+
+  const clearAdminHash = useCallback(() => {
+    if (typeof window !== 'undefined' && window.location.hash.startsWith('#admin/')) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`
+      );
+    }
+  }, []);
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
 
-  const initialBanners = extractHeaderBanners(settings);
+  const buildSettingsForm = useCallback((src: StoreSettings) => {
+    const banners = extractHeaderBanners(src);
+    const cod = getPaymentMethodConfig(src, 'cod');
+    const vf = getPaymentMethodConfig(src, 'vodafone_cash');
+    const ipa = getPaymentMethodConfig(src, 'instapay');
+    const ek = getPaymentMethodConfig(src, 'easycash');
+    return {
+      store_name: src.store_name,
+      brand_subtitle: src.brand_subtitle,
+      hero_welcome_text: src.hero_welcome_text,
+      logo_url: src.logo_url,
+      header_slot_1: banners.slot_1,
+      header_slot_2: banners.slot_2,
+      header_slot_3: banners.slot_3,
+      address: src.address,
+      whatsapp_number: src.whatsapp_number,
+      whatsapp_intl: src.whatsapp_intl,
+      facebook_url: src.facebook_url,
+      instagram_url: src.instagram_url,
+      free_shipping_enabled: src.free_shipping_enabled,
+      free_shipping_threshold: src.free_shipping_threshold,
+      // COD
+      cod_enabled: Boolean(cod.enabled),
+      cod_instructions: cod.instructions || '',
+      cod_badge_enabled: Boolean(cod.badge_enabled),
+      cod_badge: cod.badge ?? 'شحن مجاني',
+      // Vodafone Cash
+      vf_enabled: Boolean(vf.enabled),
+      vf_account_number: vf.account_number || '',
+      vf_account_name: vf.account_name || '',
+      vf_instructions: vf.instructions || '',
+      vf_badge_enabled: Boolean(vf.badge_enabled),
+      vf_badge: vf.badge ?? 'شحن مجاني بدون حد أدنى',
+      // InstaPay
+      ipa_enabled: Boolean(ipa.enabled),
+      ipa_account_number: ipa.account_number || '',
+      ipa_account_name: ipa.account_name || '',
+      ipa_instructions: ipa.instructions || '',
+      ipa_badge_enabled: Boolean(ipa.badge_enabled),
+      ipa_badge: ipa.badge ?? 'تحويل فوري',
+      // EasyKash
+      ek_enabled: Boolean(ek.enabled),
+      ek_account_number: ek.account_number || '',
+      ek_account_name: ek.account_name || '',
+      ek_instructions: ek.instructions || '',
+      ek_badge_enabled: Boolean(ek.badge_enabled),
+      ek_badge: ek.badge ?? 'بطاقات · محافظ · تقسيط',
+      ek_installment_min_amount: Number(ek.installment_min_amount ?? 1000),
+      ek_enabled_options: { ...(ek.enabled_options || {}) } as Record<string, boolean>,
+    };
+  }, []);
+
   const codCfg = getPaymentMethodConfig(settings, 'cod');
   const vfCfg = getPaymentMethodConfig(settings, 'vodafone_cash');
   const ipaCfg = getPaymentMethodConfig(settings, 'instapay');
   const ekCfg = getPaymentMethodConfig(settings, 'easycash');
 
-  const [settingsForm, setSettingsForm] = useState({
-    store_name: settings.store_name,
-    brand_subtitle: settings.brand_subtitle,
-    hero_welcome_text: settings.hero_welcome_text,
-    logo_url: settings.logo_url,
-    header_slot_1: initialBanners.slot_1,
-    header_slot_2: initialBanners.slot_2,
-    header_slot_3: initialBanners.slot_3,
-    address: settings.address,
-    whatsapp_number: settings.whatsapp_number,
-    whatsapp_intl: settings.whatsapp_intl,
-    facebook_url: settings.facebook_url,
-    instagram_url: settings.instagram_url,
-    free_shipping_enabled: settings.free_shipping_enabled,
-    free_shipping_threshold: settings.free_shipping_threshold,
-    // COD
-    cod_enabled: codCfg.enabled,
-    cod_instructions: codCfg.instructions || '',
-    cod_badge_enabled: Boolean(codCfg.badge_enabled),
-    cod_badge: codCfg.badge || 'شحن مجاني',
-    // Vodafone Cash
-    vf_enabled: vfCfg.enabled,
-    vf_account_number: vfCfg.account_number || '',
-    vf_account_name: vfCfg.account_name || '',
-    vf_instructions: vfCfg.instructions || '',
-    vf_badge_enabled: Boolean(vfCfg.badge_enabled),
-    vf_badge: vfCfg.badge || 'شحن مجاني بدون حد أدنى',
-    // InstaPay
-    ipa_enabled: ipaCfg.enabled,
-    ipa_account_number: ipaCfg.account_number || '',
-    ipa_account_name: ipaCfg.account_name || '',
-    ipa_instructions: ipaCfg.instructions || '',
-    ipa_badge_enabled: Boolean(ipaCfg.badge_enabled),
-    ipa_badge: ipaCfg.badge || 'تحويل فوري',
-    // EasyKash
-    ek_enabled: ekCfg.enabled,
-    ek_account_number: ekCfg.account_number || '',
-    ek_account_name: ekCfg.account_name || '',
-    ek_instructions: ekCfg.instructions || '',
-    ek_badge_enabled: Boolean(ekCfg.badge_enabled),
-    ek_badge: ekCfg.badge || 'بطاقات · محافظ · تقسيط',
-    ek_installment_min_amount: Number(ekCfg.installment_min_amount ?? 1000),
-    ek_enabled_options: { ...(ekCfg.enabled_options || {}) } as Record<string, boolean>,
-  });
+  const [settingsForm, setSettingsForm] = useState(() => buildSettingsForm(settings));
+  const [savedBaselineJson, setSavedBaselineJson] = useState(() =>
+    JSON.stringify(buildSettingsForm(settings))
+  );
   const [newAdminPassword, setNewAdminPassword] = useState('');
+
+  const isSettingsDirty =
+    JSON.stringify(settingsForm) !== savedBaselineJson || Boolean(newAdminPassword.trim());
+
+  // Re-sync settings form from latest Supabase settings when there are no unsaved edits
+  useEffect(() => {
+    const incoming = buildSettingsForm(settings);
+    const incomingJson = JSON.stringify(incoming);
+    if (incomingJson !== savedBaselineJson && JSON.stringify(settingsForm) === savedBaselineJson) {
+      setSettingsForm(incoming);
+      setSavedBaselineJson(incomingJson);
+    }
+  }, [settings, buildSettingsForm, savedBaselineJson, settingsForm]);
 
   // Shipping controls
   const [shippingThresholdDraft, setShippingThresholdDraft] = useState(
@@ -378,6 +462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setSaveStatus(null);
     try {
       const existingPm = (settings.payment_methods || {}) as Record<string, Record<string, unknown>>;
       const updatedPaymentMethods = {
@@ -427,7 +512,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         },
       };
 
-      const { error } = await supabase
+      const { data: savedRow, error } = await supabase
         .from('store_settings')
         .update({
           store_name: settingsForm.store_name.trim(),
@@ -445,9 +530,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           payment_methods: updatedPaymentMethods,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', 1);
+        .eq('id', 1)
+        .select('*')
+        .single();
 
       if (error) throw error;
+      if (!savedRow) {
+        throw new Error('لم يتم تأكيد الحفظ من قاعدة البيانات');
+      }
 
       if (newAdminPassword.trim()) {
         await supabase.rpc('admin_change_password', {
@@ -457,11 +547,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setNewAdminPassword('');
       }
 
+      // Re-sync local state directly from the persisted Supabase row
+      const normalizedSaved = normalizeStoreSettings(savedRow as Partial<StoreSettings>);
+      const nextForm = buildSettingsForm(normalizedSaved);
+      setSettingsForm(nextForm);
+      setSavedBaselineJson(JSON.stringify(nextForm));
+
       broadcastCatalogInvalidation();
       await onRefreshCatalog();
-      notify('تم حفظ الإعدادات وطرق الدفع وبانرات الهيدر بنجاح.');
+      setSaveStatus({ type: 'success', message: 'تم الحفظ ومزامنة طرق الدفع بنجاح' });
+      notify('تم الحفظ');
     } catch (err) {
-      notify(`تعذر الحفظ: ${(err as Error).message}`);
+      const msg = (err as Error).message || 'خطأ غير متوقع';
+      setSaveStatus({ type: 'error', message: `تعذر الحفظ: ${msg}` });
+      notify(`تعذر الحفظ: ${msg}`);
     } finally {
       setBusy(false);
     }
@@ -883,25 +982,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const shippingStopped = isStoreShippingStopped(settings);
   const unreadLogsCount = logs.filter((lg) => !lg.is_read).length;
+  const newOrdersCount = orders.filter((o) => o.status === 'new').length;
 
   return (
-    <div className="fixed inset-0 z-[55] flex flex-col bg-[#F8FAFC] text-[#1E293B]">
+    <div className="fixed inset-0 z-[55] flex flex-col bg-[#F4F6FA] text-[#0F172A]">
       {/* Clean Top Bar (no horizontal tab strip) */}
-      <div className="no-print flex items-center justify-between gap-3 border-b border-[#DBEAFE] bg-white px-4 py-3 shadow-xs sm:px-6 shrink-0">
+      <div className="no-print flex items-center justify-between gap-3 border-b border-[#CBD5E1] bg-white px-4 py-3 shadow-xs sm:px-6 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setSidebarOpen((v) => !v)}
             aria-label="فتح قائمة الإدارة"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] text-[#1D4ED8] hover:bg-[#DBEAFE] lg:hidden cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] text-[#1E3A8A] hover:border-[#0284C7] lg:hidden cursor-pointer"
           >
             <Menu className="h-4 w-4" />
           </button>
           <div className="min-w-0">
-            <h1 className="truncate font-display text-base font-extrabold text-[#1D4ED8] sm:text-lg">
+            <h1 className="truncate font-display text-base font-extrabold text-[#1E3A8A] sm:text-lg">
               لوحة إدارة {normalizeStoreSettings(settings).store_name}
             </h1>
-            <p className="truncate text-[11px] text-slate-500">
+            <p className="truncate text-[11px] text-slate-600">
               {session.actor_name} · {session.actor_type === 'admin' ? 'مدير عام' : 'موظف'}
             </p>
           </div>
@@ -917,7 +1017,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }}
               aria-label="النشاط والإشعارات"
               title="النشاط والإشعارات"
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] text-[#1D4ED8] transition hover:bg-[#DBEAFE] cursor-pointer"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] text-[#1E3A8A] transition hover:border-[#0284C7] cursor-pointer"
             >
               <Bell className="h-4 w-4" />
               {unreadLogsCount > 0 && (
@@ -933,7 +1033,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               void onRefreshCatalog();
               void loadAdminTables();
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] px-3 py-2 text-xs font-semibold text-[#1D4ED8] cursor-pointer hover:bg-[#DBEAFE]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-2 text-xs font-bold text-[#1E3A8A] cursor-pointer hover:border-[#0284C7]"
             title="تحديث البيانات"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -941,17 +1041,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              clearAdminHash();
+              onClose();
+            }}
             aria-label="العودة للمتجر"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#1D4ED8]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-3.5 py-2 text-xs font-bold text-white shadow-xs cursor-pointer hover:brightness-110"
           >
             <X className="h-4 w-4" />
             <span className="hidden sm:inline">العودة للمتجر</span>
           </button>
           <button
             type="button"
-            onClick={onLogout}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3 py-2 text-xs font-semibold text-[#E11D48] cursor-pointer hover:bg-[#FFE4E6]"
+            onClick={() => {
+              clearAdminHash();
+              onLogout();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3 py-2 text-xs font-bold text-[#E11D48] cursor-pointer hover:bg-[#FFE4E6]"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span className="hidden md:inline">خروج</span>
@@ -961,12 +1067,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* Toast */}
       {toast && (
-        <div className="no-print fixed left-4 top-20 z-[80] rounded-xl border border-[#DBEAFE] bg-[#1D4ED8] px-4 py-2.5 text-xs font-semibold text-white shadow-xl">
+        <div className="no-print fixed left-4 top-20 z-[80] rounded-xl border border-white/20 bg-[#1E3A8A] px-4 py-2.5 text-xs font-bold text-white shadow-xl">
           {toast}
         </div>
       )}
 
-      {/* Body: Desktop Vertical Sidebar + Mobile Drawer + Main Content */}
+      {/* Body: Desktop Vertical Right Sidebar + Mobile Drawer + Main Content */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* Mobile Backdrop */}
         {sidebarOpen && (
@@ -977,20 +1083,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           />
         )}
 
-        {/* Vertical Sidebar */}
+        {/* Vertical Right Sidebar (RTL) */}
         <aside
           aria-label="أقسام لوحة الإدارة"
-          className={`no-print fixed inset-y-0 right-0 z-50 flex w-64 flex-col border-l border-[#DBEAFE] bg-white shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-64 lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
+          className={`no-print fixed inset-y-0 right-0 z-50 flex w-64 flex-col border-l border-[#CBD5E1] bg-white shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-64 lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
             sidebarOpen ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
-          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 lg:hidden">
-            <span className="font-display text-sm font-extrabold text-[#1D4ED8]">القائمة</span>
+          <div className="flex items-center justify-between border-b border-[#CBD5E1] px-4 py-3 lg:hidden">
+            <span className="font-display text-sm font-extrabold text-[#1E3A8A]">أقسام الإدارة</span>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
               aria-label="إغلاق القائمة"
-              className="rounded-lg p-1.5 text-slate-500 hover:bg-[#F0F9FF] cursor-pointer"
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-[#F4F6FA] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -999,6 +1105,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <nav className="flex-1 overflow-y-auto p-3 space-y-1">
             {allowedTabs.map((t) => {
               const active = activeTab === t.id;
+              const badgeCount =
+                t.id === 'logs'
+                  ? unreadLogsCount
+                  : t.id === 'orders'
+                  ? newOrdersCount
+                  : 0;
+              const badgeColor =
+                t.id === 'logs' ? 'bg-[#E11D48] text-white' : 'bg-[#EA580C] text-white';
+
               return (
                 <button
                   key={t.id}
@@ -1010,21 +1125,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   aria-current={active ? 'page' : undefined}
                   className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-right text-xs font-bold transition cursor-pointer ${
                     active
-                      ? 'bg-[#2563EB] text-white shadow-xs'
-                      : 'text-[#1E293B] hover:bg-[#F0F9FF] hover:text-[#1D4ED8]'
+                      ? 'bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] text-white shadow-sm'
+                      : 'text-[#1E293B] hover:bg-[#F4F6FA] hover:text-[#1E3A8A]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <span className={active ? 'text-white' : 'text-[#0284C7]'}>{t.icon}</span>
+                    <span className={active ? 'text-[#38BDF8]' : 'text-[#0284C7]'}>{t.icon}</span>
                     <span className="truncate">{t.label}</span>
                   </span>
-                  {t.id === 'logs' && unreadLogsCount > 0 && (
+                  {badgeCount > 0 && (
                     <span
                       className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                        active ? 'bg-white/20 text-white' : 'bg-[#E11D48] text-white'
+                        active ? 'bg-white/20 text-white' : badgeColor
                       }`}
                     >
-                      {unreadLogsCount}
+                      {badgeCount > 99 ? '99+' : badgeCount}
                     </span>
                   )}
                 </button>
@@ -2043,141 +2158,513 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* ITEM 5: FULL PAYMENT METHODS & BADGES */}
-              <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#1D4ED8]">
-                  طرق الدفع والشارات الترويجية
-                </h2>
-
-                {/* 1. COD */}
-                <div className="space-y-3 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF]/60 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-sm font-extrabold text-[#1E293B]">
-                      <input type="checkbox" checked={settingsForm.cod_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, cod_enabled: e.target.checked })} className="accent-[#2563EB]" />
-                      <span>الدفع عند الاستلام (COD)</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-xs font-bold text-[#0369A1]">
-                      <input type="checkbox" checked={settingsForm.cod_badge_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, cod_badge_enabled: e.target.checked })} className="accent-[#0369A1]" />
-                      <span>إظهار الشارة الترويجية</span>
-                    </label>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <input value={settingsForm.cod_badge} onChange={(e) => setSettingsForm({ ...settingsForm, cod_badge: e.target.value })} placeholder='نص الشارة (مثال: شحن مجاني)' className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <input value={settingsForm.cod_instructions} onChange={(e) => setSettingsForm({ ...settingsForm, cod_instructions: e.target.value })} placeholder="تعليمات الدفع عند الاستلام" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                  </div>
-                </div>
-
-                {/* 2. Vodafone Cash */}
-                <div className="space-y-3 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF]/60 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-sm font-extrabold text-[#1E293B]">
-                      <input type="checkbox" checked={settingsForm.vf_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, vf_enabled: e.target.checked })} className="accent-[#2563EB]" />
-                      <span>فودافون كاش</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-xs font-bold text-[#0369A1]">
-                      <input type="checkbox" checked={settingsForm.vf_badge_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, vf_badge_enabled: e.target.checked })} className="accent-[#0369A1]" />
-                      <span>إظهار الشارة الترويجية</span>
-                    </label>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <input dir="ltr" value={settingsForm.vf_account_number} onChange={(e) => setSettingsForm({ ...settingsForm, vf_account_number: e.target.value })} placeholder="رقم محفظة فودافون كاش" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-right" />
-                    <input value={settingsForm.vf_account_name} onChange={(e) => setSettingsForm({ ...settingsForm, vf_account_name: e.target.value })} placeholder="اسم صاحب المحفظة" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <input value={settingsForm.vf_badge} onChange={(e) => setSettingsForm({ ...settingsForm, vf_badge: e.target.value })} placeholder='نص الشارة (مثال: شحن مجاني بدون حد أدنى)' className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <input value={settingsForm.vf_instructions} onChange={(e) => setSettingsForm({ ...settingsForm, vf_instructions: e.target.value })} placeholder="تعليمات التحويل" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                  </div>
-                </div>
-
-                {/* 3. InstaPay */}
-                <div className="space-y-3 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF]/60 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-sm font-extrabold text-[#1E293B]">
-                      <input type="checkbox" checked={settingsForm.ipa_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, ipa_enabled: e.target.checked })} className="accent-[#2563EB]" />
-                      <span>إنستا باي (InstaPay)</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-xs font-bold text-[#0369A1]">
-                      <input type="checkbox" checked={settingsForm.ipa_badge_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, ipa_badge_enabled: e.target.checked })} className="accent-[#0369A1]" />
-                      <span>إظهار الشارة الترويجية</span>
-                    </label>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <input dir="ltr" value={settingsForm.ipa_account_number} onChange={(e) => setSettingsForm({ ...settingsForm, ipa_account_number: e.target.value })} placeholder="عنوان IPA أو رقم الحساب" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-right" />
-                    <input value={settingsForm.ipa_account_name} onChange={(e) => setSettingsForm({ ...settingsForm, ipa_account_name: e.target.value })} placeholder="اسم صاحب الحساب" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <input value={settingsForm.ipa_badge} onChange={(e) => setSettingsForm({ ...settingsForm, ipa_badge: e.target.value })} placeholder="نص الشارة" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <input value={settingsForm.ipa_instructions} onChange={(e) => setSettingsForm({ ...settingsForm, ipa_instructions: e.target.value })} placeholder="تعليمات التحويل عبر إنستا باي" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                  </div>
-                </div>
-
-                {/* 4. EasyKash */}
-                <div className="space-y-3 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF]/60 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-sm font-extrabold text-[#1E293B]">
-                      <input type="checkbox" checked={settingsForm.ek_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, ek_enabled: e.target.checked })} className="accent-[#2563EB]" />
-                      <span>إيزي كاش (EasyKash)</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-xs font-bold text-[#4F46E5]">
-                      <input type="checkbox" checked={settingsForm.ek_badge_enabled} onChange={(e) => setSettingsForm({ ...settingsForm, ek_badge_enabled: e.target.checked })} className="accent-[#4F46E5]" />
-                      <span>إظهار الشارة</span>
-                    </label>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <input dir="ltr" value={settingsForm.ek_account_number} onChange={(e) => setSettingsForm({ ...settingsForm, ek_account_number: e.target.value })} placeholder="رقم محفظة / حساب إيزي كاش" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-right" />
-                    <input value={settingsForm.ek_account_name} onChange={(e) => setSettingsForm({ ...settingsForm, ek_account_name: e.target.value })} placeholder="اسم صاحب الحساب" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <input value={settingsForm.ek_badge} onChange={(e) => setSettingsForm({ ...settingsForm, ek_badge: e.target.value })} placeholder="نص الشارة" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <input value={settingsForm.ek_instructions} onChange={(e) => setSettingsForm({ ...settingsForm, ek_instructions: e.target.value })} placeholder="تعليمات بوابة إيزي كاش" className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs" />
-                    <div>
-                      <label className="mb-1 block text-[11px] font-bold">الحد الأدنى العام للتقسيط (ج.م)</label>
-                      <input type="number" value={settingsForm.ek_installment_min_amount} onChange={(e) => setSettingsForm({ ...settingsForm, ek_installment_min_amount: Number(e.target.value) || 0 })} className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-mono" />
-                    </div>
-                  </div>
+              {/* ITEM 4: 2-COLUMN PAYMENT CARDS, EDITABLE FIELDS, TOGGLEABLE NON-GREEN BADGES & LIVE SUPABASE SAVE */}
+              <div className="space-y-4 rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#CBD5E1] pb-3">
                   <div>
-                    <p className="mb-2 text-[11px] font-bold text-slate-600">القنوات وخطط التقسيط المفعّلة:</p>
-                    <div className="flex flex-wrap gap-2">
-                      {EASYKASH_CHANNEL_TOGGLES.map((ch) => {
-                        const enabled = settingsForm.ek_enabled_options[ch.id] !== false;
-                        return (
-                          <label key={ch.id} className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-semibold">
-                            <input
-                              type="checkbox"
-                              checked={enabled}
-                              onChange={() =>
-                                setSettingsForm((prev) => ({
-                                  ...prev,
-                                  ek_enabled_options: {
-                                    ...prev.ek_enabled_options,
-                                    [ch.id]: !enabled,
-                                  },
-                                }))
-                              }
-                              className="accent-[#2563EB]"
-                            />
-                            <span>{ch.label}</span>
-                          </label>
-                        );
-                      })}
+                    <h2 className="font-display text-base font-extrabold text-[#1E3A8A]">
+                      طرق الدفع والشارات الترويجية
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      جميع الحقول قابلة للتعديل مباشرة. اضغط «حفظ الإعدادات وطرق الدفع» لتثبيت التغييرات في السلة فوراً.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                        isSettingsDirty
+                          ? 'bg-[#F59E0B] text-white'
+                          : 'bg-[#F4F6FA] border border-[#CBD5E1] text-slate-600'
+                      }`}
+                    >
+                      {isSettingsDirty ? 'توجد تغييرات غير محفوظة' : 'جميع التغييرات محفوظة'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 2-Column Grid of Payment Cards */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {/* 1. COD */}
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.cod_enabled}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, cod_enabled: e.target.checked });
+                          }}
+                          className="h-4 w-4 accent-[#2563EB]"
+                        />
+                        <span>الدفع عند الاستلام (COD)</span>
+                      </label>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
+                          settingsForm.cod_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                        }`}
+                      >
+                        {settingsForm.cod_enabled ? 'مفعّل' : 'موقوف'}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات الدفع عند الاستلام</label>
+                      <textarea
+                        rows={2}
+                        value={settingsForm.cod_instructions}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, cod_instructions: e.target.value });
+                        }}
+                        placeholder="تعليمات الدفع عند الاستلام..."
+                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                      />
+                    </div>
+
+                    <div className="mt-auto space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={settingsForm.cod_badge_enabled}
+                            onChange={(e) => {
+                              setSaveStatus(null);
+                              setSettingsForm({ ...settingsForm, cod_badge_enabled: e.target.checked });
+                            }}
+                            className="accent-[#EA580C]"
+                          />
+                          <span>ظاهرة</span>
+                        </label>
+                        {settingsForm.cod_badge_enabled && settingsForm.cod_badge.trim() ? (
+                          <span className="rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                            {settingsForm.cod_badge}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            مخفية حالياً في السلة
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        value={settingsForm.cod_badge}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, cod_badge: e.target.value });
+                        }}
+                        placeholder='نص الشارة (مثال: شحن مجاني)'
+                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2. Vodafone Cash */}
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.vf_enabled}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, vf_enabled: e.target.checked });
+                          }}
+                          className="h-4 w-4 accent-[#2563EB]"
+                        />
+                        <span>فودافون كاش</span>
+                      </label>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
+                          settingsForm.vf_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                        }`}
+                      >
+                        {settingsForm.vf_enabled ? 'مفعّل' : 'موقوف'}
+                      </span>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">رقم المحفظة</label>
+                        <input
+                          dir="ltr"
+                          value={settingsForm.vf_account_number}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, vf_account_number: e.target.value });
+                          }}
+                          placeholder="010xxxxxxxx"
+                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-right text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">اسم صاحب المحفظة</label>
+                        <input
+                          value={settingsForm.vf_account_name}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, vf_account_name: e.target.value });
+                          }}
+                          placeholder="اسم صاحب الحساب"
+                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات التحويل</label>
+                      <textarea
+                        rows={2}
+                        value={settingsForm.vf_instructions}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, vf_instructions: e.target.value });
+                        }}
+                        placeholder="تعليمات التحويل عبر فودافون كاش..."
+                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                      />
+                    </div>
+
+                    <div className="mt-auto space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={settingsForm.vf_badge_enabled}
+                            onChange={(e) => {
+                              setSaveStatus(null);
+                              setSettingsForm({ ...settingsForm, vf_badge_enabled: e.target.checked });
+                            }}
+                            className="accent-[#EA580C]"
+                          />
+                          <span>ظاهرة</span>
+                        </label>
+                        {settingsForm.vf_badge_enabled && settingsForm.vf_badge.trim() ? (
+                          <span className="rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                            {settingsForm.vf_badge}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            مخفية حالياً في السلة
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        value={settingsForm.vf_badge}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, vf_badge: e.target.value });
+                        }}
+                        placeholder='نص الشارة (مثال: شحن مجاني بدون حد أدنى)'
+                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 3. InstaPay */}
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.ipa_enabled}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, ipa_enabled: e.target.checked });
+                          }}
+                          className="h-4 w-4 accent-[#2563EB]"
+                        />
+                        <span>إنستا باي (InstaPay)</span>
+                      </label>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
+                          settingsForm.ipa_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                        }`}
+                      >
+                        {settingsForm.ipa_enabled ? 'مفعّل' : 'موقوف'}
+                      </span>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">عنوان IPA / رقم الحساب</label>
+                        <input
+                          dir="ltr"
+                          value={settingsForm.ipa_account_number}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, ipa_account_number: e.target.value });
+                          }}
+                          placeholder="name@instapay"
+                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-right text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">اسم صاحب الحساب</label>
+                        <input
+                          value={settingsForm.ipa_account_name}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, ipa_account_name: e.target.value });
+                          }}
+                          placeholder="اسم صاحب الحساب"
+                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات التحويل</label>
+                      <textarea
+                        rows={2}
+                        value={settingsForm.ipa_instructions}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, ipa_instructions: e.target.value });
+                        }}
+                        placeholder="تعليمات التحويل عبر إنستا باي..."
+                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                      />
+                    </div>
+
+                    <div className="mt-auto space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={settingsForm.ipa_badge_enabled}
+                            onChange={(e) => {
+                              setSaveStatus(null);
+                              setSettingsForm({ ...settingsForm, ipa_badge_enabled: e.target.checked });
+                            }}
+                            className="accent-[#2563EB]"
+                          />
+                          <span>ظاهرة</span>
+                        </label>
+                        {settingsForm.ipa_badge_enabled && settingsForm.ipa_badge.trim() ? (
+                          <span className="rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                            {settingsForm.ipa_badge}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            مخفية حالياً في السلة
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        value={settingsForm.ipa_badge}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, ipa_badge: e.target.value });
+                        }}
+                        placeholder="نص الشارة (مثال: تحويل فوري)"
+                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 4. EasyKash */}
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.ek_enabled}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, ek_enabled: e.target.checked });
+                          }}
+                          className="h-4 w-4 accent-[#2563EB]"
+                        />
+                        <span>إيزي كاش (EasyKash)</span>
+                      </label>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
+                          settingsForm.ek_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                        }`}
+                      >
+                        {settingsForm.ek_enabled ? 'مفعّل' : 'موقوف'}
+                      </span>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">رقم المحفظة / الحساب</label>
+                        <input
+                          dir="ltr"
+                          value={settingsForm.ek_account_number}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, ek_account_number: e.target.value });
+                          }}
+                          placeholder="رقم حساب / محفظة إيزي كاش"
+                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-right text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">اسم صاحب الحساب</label>
+                        <input
+                          value={settingsForm.ek_account_name}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, ek_account_name: e.target.value });
+                          }}
+                          placeholder="اسم صاحب الحساب"
+                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات بوابة إيزي كاش</label>
+                      <textarea
+                        rows={2}
+                        value={settingsForm.ek_instructions}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, ek_instructions: e.target.value });
+                        }}
+                        placeholder="تعليمات بوابة إيزي كاش..."
+                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                      />
+                    </div>
+
+                    <div className="space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={settingsForm.ek_badge_enabled}
+                            onChange={(e) => {
+                              setSaveStatus(null);
+                              setSettingsForm({ ...settingsForm, ek_badge_enabled: e.target.checked });
+                            }}
+                            className="accent-[#2563EB]"
+                          />
+                          <span>ظاهرة</span>
+                        </label>
+                        {settingsForm.ek_badge_enabled && settingsForm.ek_badge.trim() ? (
+                          <span className="rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                            {settingsForm.ek_badge}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            مخفية حالياً في السلة
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        value={settingsForm.ek_badge}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, ek_badge: e.target.value });
+                        }}
+                        placeholder="نص الشارة"
+                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-2 border-t border-[#CBD5E1] pt-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-bold text-[#1E293B]">
+                          الحد الأدنى العام للتقسيط (ج.م)
+                        </label>
+                        <input
+                          type="number"
+                          value={settingsForm.ek_installment_min_amount}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({
+                              ...settingsForm,
+                              ek_installment_min_amount: Number(e.target.value) || 0,
+                            });
+                          }}
+                          className="w-28 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-mono text-[#0F172A]"
+                        />
+                      </div>
+                      <p className="text-[11px] font-bold text-slate-600">القنوات وخطط التقسيط المفعّلة:</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {EASYKASH_CHANNEL_TOGGLES.map((ch) => {
+                          const enabled = settingsForm.ek_enabled_options[ch.id] !== false;
+                          return (
+                            <label
+                              key={ch.id}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-[10px] font-semibold text-[#0F172A] cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={enabled}
+                                onChange={() => {
+                                  setSaveStatus(null);
+                                  setSettingsForm((prev) => ({
+                                    ...prev,
+                                    ek_enabled_options: {
+                                      ...prev.ek_enabled_options,
+                                      [ch.id]: !enabled,
+                                    },
+                                  }));
+                                }}
+                                className="accent-[#2563EB]"
+                              />
+                              <span>{ch.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-bold">تغيير كلمة مرور المدير (اختياري)</label>
+                <div className="border-t border-[#CBD5E1] pt-4">
+                  <label className="mb-1 block text-xs font-bold text-[#0F172A]">
+                    تغيير كلمة مرور المدير (اختياري)
+                  </label>
                   <input
                     type="password"
                     value={newAdminPassword}
-                    onChange={(e) => setNewAdminPassword(e.target.value)}
+                    onChange={(e) => {
+                      setSaveStatus(null);
+                      setNewAdminPassword(e.target.value);
+                    }}
                     placeholder="اتركه فارغاً لعدم التغيير"
-                    className="w-full max-w-sm rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs"
+                    className="w-full max-w-sm rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-6 py-3 text-sm font-bold text-white shadow-sm cursor-pointer hover:bg-[#1D4ED8]"
-              >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                <span>حفظ الإعدادات</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-6 py-3 text-sm font-bold text-white shadow-sm cursor-pointer hover:brightness-110 disabled:opacity-60"
+                >
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  <span>حفظ الإعدادات وطرق الدفع</span>
+                </button>
+
+                {saveStatus && (
+                  <div
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold ${
+                      saveStatus.type === 'success'
+                        ? 'bg-[#2563EB] text-white'
+                        : 'bg-[#FFF1F2] border border-[#FECDD3] text-[#E11D48]'
+                    }`}
+                  >
+                    {saveStatus.type === 'success' ? (
+                      <CheckCircle2 className="h-4 w-4" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4" />
+                    )}
+                    <span>{saveStatus.message}</span>
+                  </div>
+                )}
+
+                {isSettingsDirty && !saveStatus && (
+                  <span className="text-xs font-bold text-[#D97706]">
+                    لديك تعديلات غير محفوظة بعد — اضغط للحفظ وتحديث السلة.
+                  </span>
+                )}
+              </div>
             </form>
           )}
           </div>

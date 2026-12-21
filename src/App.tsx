@@ -267,7 +267,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#1E293B]">
+    <div className="min-h-screen bg-[#F4F6FA] text-[#0F172A]">
       <TopCategoryBar
         categories={storeCategories}
         selectedCategoryId={selectedCategoryId}
@@ -352,7 +352,7 @@ export default function App() {
       <OfflineIndicator />
 
       {toast && (
-        <div className="fixed bottom-20 left-1/2 z-[80] -translate-x-1/2 rounded-xl border border-[#DBEAFE] bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white shadow-xl whitespace-nowrap">
+        <div className="fixed bottom-20 left-1/2 z-[80] -translate-x-1/2 rounded-xl border border-white/20 bg-[#1E3A8A] px-5 py-2.5 text-xs font-bold text-white shadow-xl whitespace-nowrap">
           {toast}
         </div>
       )}
@@ -360,16 +360,16 @@ export default function App() {
       {/* Quick Category Image Edit Modal for Admins */}
       {editingCategoryImage && adminSession && (
         <div className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl">
+          <div className="relative w-full max-w-md rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-2xl">
             <button
               type="button"
               onClick={() => setEditingCategoryImage(null)}
               aria-label="إغلاق"
-              className="absolute left-3 top-3 rounded-lg p-1.5 text-slate-500 hover:bg-[#F0F9FF] cursor-pointer"
+              className="absolute left-3 top-3 rounded-lg p-1.5 text-slate-600 hover:bg-[#F4F6FA] cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
-            <h3 className="font-display text-base font-extrabold text-[#1D4ED8] mb-3">
+            <h3 className="font-display text-base font-extrabold text-[#1E3A8A] mb-3">
               تعديل صورة قسم: {editingCategoryImage.name}
             </h3>
             <ImageUploadField

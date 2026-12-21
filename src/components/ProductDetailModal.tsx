@@ -68,12 +68,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       aria-modal="true"
       aria-label={product.name}
     >
-      <div className="relative my-auto max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#1E293B] shadow-2xl">
+      <div className="relative my-auto max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] text-[#0F172A] shadow-2xl">
         <button
           type="button"
           onClick={onClose}
           aria-label="إغلاق التفاصيل"
-          className="absolute left-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#1E293B] shadow-sm transition hover:bg-[#F0F9FF] cursor-pointer"
+          className="absolute left-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] shadow-sm transition hover:border-[#0284C7] cursor-pointer"
         >
           <X className="h-5 w-5" />
         </button>
@@ -160,16 +160,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <span className="tabular-nums">{reviewsData.reviewCount} تقييم</span>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-baseline gap-3 border-y border-[#E2E8F0] py-3">
-              <span className="font-mono text-2xl font-extrabold text-[#1D4ED8] tabular-nums">
+            <div className="mt-4 flex flex-wrap items-baseline gap-3 border-y border-[#CBD5E1] py-3">
+              <span className="font-mono text-2xl font-extrabold text-[#1E3A8A] tabular-nums">
                 {formatCurrency(pricing.finalPrice)}
               </span>
               {pricing.compareAtPrice && pricing.hasDiscount && (
                 <>
-                  <span className="font-mono text-sm text-slate-400 line-through tabular-nums">
+                  <span className="font-mono text-sm text-slate-500 line-through tabular-nums">
                     {formatCurrency(pricing.compareAtPrice)}
                   </span>
-                  <span className="font-mono text-xs font-bold text-[#F97316] tabular-nums">
+                  <span className="rounded-md bg-gradient-to-l from-[#F97316] to-[#EA580C] px-2 py-0.5 font-mono text-xs font-bold text-white tabular-nums">
                     وفر {pricing.discountPercent}%
                   </span>
                 </>
@@ -229,7 +229,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 type="button"
                 disabled={outOfStock}
                 onClick={() => onAddToCart(product, activeVariant)}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-5 py-3 text-sm font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
                 <ShoppingBag className="h-4 w-4" />
                 <span>{outOfStock ? 'نفذت الكمية' : 'أضف إلى السلة'}</span>

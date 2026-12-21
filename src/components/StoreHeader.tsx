@@ -31,14 +31,14 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
   const logoSrc = !logoFailed ? settings.logo_url || BRAND_LOGO_URL : '';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[#E2E8F0] bg-white/95 text-[#1E293B] shadow-sm backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-[#1E3A8A] bg-gradient-to-l from-[#1E3A8A] via-[#1E40AF] to-[#1D4ED8] text-white shadow-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:gap-8">
         {/* Brand lockup */}
         <a
           href="#top"
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus:outline-none"
+          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] rounded-xl"
         >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#DBEAFE] bg-[#F0F9FF]">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/80 bg-white shadow-sm">
             {logoSrc ? (
               <img
                 src={logoSrc}
@@ -48,12 +48,12 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <span className="font-display text-xs font-extrabold text-[#1D4ED8]">AS</span>
+              <span className="font-display text-xs font-extrabold text-[#1E3A8A]">AS</span>
             )}
           </div>
           <span
             dir="ltr"
-            className="font-display text-sm font-extrabold tracking-wide text-[#1D4ED8] sm:text-base whitespace-nowrap shrink-0"
+            className="font-display text-sm font-extrabold tracking-wide text-white sm:text-base whitespace-nowrap shrink-0"
           >
             {settings.store_name || BRAND_NAME}
           </span>
@@ -61,20 +61,20 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
 
         {/* Search input (desktop) */}
         <div className="relative hidden flex-1 max-w-md md:block">
-          <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="ابحثي عن منتج، كود، أو قسم..."
-            className="w-full rounded-xl border border-[#DBEAFE] bg-[#F0F9FF]/70 py-2 pr-10 pl-9 text-sm text-[#1E293B] placeholder:text-slate-400 transition focus:border-[#2563EB] focus:bg-white focus:outline-none"
+            className="w-full rounded-xl border border-white/80 bg-white py-2 pr-10 pl-9 text-sm text-[#0F172A] placeholder:text-slate-500 shadow-xs transition focus:border-[#38BDF8] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/50"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
               aria-label="مسح البحث"
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-[#1E293B]"
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 hover:text-[#0F172A]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -91,10 +91,10 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
             <button
               type="button"
               onClick={onOpenCompare}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] px-3 py-2 text-xs font-semibold text-[#1D4ED8] transition hover:border-[#2563EB] whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
               title="مقارنة المنتجات"
             >
-              <Scale className="h-4 w-4 text-[#06B6D4]" />
+              <Scale className="h-4 w-4 text-[#38BDF8]" />
               <span className="tabular-nums">{compareCount}</span>
             </button>
           )}
@@ -102,7 +102,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenAdmin}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#1E293B] transition hover:border-[#2563EB] hover:text-[#1D4ED8] whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             title={isAdminLoggedIn ? 'لوحة الإدارة' : 'دخول الإدارة'}
           >
             <Lock className="h-4 w-4" />
@@ -112,33 +112,35 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenCart}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-[#1E3A8A] shadow-sm transition hover:bg-[#F4F6FA] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             aria-label="سلة التسوق"
           >
-            <ShoppingBag className="h-4 w-4" />
+            <ShoppingBag className="h-4 w-4 text-[#2563EB]" />
             <span className="hidden sm:inline">السلة</span>
-            <span className="font-mono text-xs font-bold tabular-nums">({cartCount})</span>
+            <span className="rounded-md bg-[#EA580C] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+              {cartCount}
+            </span>
           </button>
         </div>
       </div>
 
       {/* Compact mobile search row */}
-      <div className="border-t border-[#E2E8F0]/70 px-4 py-2 md:hidden">
+      <div className="border-t border-white/15 px-4 py-2 md:hidden">
         <div className="relative">
-          <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="ابحثي عن منتج أو كود..."
-            className="w-full rounded-lg border border-[#DBEAFE] bg-[#F0F9FF] py-1.5 pr-9 pl-8 text-xs text-[#1E293B] placeholder:text-slate-400 focus:border-[#2563EB] focus:bg-white focus:outline-none"
+            className="w-full rounded-lg border border-white/80 bg-white py-1.5 pr-9 pl-8 text-xs text-[#0F172A] placeholder:text-slate-500 focus:border-[#38BDF8] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/50"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
               aria-label="مسح البحث"
-              className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400"
+              className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-500"
             >
               <X className="h-3.5 w-3.5" />
             </button>
