@@ -50,7 +50,7 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
   inFlightCatalogPromise = (async () => {
     const [pulseRes, settingsRes, categoriesRes, branchesRes, productsRes, offersRes, govsRes] =
       await Promise.all([
-        fetchStorePulse(),
+        forceFreshPulse !== undefined ? Promise.resolve(null) : fetchStorePulse(),
         supabase.from('store_settings').select('*').eq('id', 1).maybeSingle(),
         supabase
           .from('categories')

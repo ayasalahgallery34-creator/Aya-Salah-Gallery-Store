@@ -1,13 +1,22 @@
 import React from 'react';
-import { MapPin, Phone, MessageCircle, Facebook, Instagram, Lock } from 'lucide-react';
+import { MapPin, Phone, MessageCircle, Facebook, Instagram, Youtube, Lock } from 'lucide-react';
 import type { StoreSettings } from '../types';
 import {
   BRAND_FACEBOOK_URL,
+  BRAND_INSTAGRAM_URL,
   BRAND_LOGO_URL,
   BRAND_NAME,
+  BRAND_TIKTOK_URL,
   BRAND_WHATSAPP_INTL,
   BRAND_WHATSAPP_NUMBER,
+  BRAND_YOUTUBE_URL,
 } from '../lib/brand';
+
+const TikTokIcon: React.FC<{ className?: string }> = ({ className = 'h-4 w-4' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+    <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.34 0 .66.06.96.16V9.02a6.34 6.34 0 0 0-.96-.08A6.33 6.33 0 0 0 3 15.27 6.33 6.33 0 0 0 9.33 21.6a6.33 6.33 0 0 0 6.34-6.33V8.76a8.26 8.26 0 0 0 4.82 1.54V6.86a4.83 4.83 0 0 1-.9-.17Z" />
+  </svg>
+);
 
 interface FooterProps {
   settings: StoreSettings;
@@ -17,7 +26,6 @@ interface FooterProps {
 export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
   const phone = settings.whatsapp_number || BRAND_WHATSAPP_NUMBER;
   const intl = (settings.whatsapp_intl || BRAND_WHATSAPP_INTL).replace(/[^\d]/g, '') || BRAND_WHATSAPP_INTL;
-  const facebookUrl = BRAND_FACEBOOK_URL;
 
   return (
     <footer className="mt-16 border-t border-[#E7DED8] bg-white text-[#1F1216]">
@@ -78,28 +86,47 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
 
           <div>
             <h4 className="font-display text-sm font-extrabold text-[#4A1525]">روابط سريعة</h4>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <a
-                href={facebookUrl}
+                href={BRAND_FACEBOOK_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-90"
-                style={{ backgroundColor: '#1877F2' }}
+                aria-label="فيسبوك"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1877F2] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-90"
               >
                 <Facebook className="h-4 w-4" />
                 <span>فيسبوك</span>
               </a>
-              {settings.instagram_url && (
-                <a
-                  href={settings.instagram_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 text-xs font-bold text-[#4A1525] transition hover:border-[#D97706]"
-                >
-                  <Instagram className="h-4 w-4 text-[#EA580C]" />
-                  <span>إنستجرام</span>
-                </a>
-              )}
+              <a
+                href={BRAND_YOUTUBE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="يوتيوب"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF0000] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-90"
+              >
+                <Youtube className="h-4 w-4" />
+                <span>يوتيوب</span>
+              </a>
+              <a
+                href={BRAND_TIKTOK_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="تيك توك"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#000000] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-90"
+              >
+                <TikTokIcon className="h-4 w-4" />
+                <span>تيك توك</span>
+              </a>
+              <a
+                href={BRAND_INSTAGRAM_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="إنستجرام"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#833AB4] via-[#FD1D1D] to-[#F77737] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-90"
+              >
+                <Instagram className="h-4 w-4" />
+                <span>إنستجرام</span>
+              </a>
               <button
                 type="button"
                 onClick={onOpenAdmin}

@@ -105,7 +105,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="no-print flex flex-wrap items-end justify-between gap-4 rounded-2xl border border-[#E2E8F0] bg-white p-4">
+      <div className="no-print flex flex-wrap items-end justify-between gap-4 rounded-2xl border border-[#E7DED8] bg-white p-4">
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
@@ -120,7 +120,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
               type="button"
               onClick={() => setRange(k)}
               className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                range === k ? 'bg-[#2563EB] text-white' : 'bg-[#F0F9FF] text-[#1D4ED8]'
+                range === k ? 'bg-[#4A1525] text-white' : 'bg-[#FAF7F5] text-[#4A1525] hover:border-[#D97706]'
               }`}
             >
               {lbl}
@@ -132,14 +132,14 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
                 type="date"
                 value={fromDate}
                 onChange={(e) => setFromDate(e.target.value)}
-                className="rounded-lg border border-[#E2E8F0] px-2 py-1 text-xs"
+                className="rounded-lg border border-[#E7DED8] px-2 py-1 text-xs"
               />
               <span className="text-xs">إلى</span>
               <input
                 type="date"
                 value={toDate}
                 onChange={(e) => setToDate(e.target.value)}
-                className="rounded-lg border border-[#E2E8F0] px-2 py-1 text-xs"
+                className="rounded-lg border border-[#E7DED8] px-2 py-1 text-xs"
               />
             </div>
           )}
@@ -149,7 +149,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
           <select
             value={paperPreset}
             onChange={(e) => setPaperPreset(e.target.value as PaperPreset)}
-            className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-semibold"
+            className="rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-2.5 py-1.5 text-xs font-semibold"
           >
             <option value="57mm">إيصال حراري 57mm</option>
             <option value="80mm">إيصال حراري 80mm</option>
@@ -165,22 +165,22 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
               max={210}
               value={customWidthMm}
               onChange={(e) => setCustomWidthMm(Number(e.target.value) || 80)}
-              className="w-20 rounded-lg border border-[#E2E8F0] px-2 py-1.5 text-xs font-mono"
+              className="w-20 rounded-lg border border-[#E7DED8] px-2 py-1.5 text-xs font-mono"
             />
           )}
-          <label className="flex items-center gap-1.5 text-xs text-slate-600">
+          <label className="flex items-center gap-1.5 text-xs text-[#5C474E]">
             <input
               type="checkbox"
               checked={includeSizesSummary}
               onChange={(e) => setIncludeSizesSummary(e.target.checked)}
-              className="accent-[#2563EB]"
+              className="accent-[#4A1525]"
             />
             <span>ملخص المقاسات</span>
           </label>
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white cursor-pointer hover:bg-[#1D4ED8]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer hover:brightness-110"
           >
             <Printer className="h-3.5 w-3.5" />
             <span>طباعة التقرير</span>
@@ -189,46 +189,46 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-600">
+        <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#5C474E]">
             <span>صافي المبيعات (دون الشحن)</span>
-            <ShoppingBag className="h-4 w-4 text-[#2563EB]" />
+            <ShoppingBag className="h-4 w-4 text-[#4A1525]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-extrabold text-[#0F172A] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#1F1216] tabular-nums">
             {formatCurrency(stats.sales)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-600 tabular-nums">
+          <p className="mt-1 text-[11px] text-[#5C474E] tabular-nums">
             {stats.ordersCount} طلب فعّال
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-600">
+        <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#5C474E]">
             <span>إجمالي الشحن (منفصل)</span>
-            <Truck className="h-4 w-4 text-[#0284C7]" />
+            <Truck className="h-4 w-4 text-[#D97706]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-extrabold text-[#0F172A] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#1F1216] tabular-nums">
             {formatCurrency(stats.shipping)}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-600">
+        <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#5C474E]">
             <span>التكلفة والمصروفات</span>
             <Wallet className="h-4 w-4 text-[#EA580C]" />
           </div>
-          <p className="mt-2 font-mono text-xl font-extrabold text-[#0F172A] tabular-nums">
+          <p className="mt-2 font-mono text-xl font-extrabold text-[#1F1216] tabular-nums">
             {formatCurrency(stats.costTotal + stats.expensesTotal)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-600 tabular-nums">
+          <p className="mt-1 text-[11px] text-[#5C474E] tabular-nums">
             تكلفة {formatCurrency(stats.costTotal)} · مصروفات {formatCurrency(stats.expensesTotal)}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#1E3A8A] bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] p-4 text-white shadow-sm">
-          <div className="flex items-center justify-between text-xs text-slate-100">
+        <div className="rounded-2xl border border-[#350D19] bg-gradient-to-l from-[#350D19] to-[#4A1525] p-4 text-white shadow-sm">
+          <div className="flex items-center justify-between text-xs text-white/90">
             <span>صافي الربح</span>
-            <TrendingUp className="h-4 w-4 text-[#38BDF8]" />
+            <TrendingUp className="h-4 w-4 text-[#FBBF24]" />
           </div>
           <p className="mt-2 font-mono text-xl font-extrabold tabular-nums">
             {formatCurrency(stats.netProfit)}
@@ -237,17 +237,17 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
       </div>
 
       <div
-        className="print-area mx-auto rounded-2xl border border-[#E2E8F0] bg-white p-6 text-[#1E293B]"
+        className="print-area mx-auto rounded-2xl border border-[#E7DED8] bg-white p-6 text-[#1F1216]"
         style={{ maxWidth: paperWidthStyle }}
       >
-        <div className="border-b border-[#E2E8F0] pb-3 text-center">
-          <h3 className="font-display text-lg font-extrabold text-[#1D4ED8]">
+        <div className="border-b border-[#E7DED8] pb-3 text-center">
+          <h3 className="font-display text-lg font-extrabold text-[#4A1525]">
             {settings.store_name || BRAND_NAME}
           </h3>
-          <p className="text-xs text-slate-500">{bounds.label}</p>
+          <p className="text-xs text-[#5C474E]">{bounds.label}</p>
         </div>
 
-        <dl className="mt-4 divide-y divide-[#F1F5F9] text-xs">
+        <dl className="mt-4 divide-y divide-[#F0E9E4] text-xs">
           <div className="flex justify-between py-2">
             <dt>عدد الطلبات غير الملغاة</dt>
             <dd className="font-mono font-bold tabular-nums">{stats.ordersCount}</dd>
@@ -264,18 +264,18 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
             <dt>المصروفات التشغيلية</dt>
             <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.expensesTotal)}</dd>
           </div>
-          <div className="flex justify-between py-2 text-sm font-extrabold text-[#1D4ED8]">
+          <div className="flex justify-between py-2 text-sm font-extrabold text-[#4A1525]">
             <dt>صافي الربح</dt>
             <dd className="font-mono tabular-nums">{formatCurrency(stats.netProfit)}</dd>
           </div>
-          <div className="flex justify-between py-2 text-slate-500">
+          <div className="flex justify-between py-2 text-[#5C474E]">
             <dt>إجمالي الشحن (محصّل منفصل)</dt>
             <dd className="font-mono tabular-nums">{formatCurrency(stats.shipping)}</dd>
           </div>
         </dl>
 
         {includeSizesSummary && stats.sizeEntries.length > 0 && (
-          <div className="mt-5 border-t border-[#E2E8F0] pt-3">
+          <div className="mt-5 border-t border-[#E7DED8] pt-3">
             <h4 className="mb-2 font-display text-xs font-bold">ملخص المقاسات والأصناف المباعة</h4>
             <ul className="space-y-1 text-[11px]">
               {stats.sizeEntries.map(([label, qty]) => (

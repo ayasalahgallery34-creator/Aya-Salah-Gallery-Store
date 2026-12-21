@@ -72,7 +72,6 @@ import {
 } from '../../lib/pricing';
 import { getPrimaryProductImage, isSafeMediaUrl } from '../../lib/productMedia';
 import { formatCairoDateTime, getPaymentMethodLabel } from '../../lib/whatsapp';
-import { broadcastCatalogInvalidation } from '../../lib/realtimeSync';
 import {
   buildProductExtraSpecsPayload,
   downloadProductsExcelTemplate,
@@ -109,19 +108,52 @@ type AdminTab =
   | 'settings';
 
 const PERMISSION_KEYS: { key: PermissionKey; label: string }[] = [
-  { key: 'all', label: 'كل الصلاحيات' },
-  { key: 'orders', label: 'الطلبات' },
   { key: 'categories', label: 'الأقسام' },
   { key: 'branches', label: 'الفروع' },
-  { key: 'products', label: 'المنتجات' },
-  { key: 'offers', label: 'العروض' },
-  { key: 'shipping', label: 'الشحن والمحافظات' },
-  { key: 'expenses', label: 'المصروفات' },
+  { key: 'products', label: 'المنتجات و Excel' },
+  { key: 'offers', label: 'العروض الترويجية' },
+  { key: 'orders', label: 'الأوردرات' },
+  { key: 'shipping', label: 'المحافظات والشحن' },
+  { key: 'expenses', label: 'المصاريف' },
   { key: 'reports', label: 'التقارير المالية' },
-  { key: 'staff', label: 'الموظفون' },
-  { key: 'logs', label: 'السجلات' },
-  { key: 'settings', label: 'الإعدادات' },
+  { key: 'staff', label: 'الموظفين' },
+  { key: 'logs', label: 'النشاط والإشعارات' },
+  { key: 'settings', label: 'الإعدادات والدفع' },
 ];
+
+const WARRANTY_PRESETS = [
+  'ضمان عام',
+  'ضمان عامين',
+  'ضمان الوكيل سنتان',
+  'ضمان دولي',
+  'ضمان دولي عام',
+  'ضمان دولي عامين',
+];
+
+const formatDbError = (err: unknown, context: string): string => {
+  const e = err as { message?: string; code?: string; details?: string } | null;
+  const raw = String(e?.message || e?.details || 'خطأ غير متوقع');
+  const lower = raw.toLowerCase();
+  if (
+    e?.code === '42501' ||
+    lower.includes('row-level security') ||
+    lower.includes('permission denied') ||
+    lower.includes('rls')
+  ) {
+    return `${context}: تم رفض العملية بسبب صلاحيات قاعدة البيانات (RLS). يرجى التحقق من جلسة الإدارة أو تشغيل دالة RPC الآمنة.`;
+  }
+  return `${context}: ${raw}`;
+};
+
+type RefreshScope =
+  | 'all'
+  | 'orders'
+  | 'expenses'
+  | 'logs'
+  | 'staff'
+  | 'shipping'
+  | 'products'
+  | 'offers';
 
 const EASYKASH_CHANNEL_TOGGLES: { id: string; label: string }[] = [
   { id: 'card', label: 'بطاقة بنكية' },
@@ -249,6 +281,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
+  const [adminLoadErrors, setAdminLoadErrors] = useState<string[]>([]);
 
   const buildSettingsForm = useCallback((src: StoreSettings) => {
     const banners = extractHeaderBanners(src);
@@ -418,10 +451,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     variants: [] as ProductVariant[],
   });
 
-  // Quick Product Editor state
+  // Quick Product Editor state (default category only from real DB categories)
   const [prodDraft, setProdDraft] = useState(() =>
-    makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || '')
+    makeEmptyProdDraft(categories[0]?.id || '')
   );
+  const [warrantyCustomMode, setWarrantyCustomMode] = useState(false);
 
   const liveProducts = adminProductsLoaded ? adminProducts : products;
 
@@ -461,7 +495,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Quick Category & Branch drafts
   const [catName, setCatName] = useState('');
-  const [catAccent, setCatAccent] = useState('#2563EB');
+  const [catAccent, setCatAccent] = useState('#4A1525');
   const [catHero, setCatHero] = useState(true);
   const [branchName, setBranchName] = useState('');
   const [branchCatId, setBranchCatId] = useState(categories[0]?.id || '');
@@ -580,14 +614,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     notes: '',
   });
 
-  // Quick Staff draft
+  // Staff Add/Edit draft (matches 89.png layout)
   const [staffDraft, setStaffDraft] = useState({
+    id: '',
     full_name: '',
     phone: '',
     password: '',
     pin: '',
-    permissions: ['orders'] as PermissionKey[],
+    permissions: [] as PermissionKey[],
+    is_active: true,
   });
+  const [confirmDeleteStaffId, setConfirmDeleteStaffId] = useState<string | null>(null);
+  const [staffBusy, setStaffBusy] = useState(false);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -603,15 +641,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       supabase.from('product_costs').select('product_id, cost_price'),
     ]);
 
+    const errs: string[] = [];
     let nextProducts: Product[] = adminProductsLoaded ? adminProducts : products;
-    if (!prodRes.error && Array.isArray(prodRes.data)) {
+    if (prodRes.error) {
+      errs.push(formatDbError(prodRes.error, 'تعذر تحميل المنتجات'));
+    } else if (Array.isArray(prodRes.data)) {
       nextProducts = prodRes.data as Product[];
       setAdminProducts(nextProducts);
       setAdminProductsLoaded(true);
     }
 
     const nextCosts: Record<string, number> = {};
-    if (!costRes.error && Array.isArray(costRes.data)) {
+    if (costRes.error) {
+      errs.push(formatDbError(costRes.error, 'تعذر تحميل تكلفة المنتجات (product_costs)'));
+    } else if (Array.isArray(costRes.data)) {
       for (const row of costRes.data as { product_id?: string; cost_price?: number }[]) {
         if (row.product_id) {
           nextCosts[String(row.product_id)] = Number(row.cost_price ?? 0);
@@ -620,96 +663,183 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setProductCostsMap(nextCosts);
     }
 
+    if (errs.length > 0) {
+      setAdminLoadErrors((prev) => Array.from(new Set([...prev, ...errs])));
+    }
+
     return { products: nextProducts, costs: nextCosts };
   }, [adminProducts, adminProductsLoaded, products]);
 
-  const loadAdminTables = useCallback(async () => {
-    const [ordRes, expRes, logRes, stfRes, govRes, prodRes, costRes, offRes] = await Promise.all([
-      can('orders') || can('reports')
-        ? supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(200)
-        : Promise.resolve({ data: [] }),
-      can('expenses') || can('reports')
-        ? supabase.from('expenses').select('*').order('expense_date', { ascending: false }).limit(200)
-        : Promise.resolve({ data: [] }),
-      can('logs')
-        ? supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(150)
-        : Promise.resolve({ data: [] }),
-      can('staff')
-        ? supabase
-            .from('staff_accounts')
-            .select('id, full_name, phone, role, permissions, is_active, created_at, last_login_at')
-        : Promise.resolve({ data: [] }),
-      can('shipping')
-        ? supabase
-            .from('governorates')
-            .select('id, name, shipping_fee, is_active, sort_order')
-            .order('sort_order', { ascending: true })
-        : Promise.resolve({ data: null }),
-      can('products') || can('reports')
-        ? supabase.from('products').select('*').order('created_at', { ascending: false })
-        : Promise.resolve({ data: null, error: null }),
-      can('products') || can('reports')
-        ? supabase.from('product_costs').select('product_id, cost_price')
-        : Promise.resolve({ data: null, error: null }),
-      can('offers')
-        ? supabase
-            .from('offers')
-            .select(
-              'id, title, description, discount_type, discount_value, target_type, target_ids, starts_at, ends_at, is_active, created_at'
-            )
-            .order('created_at', { ascending: false })
-        : Promise.resolve({ data: null }),
-    ]);
+  const loadAdminTables = useCallback(
+    async (scope: RefreshScope = 'all') => {
+      const want = (s: RefreshScope) => scope === 'all' || scope === s;
+      const shouldOrders = want('orders') && (can('orders') || can('reports'));
+      const shouldExpenses = want('expenses') && (can('expenses') || can('reports'));
+      const shouldLogs = want('logs') && can('logs');
+      const shouldStaff = want('staff') && can('staff');
+      const shouldShipping = want('shipping') && can('shipping');
+      const shouldProducts = want('products') && (can('products') || can('reports'));
+      const shouldOffers = want('offers') && can('offers');
 
-    const loadedOrders = (ordRes.data || []) as Order[];
-    if (loadedOrders.length > 0 && (can('orders') || can('reports'))) {
-      const orderIds = loadedOrders.map((o) => o.id).filter(Boolean);
-      const { data: itemsData } = await supabase
-        .from('order_items')
-        .select('*')
-        .in('order_id', orderIds);
-      if (Array.isArray(itemsData)) {
-        const grouped: Record<string, OrderItem[]> = {};
-        for (const row of itemsData as OrderItem[]) {
-          const oid = String(row.order_id || '');
-          if (!oid) continue;
-          if (!grouped[oid]) grouped[oid] = [];
-          grouped[oid].push(row);
-        }
-        for (const ord of loadedOrders) {
-          if (grouped[ord.id]?.length) {
-            ord.items = grouped[ord.id];
+      const [ordRes, expRes, logRes, stfRes, govRes, prodRes, costRes, offRes] =
+        await Promise.all([
+          shouldOrders
+            ? supabase
+                .from('orders')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(200)
+            : Promise.resolve(null),
+          shouldExpenses
+            ? supabase
+                .from('expenses')
+                .select('*')
+                .order('expense_date', { ascending: false })
+                .limit(200)
+            : Promise.resolve(null),
+          shouldLogs
+            ? supabase
+                .from('activity_logs')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(150)
+            : Promise.resolve(null),
+          shouldStaff
+            ? supabase
+                .from('staff_accounts')
+                .select(
+                  'id, full_name, phone, role, permissions, is_active, created_at, last_login_at'
+                )
+            : Promise.resolve(null),
+          shouldShipping
+            ? supabase
+                .from('governorates')
+                .select('id, name, shipping_fee, is_active, sort_order')
+                .order('sort_order', { ascending: true })
+            : Promise.resolve(null),
+          shouldProducts
+            ? supabase.from('products').select('*').order('created_at', { ascending: false })
+            : Promise.resolve(null),
+          shouldProducts
+            ? supabase.from('product_costs').select('product_id, cost_price')
+            : Promise.resolve(null),
+          shouldOffers
+            ? supabase
+                .from('offers')
+                .select(
+                  'id, title, description, discount_type, discount_value, target_type, target_ids, starts_at, ends_at, is_active, created_at'
+                )
+                .order('created_at', { ascending: false })
+            : Promise.resolve(null),
+        ]);
+
+      const errs: string[] = [];
+
+      if (ordRes) {
+        if (ordRes.error) {
+          errs.push(formatDbError(ordRes.error, 'تعذر تحميل الأوردرات'));
+        } else {
+          const loadedOrders = (ordRes.data || []) as Order[];
+          if (loadedOrders.length > 0) {
+            const orderIds = loadedOrders.map((o) => o.id).filter(Boolean);
+            const { data: itemsData, error: itemsErr } = await supabase
+              .from('order_items')
+              .select('*')
+              .in('order_id', orderIds);
+            if (itemsErr) {
+              errs.push(formatDbError(itemsErr, 'تعذر تحميل بنود الأوردرات'));
+            } else if (Array.isArray(itemsData)) {
+              const grouped: Record<string, OrderItem[]> = {};
+              for (const row of itemsData as OrderItem[]) {
+                const oid = String(row.order_id || '');
+                if (!oid) continue;
+                if (!grouped[oid]) grouped[oid] = [];
+                grouped[oid].push(row);
+              }
+              for (const ord of loadedOrders) {
+                if (grouped[ord.id]?.length) {
+                  ord.items = grouped[ord.id];
+                }
+              }
+            }
           }
+          setOrders(loadedOrders);
         }
       }
-    }
 
-    setOrders(loadedOrders);
-    setExpenses((expRes.data || []) as Expense[]);
-    setLogs((logRes.data || []) as ActivityLog[]);
-    setStaffList((stfRes.data || []) as StaffMember[]);
-    if (Array.isArray(govRes.data)) {
-      setAllGovernorates(govRes.data as Governorate[]);
-      setAllGovernoratesLoaded(true);
-    }
-    if (Array.isArray(prodRes.data)) {
-      setAdminProducts(prodRes.data as Product[]);
-      setAdminProductsLoaded(true);
-    }
-    if (Array.isArray(costRes.data)) {
-      const costs: Record<string, number> = {};
-      for (const row of costRes.data as { product_id?: string; cost_price?: number }[]) {
-        if (row.product_id) {
-          costs[String(row.product_id)] = Number(row.cost_price ?? 0);
+      if (expRes) {
+        if (expRes.error) {
+          errs.push(formatDbError(expRes.error, 'تعذر تحميل المصاريف'));
+        } else {
+          setExpenses((expRes.data || []) as Expense[]);
         }
       }
-      setProductCostsMap(costs);
-    }
-    if (Array.isArray(offRes.data)) {
-      setAdminOffers(offRes.data as Offer[]);
-      setAdminOffersLoaded(true);
-    }
-  }, [can]);
+
+      if (logRes) {
+        if (logRes.error) {
+          errs.push(formatDbError(logRes.error, 'تعذر تحميل سجل النشاط'));
+        } else {
+          setLogs((logRes.data || []) as ActivityLog[]);
+        }
+      }
+
+      if (stfRes) {
+        if (stfRes.error) {
+          errs.push(formatDbError(stfRes.error, 'تعذر تحميل قائمة الموظفين (staff_accounts)'));
+        } else {
+          setStaffList((stfRes.data || []) as StaffMember[]);
+        }
+      }
+
+      if (govRes) {
+        if (govRes.error) {
+          errs.push(formatDbError(govRes.error, 'تعذر تحميل المحافظات'));
+        } else if (Array.isArray(govRes.data)) {
+          setAllGovernorates(govRes.data as Governorate[]);
+          setAllGovernoratesLoaded(true);
+        }
+      }
+
+      if (prodRes) {
+        if (prodRes.error) {
+          errs.push(formatDbError(prodRes.error, 'تعذر تحميل المنتجات'));
+        } else if (Array.isArray(prodRes.data)) {
+          setAdminProducts(prodRes.data as Product[]);
+          setAdminProductsLoaded(true);
+        }
+      }
+
+      if (costRes) {
+        if (costRes.error) {
+          errs.push(formatDbError(costRes.error, 'تعذر تحميل تكلفة المنتجات (product_costs)'));
+        } else if (Array.isArray(costRes.data)) {
+          const costs: Record<string, number> = {};
+          for (const row of costRes.data as { product_id?: string; cost_price?: number }[]) {
+            if (row.product_id) {
+              costs[String(row.product_id)] = Number(row.cost_price ?? 0);
+            }
+          }
+          setProductCostsMap(costs);
+        }
+      }
+
+      if (offRes) {
+        if (offRes.error) {
+          errs.push(formatDbError(offRes.error, 'تعذر تحميل العروض'));
+        } else if (Array.isArray(offRes.data)) {
+          setAdminOffers(offRes.data as Offer[]);
+          setAdminOffersLoaded(true);
+        }
+      }
+
+      if (scope === 'all') {
+        setAdminLoadErrors(errs);
+      } else if (errs.length > 0) {
+        setAdminLoadErrors((prev) => Array.from(new Set([...prev, ...errs])));
+      }
+    },
+    [can]
+  );
 
   useEffect(() => {
     void loadAdminTables();
@@ -796,10 +926,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
 
       if (newAdminPassword.trim()) {
-        await supabase.rpc('admin_change_password', {
+        const { error: pwErr } = await supabase.rpc('admin_change_password', {
           p_token: session.token,
           p_new_password: newAdminPassword.trim(),
         });
+        if (pwErr) {
+          throw new Error(formatDbError(pwErr, 'تعذر تغيير كلمة مرور المدير'));
+        }
         setNewAdminPassword('');
       }
 
@@ -809,7 +942,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setSettingsForm(nextForm);
       setSavedBaselineJson(JSON.stringify(nextForm));
 
-      broadcastCatalogInvalidation();
       await onRefreshCatalog();
       setSaveStatus({ type: 'success', message: 'تم الحفظ ومزامنة طرق الدفع بنجاح' });
       notify('تم الحفظ');
@@ -848,20 +980,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         nextEnabled = lastFreeEnabledBeforeStopRef.current;
       }
 
-      const { data: savedRow, error } = await supabase
-        .from('store_settings')
-        .update({
-          free_shipping_enabled: nextEnabled,
-          free_shipping_threshold: nextThreshold,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', 1)
-        .select('id, free_shipping_enabled, free_shipping_threshold')
-        .single();
+      const { data: rpcData, error } = await supabase.rpc('admin_set_store_shipping', {
+        p_token: session.token,
+        p_free_shipping_enabled: nextEnabled,
+        p_free_shipping_threshold: nextThreshold,
+      });
 
-      if (error) throw error;
-      if (!savedRow) {
-        throw new Error('لم يتم تأكيد تحديث حالة الشحن من قاعدة البيانات');
+      if (error) {
+        throw new Error(formatDbError(error, 'تعذر تحديث حالة الشحن عبر admin_set_store_shipping'));
+      }
+      const savedRow = (rpcData || {}) as {
+        ok?: boolean;
+        free_shipping_enabled?: boolean;
+        free_shipping_threshold?: number;
+      };
+      if (savedRow.ok === false || typeof savedRow.free_shipping_threshold === 'undefined') {
+        throw new Error('لم يتم تأكيد تحديث حالة الشحن من قاعدة البيانات (تأكد من تشغيل دالة admin_set_store_shipping).');
       }
 
       const persistedEnabled = Boolean(savedRow.free_shipping_enabled);
@@ -877,7 +1011,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         free_shipping_enabled: persistedEnabled,
         free_shipping_threshold: persistedThreshold,
       }));
-      broadcastCatalogInvalidation();
       await onRefreshCatalog();
       notify(
         stopShipping
@@ -885,7 +1018,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           : 'تم إعادة تفعيل حساب الشحن على المتجر وحفظه في قاعدة البيانات.'
       );
     } catch (err) {
-      notify(`تعذر تحديث حالة الشحن: ${(err as Error).message}`);
+      notify((err as Error).message || 'تعذر تحديث حالة الشحن');
     } finally {
       setBusy(false);
     }
@@ -908,18 +1041,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     setBusy(true);
     try {
-      const { data: savedRow, error } = await supabase
-        .from('store_settings')
-        .update({
-          free_shipping_enabled: freeShippingEnabledDraft,
-          free_shipping_threshold: safeThreshold,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', 1)
-        .select('id, free_shipping_enabled, free_shipping_threshold')
-        .single();
-      if (error) throw error;
-      if (!savedRow) throw new Error('لم يتم تأكيد الحفظ من قاعدة البيانات');
+      const { data: rpcData, error } = await supabase.rpc('admin_set_store_shipping', {
+        p_token: session.token,
+        p_free_shipping_enabled: freeShippingEnabledDraft,
+        p_free_shipping_threshold: safeThreshold,
+      });
+      if (error) {
+        throw new Error(formatDbError(error, 'تعذر حفظ إعدادات الشحن عبر admin_set_store_shipping'));
+      }
+      const savedRow = (rpcData || {}) as {
+        ok?: boolean;
+        free_shipping_enabled?: boolean;
+        free_shipping_threshold?: number;
+      };
+      if (savedRow.ok === false || typeof savedRow.free_shipping_threshold === 'undefined') {
+        throw new Error('لم يتم تأكيد الحفظ من قاعدة البيانات (تأكد من تشغيل دالة admin_set_store_shipping).');
+      }
 
       const persistedEnabled = Boolean(savedRow.free_shipping_enabled);
       const persistedThreshold = Number(savedRow.free_shipping_threshold ?? safeThreshold);
@@ -933,11 +1070,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         free_shipping_enabled: persistedEnabled,
         free_shipping_threshold: persistedThreshold,
       }));
-      broadcastCatalogInvalidation();
       await onRefreshCatalog();
       notify('تم حفظ إعدادات الشحن المجاني بنجاح.');
     } catch (err) {
-      notify(`تعذر الحفظ: ${(err as Error).message}`);
+      notify((err as Error).message || 'تعذر الحفظ');
     } finally {
       setBusy(false);
     }
@@ -967,10 +1103,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .eq('id', 1);
 
     if (error) {
-      notify(`تعذر حفظ صورة القسم: ${error.message}`);
+      notify(formatDbError(error, 'تعذر حفظ صورة القسم'));
       return;
     }
-    broadcastCatalogInvalidation();
     await onRefreshCatalog();
     notify('تم تحديث صورة القسم بنجاح.');
   };
@@ -1057,6 +1192,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }));
     const savedCost = productCostsMap[p.id];
     const beforeVal = getProductBeforeDiscountPrice(p);
+    const existingWarranty = (p.warranty || '').trim();
+    const isCustomWarranty = Boolean(
+      existingWarranty && !WARRANTY_PRESETS.includes(existingWarranty)
+    );
+    setWarrantyCustomMode(isCustomWarranty);
 
     setProdDraft({
       id: p.id,
@@ -1068,7 +1208,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       before_discount_price: beforeVal ? String(beforeVal) : '',
       cost_price: savedCost !== undefined ? String(savedCost) : '',
       stock_quantity: String(p.stock_quantity ?? 0),
-      warranty: p.warranty || '',
+      warranty: existingWarranty,
       description: p.description || '',
       img1: safeImgs[0] || '',
       img2: safeImgs[1] || '',
@@ -1086,7 +1226,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prodDraft.name.trim()) return;
+    const cleanName = prodDraft.name.trim();
+    if (!cleanName) {
+      notify('يرجى إدخال اسم المنتج.');
+      return;
+    }
+
+    const salePriceNum = Number(prodDraft.sale_price);
+    if (!Number.isFinite(salePriceNum) || salePriceNum <= 0) {
+      notify('يرجى إدخال سعر بيع صحيح أكبر من صفر.');
+      return;
+    }
+
+    const beforeRaw = prodDraft.before_discount_price.trim();
+    let beforeDiscountVal: number | undefined;
+    if (beforeRaw !== '') {
+      const parsedBefore = Number(beforeRaw);
+      if (!Number.isFinite(parsedBefore) || parsedBefore <= salePriceNum) {
+        notify('يجب أن يكون السعر قبل الخصم أكبر من سعر البيع الحالي.');
+        return;
+      }
+      beforeDiscountVal = parsedBefore;
+    }
+
+    const costTrimmed = prodDraft.cost_price.trim();
+    let parsedCost: number | undefined;
+    if (costTrimmed !== '') {
+      const numCost = Number(costTrimmed);
+      if (!Number.isFinite(numCost) || numCost < 0) {
+        notify('يرجى إدخال تكلفة شراء صحيحة (صفر أو أكثر).');
+        return;
+      }
+      parsedCost = numCost;
+    }
+
+    const validCategoryId =
+      prodDraft.category_id && categories.some((c) => c.id === prodDraft.category_id)
+        ? prodDraft.category_id
+        : null;
+    if (prodDraft.category_id && !validCategoryId) {
+      notify('القسم المحدد غير متاح في قاعدة البيانات حالياً. اختر قسماً فعلياً أو اتركه بدون قسم.');
+      return;
+    }
+
+    const validBranchId =
+      prodDraft.branch_id && branches.some((b) => b.id === prodDraft.branch_id)
+        ? prodDraft.branch_id
+        : null;
+
     setBusy(true);
     try {
       const specsObj: Record<string, string> = {};
@@ -1129,10 +1316,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             v.sale_price
         );
 
-      const beforeDiscountNum = Number(prodDraft.before_discount_price);
       const extraSpecs = buildProductExtraSpecsPayload(
         specsObj,
-        Number.isFinite(beforeDiscountNum) && beforeDiscountNum > 0 ? beforeDiscountNum : undefined,
+        beforeDiscountVal,
         cleanVariants
       );
 
@@ -1148,10 +1334,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       const payload = {
         product_code: prodDraft.product_code.trim() || null,
-        name: prodDraft.name.trim(),
-        category_id: prodDraft.category_id || null,
-        branch_id: prodDraft.branch_id || null,
-        sale_price: Number(prodDraft.sale_price) || 0,
+        name: cleanName,
+        category_id: validCategoryId,
+        branch_id: validBranchId,
+        sale_price: salePriceNum,
         stock_quantity: Math.max(0, Math.round(Number(prodDraft.stock_quantity) || 0)),
         warranty: prodDraft.warranty.trim() || null,
         description: prodDraft.description.trim() || null,
@@ -1165,36 +1351,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       let savedId = prodDraft.id;
       if (prodDraft.id) {
         const { error } = await supabase.from('products').update(payload).eq('id', prodDraft.id);
-        if (error) throw error;
+        if (error) throw new Error(formatDbError(error, 'تعذر تعديل المنتج'));
       } else {
         const { data, error } = await supabase.from('products').insert(payload).select('id').single();
-        if (error) throw error;
+        if (error) throw new Error(formatDbError(error, 'تعذر إضافة المنتج'));
         savedId = data?.id || '';
       }
 
       if (savedId) {
-        const costTrimmed = prodDraft.cost_price.trim();
-        if (costTrimmed !== '') {
-          const parsedCost = Number(costTrimmed);
-          if (Number.isFinite(parsedCost) && parsedCost >= 0) {
-            await supabase.from('product_costs').upsert({
-              product_id: savedId,
-              cost_price: parsedCost,
-              updated_at: new Date().toISOString(),
-            });
+        if (parsedCost !== undefined) {
+          const { error: costErr } = await supabase.from('product_costs').upsert({
+            product_id: savedId,
+            cost_price: parsedCost,
+            updated_at: new Date().toISOString(),
+          });
+          if (costErr) {
+            throw new Error(
+              formatDbError(
+                costErr,
+                'تم حفظ بيانات المنتج لكن تعذر حفظ تكلفة الشراء (product_costs)'
+              )
+            );
           }
         } else if (prodDraft.id && productCostsMap[prodDraft.id] !== undefined) {
-          await supabase.from('product_costs').delete().eq('product_id', savedId);
+          const { error: costDelErr } = await supabase
+            .from('product_costs')
+            .delete()
+            .eq('product_id', savedId);
+          if (costDelErr) {
+            throw new Error(
+              formatDbError(
+                costDelErr,
+                'تم حفظ بيانات المنتج لكن تعذر حذف تكلفة الشراء السابقة (product_costs)'
+              )
+            );
+          }
         }
       }
 
       const wasEdit = Boolean(prodDraft.id);
-      setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''));
-      broadcastCatalogInvalidation();
+      setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
+      setWarrantyCustomMode(false);
       await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
       notify(wasEdit ? 'تم حفظ تعديلات المنتج ومزامنته مباشرة مع المتجر وExcel.' : 'تم إضافة المنتج ومزامنته مباشرة مع المتجر وExcel.');
     } catch (err) {
-      notify(`تعذر حفظ المنتج: ${(err as Error).message}`);
+      notify((err as Error).message || 'تعذر حفظ المنتج');
     } finally {
       setBusy(false);
     }
@@ -1204,16 +1405,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setBusy(true);
     try {
       const { error } = await supabase.from('products').delete().eq('id', p.id);
-      if (error) throw error;
-      await supabase.from('product_costs').delete().eq('product_id', p.id);
-      if (prodDraft.id === p.id) {
-        setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''));
+      if (error) throw new Error(formatDbError(error, 'تعذر حذف المنتج'));
+      const { error: costErr } = await supabase.from('product_costs').delete().eq('product_id', p.id);
+      if (costErr) {
+        throw new Error(
+          formatDbError(costErr, `تم حذف "${p.name}" لكن تعذر حذف سجل التكلفة (product_costs)`)
+        );
       }
-      broadcastCatalogInvalidation();
+      if (prodDraft.id === p.id) {
+        setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
+        setWarrantyCustomMode(false);
+      }
       await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
       notify(`تم حذف المنتج "${p.name}".`);
     } catch (err) {
-      notify(`تعذر حذف المنتج: ${(err as Error).message}`);
+      notify((err as Error).message || 'تعذر حذف المنتج');
     } finally {
       setBusy(false);
     }
@@ -1307,20 +1513,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return match ? match.id : null;
       };
 
-      // 1. Try existing RPC first (non-breaking)
-      try {
-        await supabase.rpc('admin_bulk_import_excel', {
-          p_token: session.token,
-          p_rows: rows,
-        });
-      } catch {
-        // Proceed to direct upsert/patch below for full field parity
+      // 1. Run server-side bulk import RPC first and fail loudly on permission/RLS errors
+      const { error: bulkRpcErr } = await supabase.rpc('admin_bulk_import_excel', {
+        p_token: session.token,
+        p_rows: rows,
+      });
+      if (bulkRpcErr) {
+        const msg = String(bulkRpcErr.message || '').toLowerCase();
+        const missingFn = msg.includes('could not find the function') || msg.includes('does not exist');
+        if (!missingFn) {
+          throw new Error(formatDbError(bulkRpcErr, 'تعذر استيراد ملف Excel عبر admin_bulk_import_excel'));
+        }
       }
 
       // 2. Ensure full field parity (category_id, branch_id, images, extra_specs with variants/material/before-discount/specs, cost_price)
-      const { data: existingData } = await supabase
+      const { data: existingData, error: existingErr } = await supabase
         .from('products')
         .select('id, product_code, name');
+      if (existingErr) {
+        throw new Error(formatDbError(existingErr, 'تعذر قراءة المنتجات الحالية أثناء الاستيراد'));
+      }
       const existingList = (existingData || []) as {
         id: string;
         product_code?: string | null;
@@ -1334,6 +1546,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
 
       let syncedCount = 0;
+      const rowErrors: string[] = [];
       for (const row of rows) {
         const codeKey = row.product_code ? normalizeArabicText(row.product_code) : '';
         const nameKey = normalizeArabicText(row.name);
@@ -1370,35 +1583,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             .from('products')
             .update(payload)
             .eq('id', targetId);
-          if (!updErr) syncedCount += 1;
+          if (updErr) {
+            rowErrors.push(formatDbError(updErr, `تعديل "${row.name}"`));
+            continue;
+          }
+          syncedCount += 1;
         } else {
           const { data: insData, error: insErr } = await supabase
             .from('products')
             .insert(payload)
             .select('id')
             .single();
-          if (!insErr && insData?.id) {
-            targetId = String(insData.id);
-            if (codeKey) byCode.set(codeKey, targetId);
-            byName.set(nameKey, targetId);
-            syncedCount += 1;
+          if (insErr || !insData?.id) {
+            rowErrors.push(formatDbError(insErr || new Error('لم يُعاد معرف المنتج'), `إضافة "${row.name}"`));
+            continue;
           }
+          targetId = String(insData.id);
+          if (codeKey) byCode.set(codeKey, targetId);
+          byName.set(nameKey, targetId);
+          syncedCount += 1;
         }
 
         if (targetId && row.cost_price !== undefined && Number.isFinite(row.cost_price)) {
-          await supabase.from('product_costs').upsert({
+          const { error: costErr } = await supabase.from('product_costs').upsert({
             product_id: targetId,
             cost_price: Number(row.cost_price),
             updated_at: new Date().toISOString(),
           });
+          if (costErr) {
+            rowErrors.push(formatDbError(costErr, `تكلفة "${row.name}" (product_costs)`));
+          }
         }
       }
 
-      broadcastCatalogInvalidation();
       await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
-      notify(
-        `تم استيراد ومزامنة ${Math.max(syncedCount, rows.length)} منتج من Excel مع المتغيرات والخامات والصور.`
-      );
+      if (rowErrors.length > 0) {
+        notify(`تمت مزامنة ${syncedCount} من ${rows.length} منتج مع ${rowErrors.length} أخطاء: ${rowErrors[0]}`);
+      } else {
+        notify(
+          `تم استيراد ومزامنة ${syncedCount} منتج من Excel مع المتغيرات والخامات والصور.`
+        );
+      }
     } catch (err) {
       notify(`فشل الاستيراد: ${(err as Error).message}`);
     } finally {
@@ -1417,13 +1642,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         p_status: nextStatus,
       });
       if (error) {
-        const { error: fbErr } = await supabase
-          .from('orders')
-          .update({ status: nextStatus, updated_at: new Date().toISOString() })
-          .eq('id', orderId);
-        if (fbErr) throw fbErr;
+        throw new Error(formatDbError(error, 'تعذر تحديث حالة الطلب عبر admin_update_order_status'));
       }
-      await loadAdminTables();
+      await loadAdminTables('orders');
       notify(
         nextStatus === 'cancelled'
           ? 'تم إلغاء الطلب واستعادة الكميات للمخزون.'
@@ -1432,7 +1653,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           : 'تم تحديث حالة الطلب.'
       );
     } catch (err) {
-      notify(`تعذر التحديث: ${(err as Error).message}`);
+      notify((err as Error).message || 'تعذر تحديث حالة الطلب');
     } finally {
       setBusy(false);
     }
@@ -1454,9 +1675,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       sort_order: categories.length + 1,
       is_active: true,
     });
-    if (error) return notify(error.message);
+    if (error) return notify(formatDbError(error, 'تعذر إضافة القسم'));
     setCatName('');
-    broadcastCatalogInvalidation();
     await onRefreshCatalog();
     notify('تم إضافة القسم.');
   };
@@ -1470,9 +1690,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       sort_order: branches.length + 1,
       is_active: true,
     });
-    if (error) return notify(error.message);
+    if (error) return notify(formatDbError(error, 'تعذر إضافة الفرع'));
     setBranchName('');
-    broadcastCatalogInvalidation();
     await onRefreshCatalog();
     notify('تم إضافة الفرع.');
   };
@@ -1611,7 +1830,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           const nextMap = { ...offerImageOverrides };
           if (cleanImgUrl) nextMap[savedOfferId] = cleanImgUrl;
           else delete nextMap[savedOfferId];
-          await supabase
+          const { error: imgSettingsErr } = await supabase
             .from('store_settings')
             .update({
               payment_methods: {
@@ -1621,6 +1840,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               updated_at: new Date().toISOString(),
             })
             .eq('id', 1);
+          if (imgSettingsErr) {
+            throw new Error(
+              formatDbError(imgSettingsErr, 'تم حفظ العرض لكن تعذر حفظ صورة العرض في store_settings')
+            );
+          }
         }
       }
 
@@ -1629,11 +1853,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setOfferScopeSearch('');
       setOfferImgError(null);
       setOfferDraft(makeEmptyOfferDraft());
-      broadcastCatalogInvalidation();
-      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('offers'), onRefreshCatalog()]);
       notify(wasEdit ? 'تم حفظ تعديلات العرض ونشرها.' : 'تم حفظ ونشر العرض بنجاح.');
     } catch (err) {
-      notify(`تعذر حفظ العرض: ${(err as Error).message}`);
+      notify((err as Error).message || 'تعذر حفظ العرض');
     } finally {
       setBusy(false);
     }
@@ -1647,11 +1870,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         .update({ is_active: !o.is_active })
         .eq('id', o.id);
       if (error) throw error;
-      broadcastCatalogInvalidation();
-      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('offers'), onRefreshCatalog()]);
       notify(!o.is_active ? 'تم تشغيل العرض.' : 'تم إيقاف العرض مؤقتاً.');
     } catch (err) {
-      notify(`تعذر تحديث حالة العرض: ${(err as Error).message}`);
+      notify(formatDbError(err, 'تعذر تحديث حالة العرض'));
     } finally {
       setBusy(false);
     }
@@ -1666,7 +1888,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
         const nextMap = { ...offerImageOverrides };
         delete nextMap[o.id];
-        await supabase
+        const { error: imgDelErr } = await supabase
           .from('store_settings')
           .update({
             payment_methods: {
@@ -1676,16 +1898,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             updated_at: new Date().toISOString(),
           })
           .eq('id', 1);
+        if (imgDelErr) {
+          throw new Error(formatDbError(imgDelErr, 'تم حذف العرض لكن تعذر تحديث store_settings'));
+        }
       }
       if (editingOfferId === o.id) {
         setEditingOfferId(null);
         setOfferDraft(makeEmptyOfferDraft());
       }
-      broadcastCatalogInvalidation();
-      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('offers'), onRefreshCatalog()]);
       notify('تم حذف العرض.');
     } catch (err) {
-      notify(`تعذر حذف العرض: ${(err as Error).message}`);
+      notify((err as Error).message || 'تعذر حذف العرض');
     } finally {
       setBusy(false);
     }
@@ -1716,10 +1940,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         })
         .eq('id', 1);
       if (error) {
-        notify(`تعذر حفظ بانر العد التنازلي: ${error.message}`);
+        notify(formatDbError(error, 'تعذر حفظ بانر العد التنازلي'));
         return;
       }
-      broadcastCatalogInvalidation();
       await onRefreshCatalog();
       notify('تم حفظ إعدادات بانر العد التنازلي بنجاح.');
     } finally {
@@ -1737,7 +1960,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       expense_date: expDraft.expense_date,
       notes: expDraft.notes.trim() || null,
     });
-    if (error) return notify(error.message);
+    if (error) return notify(formatDbError(error, 'تعذر تسجيل المصروف'));
     setExpDraft({
       title: '',
       category: 'عام',
@@ -1745,7 +1968,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       expense_date: new Date().toISOString().slice(0, 10),
       notes: '',
     });
-    await loadAdminTables();
+    await loadAdminTables('expenses');
     notify('تم تسجيل المصروف.');
   };
 
@@ -1764,11 +1987,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setNewGovName('');
       setNewGovFee('70');
       setNewGovActive(true);
-      broadcastCatalogInvalidation();
-      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
       notify('تم إضافة المحافظة بنجاح.');
     } catch (err) {
-      notify(`تعذر إضافة المحافظة: ${(err as Error).message}`);
+      notify(formatDbError(err, 'تعذر إضافة المحافظة'));
     } finally {
       setBusy(false);
     }
@@ -1800,11 +2022,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         .eq('id', govId);
       if (error) throw error;
       setEditingGovId(null);
-      broadcastCatalogInvalidation();
-      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
       notify('تم حفظ تعديلات المحافظة.');
     } catch (err) {
-      notify(`تعذر تعديل المحافظة: ${(err as Error).message}`);
+      notify(formatDbError(err, 'تعذر تعديل المحافظة'));
     } finally {
       setBusy(false);
     }
@@ -1816,19 +2037,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const { error } = await supabase.from('governorates').delete().eq('id', gov.id);
       if (error) throw error;
       if (editingGovId === gov.id) setEditingGovId(null);
-      broadcastCatalogInvalidation();
-      await Promise.all([loadAdminTables(), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
       notify(`تم حذف ${gov.name}.`);
     } catch (err) {
-      notify(`تعذر حذف المحافظة: ${(err as Error).message}`);
+      notify(formatDbError(err, 'تعذر حذف المحافظة'));
     } finally {
       setBusy(false);
     }
   };
 
   const handleMarkAllLogsRead = async () => {
-    await supabase.from('activity_logs').update({ is_read: true }).eq('is_read', false);
-    await loadAdminTables();
+    const { error } = await supabase
+      .from('activity_logs')
+      .update({ is_read: true })
+      .eq('is_read', false);
+    if (error) {
+      notify(formatDbError(error, 'تعذر تحديث السجلات'));
+      return;
+    }
+    await loadAdminTables('logs');
     notify('تم تحديد جميع السجلات كمقروءة.');
   };
 
@@ -1837,23 +2064,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const newOrdersCount = orders.filter((o) => o.status === 'new').length;
 
   return (
-    <div className="fixed inset-0 z-[55] flex flex-col bg-[#F4F6FA] text-[#0F172A]">
+    <div className="fixed inset-0 z-[55] flex flex-col bg-[#FAF7F5] text-[#1F1216]">
       {/* Clean Top Bar (no horizontal tab strip) */}
-      <div className="no-print flex items-center justify-between gap-3 border-b border-[#CBD5E1] bg-white px-4 py-3 shadow-xs sm:px-6 shrink-0">
+      <div className="no-print flex items-center justify-between gap-3 border-b border-[#D6C7BE] bg-white px-4 py-3 shadow-xs sm:px-6 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={() => setSidebarOpen((v) => !v)}
             aria-label="فتح قائمة الإدارة"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] text-[#1E3A8A] hover:border-[#0284C7] lg:hidden cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] text-[#350D19] hover:border-[#D97706] lg:hidden cursor-pointer"
           >
             <Menu className="h-4 w-4" />
           </button>
           <div className="min-w-0">
-            <h1 className="truncate font-display text-base font-extrabold text-[#1E3A8A] sm:text-lg">
+            <h1 className="truncate font-display text-base font-extrabold text-[#350D19] sm:text-lg">
               لوحة إدارة {normalizeStoreSettings(settings).store_name}
             </h1>
-            <p className="truncate text-[11px] text-slate-600">
+            <p className="truncate text-[11px] text-[#5C474E]">
               {session.actor_name} · {session.actor_type === 'admin' ? 'مدير عام' : 'موظف'}
             </p>
           </div>
@@ -1869,7 +2096,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }}
               aria-label="النشاط والإشعارات"
               title="النشاط والإشعارات"
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] text-[#1E3A8A] transition hover:border-[#0284C7] cursor-pointer"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] text-[#350D19] transition hover:border-[#D97706] cursor-pointer"
             >
               <Bell className="h-4 w-4" />
               {unreadLogsCount > 0 && (
@@ -1885,7 +2112,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               void onRefreshCatalog();
               void loadAdminTables();
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-2 text-xs font-bold text-[#1E3A8A] cursor-pointer hover:border-[#0284C7]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs font-bold text-[#350D19] cursor-pointer hover:border-[#D97706]"
             title="تحديث البيانات"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -1898,7 +2125,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onClose();
             }}
             aria-label="العودة للمتجر"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-3.5 py-2 text-xs font-bold text-white shadow-xs cursor-pointer hover:brightness-110"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#350D19] to-[#6B1D34] px-3.5 py-2 text-xs font-bold text-white shadow-xs cursor-pointer hover:brightness-110"
           >
             <X className="h-4 w-4" />
             <span className="hidden sm:inline">العودة للمتجر</span>
@@ -1919,7 +2146,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* Toast */}
       {toast && (
-        <div className="no-print fixed left-4 top-20 z-[80] rounded-xl border border-white/20 bg-[#1E3A8A] px-4 py-2.5 text-xs font-bold text-white shadow-xl">
+        <div className="no-print fixed left-4 top-20 z-[80] rounded-xl border border-white/20 bg-[#350D19] px-4 py-2.5 text-xs font-bold text-white shadow-xl">
           {toast}
         </div>
       )}
@@ -1931,24 +2158,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div
             onClick={() => setSidebarOpen(false)}
             aria-hidden="true"
-            className="no-print fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] lg:hidden"
+            className="no-print fixed inset-0 z-40 bg-[#1F1216]/45 backdrop-blur-[1px] lg:hidden"
           />
         )}
 
         {/* Vertical Right Sidebar (RTL) */}
         <aside
           aria-label="أقسام لوحة الإدارة"
-          className={`no-print fixed inset-y-0 right-0 z-50 flex w-64 flex-col border-l border-[#CBD5E1] bg-white shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-64 lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
+          className={`no-print fixed inset-y-0 right-0 z-50 flex w-64 flex-col border-l border-[#D6C7BE] bg-white shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-64 lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
             sidebarOpen ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
-          <div className="flex items-center justify-between border-b border-[#CBD5E1] px-4 py-3 lg:hidden">
-            <span className="font-display text-sm font-extrabold text-[#1E3A8A]">أقسام الإدارة</span>
+          <div className="flex items-center justify-between border-b border-[#D6C7BE] px-4 py-3 lg:hidden">
+            <span className="font-display text-sm font-extrabold text-[#350D19]">أقسام الإدارة</span>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
               aria-label="إغلاق القائمة"
-              className="rounded-lg p-1.5 text-slate-600 hover:bg-[#F4F6FA] cursor-pointer"
+              className="rounded-lg p-1.5 text-[#5C474E] hover:bg-[#FAF7F5] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1977,12 +2204,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   aria-current={active ? 'page' : undefined}
                   className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-right text-xs font-bold transition cursor-pointer ${
                     active
-                      ? 'bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] text-white shadow-sm'
-                      : 'text-[#1E293B] hover:bg-[#F4F6FA] hover:text-[#1E3A8A]'
+                      ? 'bg-gradient-to-l from-[#350D19] to-[#6B1D34] text-white shadow-sm'
+                      : 'text-[#3B242B] hover:bg-[#FAF7F5] hover:text-[#350D19]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <span className={active ? 'text-[#38BDF8]' : 'text-[#0284C7]'}>{t.icon}</span>
+                    <span className={active ? 'text-[#FBBF24]' : 'text-[#D97706]'}>{t.icon}</span>
                     <span className="truncate">{t.label}</span>
                   </span>
                   {badgeCount > 0 && (
@@ -2003,20 +2230,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Content */}
         <div className="flex-1 min-w-0 box-border overflow-y-auto overflow-x-clip p-4 sm:p-6">
           <div className="mx-auto max-w-6xl min-w-0 box-border">
+            {adminLoadErrors.length > 0 && (
+              <div
+                role="alert"
+                className="mb-4 rounded-2xl border border-[#FECDD3] bg-[#FFF1F2] p-4 text-xs text-[#BE123C]"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="flex items-center gap-1.5 font-extrabold">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>تنبيه صلاحيات / تحميل من قاعدة البيانات:</span>
+                    </p>
+                    <ul className="list-disc space-y-0.5 pr-5 font-semibold">
+                      {adminLoadErrors.map((msg, idx) => (
+                        <li key={idx}>{msg}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAdminLoadErrors([])}
+                    className="rounded-lg border border-[#FECDD3] bg-white px-2.5 py-1 text-[11px] font-bold text-[#BE123C] cursor-pointer"
+                  >
+                    إخفاء
+                  </button>
+                </div>
+              </div>
+            )}
             {/* ITEM 7: ORDERS CARDS */}
             {activeTab === 'orders' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-extrabold text-[#1E293B]">
+                <h2 className="font-display text-lg font-extrabold text-[#3B242B]">
                   الأوردرات ({orders.length})
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#6E565E]">
                   التحويل إلى «قيد التجهيز / تم الشحن / تم التسليم» يخصم المخزون تلقائياً، و«ملغي» يسترجع الكميات.
                 </p>
               </div>
 
               {orders.length === 0 ? (
-                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-10 text-center text-sm text-slate-500">
+                <div className="rounded-2xl border border-[#E7DED8] bg-white p-10 text-center text-sm text-[#6E565E]">
                   لا توجد طلبات مسجّلة حتى الآن.
                 </div>
               ) : (
@@ -2030,30 +2284,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     const itemsList = ord.items || [];
                     const statusBadgeTone =
                       ord.payment_status === 'paid'
-                        ? 'bg-[#2563EB] text-white'
+                        ? 'bg-[#4A1525] text-white'
                         : ord.payment_status === 'failed'
                         ? 'bg-[#E11D48] text-white'
                         : ord.payment_status === 'pending'
                         ? 'bg-[#F59E0B] text-white'
-                        : 'bg-[#F0F9FF] text-[#1D4ED8] border border-[#DBEAFE]';
+                        : 'bg-[#FAF7F5] text-[#6B1D34] border border-[#E7DED8]';
 
                     return (
                       <article
                         key={ord.id}
-                        className="overflow-hidden rounded-2xl border border-[#DBEAFE] bg-white shadow-xs"
+                        className="overflow-hidden rounded-2xl border border-[#E7DED8] bg-white shadow-xs"
                       >
                         {/* Card Header */}
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F0F9FF] px-4 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E7DED8] bg-[#FAF7F5] px-4 py-3">
                           <div className="flex flex-wrap items-center gap-3">
-                            <span className="font-mono text-base font-extrabold text-[#1D4ED8] tabular-nums">
+                            <span className="font-mono text-base font-extrabold text-[#6B1D34] tabular-nums">
                               #{ord.order_number || '—'}
                             </span>
                             {ord.invoice_code && (
-                              <span dir="ltr" className="rounded-lg border border-[#DBEAFE] bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-[#1E293B]">
+                              <span dir="ltr" className="rounded-lg border border-[#E7DED8] bg-white px-2.5 py-0.5 font-mono text-xs font-semibold text-[#3B242B]">
                                 {ord.invoice_code}
                               </span>
                             )}
-                            <span className="text-[11px] text-slate-500">
+                            <span className="text-[11px] text-[#6E565E]">
                               {formatCairoDateTime(ord.created_at)}
                             </span>
                             <span className={`rounded-lg px-2.5 py-0.5 text-[11px] font-bold ${statusBadgeTone}`}>
@@ -2063,7 +2317,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
-                            <label className="text-[11px] font-bold text-slate-600">
+                            <label className="text-[11px] font-bold text-[#5C474E]">
                               حالة الطلب:
                             </label>
                             <select
@@ -2071,7 +2325,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onChange={(e) =>
                                 void handleOrderStatus(ord.id, e.target.value as OrderStatus)
                               }
-                              className="rounded-xl border border-[#DBEAFE] bg-white px-3 py-1.5 text-xs font-bold text-[#1D4ED8] focus:border-[#2563EB] focus:outline-none cursor-pointer"
+                              className="rounded-xl border border-[#E7DED8] bg-white px-3 py-1.5 text-xs font-bold text-[#6B1D34] focus:border-[#4A1525] focus:outline-none cursor-pointer"
                             >
                               {(Object.keys(ORDER_STATUS_LABELS) as OrderStatus[]).map((st) => (
                                 <option key={st} value={st}>
@@ -2084,12 +2338,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                         {/* Stock deduction/restoration notice */}
                         <div
-                          className={`flex items-center gap-2 border-b border-[#E2E8F0] px-4 py-1.5 text-[11px] font-semibold ${
+                          className={`flex items-center gap-2 border-b border-[#E7DED8] px-4 py-1.5 text-[11px] font-semibold ${
                             ord.status === 'cancelled'
                               ? 'bg-[#FFF1F2] text-[#E11D48]'
                               : ord.stock_deducted || ['preparing', 'shipped', 'delivered'].includes(ord.status)
-                              ? 'bg-[#F0F9FF] text-[#0369A1]'
-                              : 'bg-slate-50 text-slate-600'
+                              ? 'bg-[#FAF7F5] text-[#B45309]'
+                              : 'bg-slate-50 text-[#5C474E]'
                           }`}
                         >
                           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -2103,29 +2357,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
 
                         {/* Customer / Address / Notes block */}
-                        <div className="grid gap-3 border-b border-[#E2E8F0] bg-white px-4 py-3 text-xs sm:grid-cols-3">
+                        <div className="grid gap-3 border-b border-[#E7DED8] bg-white px-4 py-3 text-xs sm:grid-cols-3">
                           <div>
-                            <p className="font-bold text-slate-400">العميل</p>
-                            <p className="mt-0.5 text-sm font-bold text-[#1E293B]">{ord.customer_name}</p>
-                            <p dir="ltr" className="font-mono text-xs text-[#1D4ED8] text-right">
+                            <p className="font-bold text-[#8C737B]">العميل</p>
+                            <p className="mt-0.5 text-sm font-bold text-[#3B242B]">{ord.customer_name}</p>
+                            <p dir="ltr" className="font-mono text-xs text-[#6B1D34] text-right">
                               {ord.customer_phone}
                             </p>
                             {ord.customer_phone_2 && (
-                              <p dir="ltr" className="font-mono text-[11px] text-slate-500 text-right">
+                              <p dir="ltr" className="font-mono text-[11px] text-[#6E565E] text-right">
                                 {ord.customer_phone_2}
                               </p>
                             )}
                           </div>
                           <div>
-                            <p className="font-bold text-slate-400">العنوان والمحافظة</p>
-                            <p className="mt-0.5 font-semibold text-[#1E293B]">
+                            <p className="font-bold text-[#8C737B]">العنوان والمحافظة</p>
+                            <p className="mt-0.5 font-semibold text-[#3B242B]">
                               {ord.governorate_name || '—'}
                             </p>
-                            <p className="mt-0.5 text-slate-600">{ord.address || '—'}</p>
+                            <p className="mt-0.5 text-[#5C474E]">{ord.address || '—'}</p>
                           </div>
                           <div>
-                            <p className="font-bold text-slate-400">ملاحظات / مرجع الدفع</p>
-                            <p className="mt-0.5 text-slate-600">{ord.notes || 'لا توجد ملاحظات'}</p>
+                            <p className="font-bold text-[#8C737B]">ملاحظات / مرجع الدفع</p>
+                            <p className="mt-0.5 text-[#5C474E]">{ord.notes || 'لا توجد ملاحظات'}</p>
                             {ord.payment_reference && (
                               <p dir="ltr" className="mt-1 font-mono text-[11px] font-semibold text-[#06B6D4] text-right">
                                 Ref: {ord.payment_reference}
@@ -2138,7 +2392,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="overflow-x-auto px-4 py-3">
                           <table className="w-full min-w-[560px] text-right text-xs">
                             <thead>
-                              <tr className="border-b border-[#E2E8F0] text-slate-500">
+                              <tr className="border-b border-[#E7DED8] text-[#6E565E]">
                                 <th className="py-2 font-bold">الكود</th>
                                 <th className="py-2 font-bold">المنتج</th>
                                 <th className="py-2 text-center font-bold">الكمية</th>
@@ -2146,14 +2400,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <th className="py-2 text-left font-bold">الإجمالي</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-[#F1F5F9]">
+                            <tbody className="divide-y divide-[#F0E9E4]">
                               {itemsList.length > 0 ? (
                                 itemsList.map((item, idx) => (
                                   <tr key={item.id || `${ord.id}-item-${idx}`}>
-                                    <td className="py-2 font-mono text-[11px] text-slate-500">
+                                    <td className="py-2 font-mono text-[11px] text-[#6E565E]">
                                       {item.product_code || '—'}
                                     </td>
-                                    <td className="py-2 font-semibold text-[#1E293B]">
+                                    <td className="py-2 font-semibold text-[#3B242B]">
                                       {item.product_name}
                                       {item.variant_label && (
                                         <span className="mr-1.5 text-[11px] text-[#06B6D4]">
@@ -2167,14 +2421,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <td className="py-2 text-left font-mono tabular-nums">
                                       {formatCurrency(item.unit_price)}
                                     </td>
-                                    <td className="py-2 text-left font-mono font-bold text-[#1D4ED8] tabular-nums">
+                                    <td className="py-2 text-left font-mono font-bold text-[#6B1D34] tabular-nums">
                                       {formatCurrency(item.line_total || item.unit_price * item.quantity)}
                                     </td>
                                   </tr>
                                 ))
                               ) : (
                                 <tr>
-                                  <td colSpan={5} className="py-3 text-center text-slate-400">
+                                  <td colSpan={5} className="py-3 text-center text-[#8C737B]">
                                     تفاصيل الأصناف غير محمّلة لهذا الطلب
                                   </td>
                                 </tr>
@@ -2183,10 +2437,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </table>
 
                           {/* Totals */}
-                          <div className="mt-3 flex flex-wrap items-center justify-end gap-6 border-t border-[#E2E8F0] pt-3 text-xs">
-                            <span className="text-slate-600">
+                          <div className="mt-3 flex flex-wrap items-center justify-end gap-6 border-t border-[#E7DED8] pt-3 text-xs">
+                            <span className="text-[#5C474E]">
                               المجموع الفرعي:{' '}
-                              <strong className="font-mono text-[#1E293B] tabular-nums">
+                              <strong className="font-mono text-[#3B242B] tabular-nums">
                                 {formatCurrency(ord.subtotal)}
                               </strong>
                             </span>
@@ -2198,13 +2452,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </strong>
                               </span>
                             )}
-                            <span className="text-slate-600">
+                            <span className="text-[#5C474E]">
                               الشحن:{' '}
-                              <strong className="font-mono text-[#1E293B] tabular-nums">
+                              <strong className="font-mono text-[#3B242B] tabular-nums">
                                 {ord.shipping_fee > 0 ? formatCurrency(ord.shipping_fee) : 'مجاني'}
                               </strong>
                             </span>
-                            <span className="text-sm font-extrabold text-[#1D4ED8]">
+                            <span className="text-sm font-extrabold text-[#6B1D34]">
                               الإجمالي:{' '}
                               <span className="font-mono tabular-nums">
                                 {formatCurrency(ord.total_amount)}
@@ -2223,8 +2477,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* CATEGORIES & BRANCHES (including Category Card Images for رف الجهاز التفاعلي) */}
           {activeTab === 'categories' && (
             <div className="grid gap-6 md:grid-cols-2">
-              <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#1D4ED8]">
+              <div className="space-y-4 rounded-2xl border border-[#E7DED8] bg-white p-5">
+                <h2 className="font-display text-base font-extrabold text-[#6B1D34]">
                   الأقسام والفروع والهيرو — صور رف الجهاز التفاعلي ({shelfCategories.length})
                 </h2>
                 <form onSubmit={handleAddCategory} className="space-y-2">
@@ -2233,7 +2487,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={catName}
                     onChange={(e) => setCatName(e.target.value)}
                     placeholder="اسم القسم الجديد"
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm"
                   />
                   <div className="flex items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-xs">
@@ -2245,13 +2499,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="checkbox"
                         checked={catHero}
                         onChange={(e) => setCatHero(e.target.checked)}
-                        className="accent-[#2563EB]"
+                        className="accent-[#4A1525]"
                       />
                       <span>عرض بالواجهة</span>
                     </label>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>إضافة</span>
@@ -2262,15 +2516,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {shelfCategories.map((c) => {
                     const isPersisted = categories.some((dbCat) => dbCat.id === c.id);
                     return (
-                      <div key={c.id} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
+                      <div key={c.id} className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3 space-y-2">
                         <div className="flex items-center justify-between text-sm">
-                          <span className="font-bold text-[#1E293B]">{c.name}</span>
+                          <span className="font-bold text-[#3B242B]">{c.name}</span>
                           {isPersisted && (
                             <button
                               type="button"
                               onClick={async () => {
-                                await supabase.from('categories').delete().eq('id', c.id);
-                                broadcastCatalogInvalidation();
+                                const { error } = await supabase.from('categories').delete().eq('id', c.id);
+                                if (error) {
+                                  notify(formatDbError(error, 'تعذر حذف القسم'));
+                                  return;
+                                }
                                 await onRefreshCatalog();
                               }}
                               className="rounded p-1 text-red-600 hover:bg-red-50 cursor-pointer"
@@ -2292,8 +2549,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#1D4ED8]">
+              <div className="space-y-4 rounded-2xl border border-[#E7DED8] bg-white p-5">
+                <h2 className="font-display text-base font-extrabold text-[#6B1D34]">
                   الفروع ({branches.length})
                 </h2>
                 <form onSubmit={handleAddBranch} className="space-y-2">
@@ -2302,13 +2559,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={branchName}
                     onChange={(e) => setBranchName(e.target.value)}
                     placeholder="اسم الفرع الجديد"
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm"
+                    className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm"
                   />
                   <div className="flex items-center gap-2">
                     <select
                       value={branchCatId}
                       onChange={(e) => setBranchCatId(e.target.value)}
-                      className="flex-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs"
+                      className="flex-1 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs"
                     >
                       <option value="">بدون قسم محدد</option>
                       {categories.map((c) => (
@@ -2319,22 +2576,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </select>
                     <button
                       type="submit"
-                      className="inline-flex items-center gap-1 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>إضافة</span>
                     </button>
                   </div>
                 </form>
-                <div className="divide-y divide-[#F1F5F9]">
+                <div className="divide-y divide-[#F0E9E4]">
                   {branches.map((b) => (
                     <div key={b.id} className="flex items-center justify-between py-2.5 text-sm">
                       <span>{b.name}</span>
                       <button
                         type="button"
                         onClick={async () => {
-                          await supabase.from('branches').delete().eq('id', b.id);
-                          broadcastCatalogInvalidation();
+                          const { error } = await supabase.from('branches').delete().eq('id', b.id);
+                          if (error) {
+                            notify(formatDbError(error, 'تعذر حذف الفرع'));
+                            return;
+                          }
                           await onRefreshCatalog();
                         }}
                         className="rounded p-1 text-red-600 hover:bg-red-50 cursor-pointer"
@@ -2353,13 +2613,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {activeTab === 'products' && (
             <div className="box-border min-w-0 overflow-x-clip space-y-6">
               {/* Live Header & Excel Toolbar */}
-              <div className="box-border min-w-0 rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs sm:p-5">
+              <div className="box-border min-w-0 rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs sm:p-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div className="min-w-0">
-                    <h2 className="font-display text-[clamp(1.1rem,1.8vw,1.35rem)] font-extrabold text-[#1E293B]">
+                    <h2 className="font-display text-[clamp(1.1rem,1.8vw,1.35rem)] font-extrabold text-[#3B242B]">
                       المنتجات و Excel ({liveProducts.length})
                     </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    <p className="mt-1 text-xs leading-relaxed text-[#5C474E]">
                       إدارة كاملة للمنتجات والخيارات (السعة / الأبعاد / اللون / الخامة) والصور المتعددة مع مزامنة فورية لقاعدة البيانات وملف Excel موحّد.
                     </p>
                   </div>
@@ -2369,7 +2629,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() => void handleExcelSync(true)}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#2563EB] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 sm:w-auto cursor-pointer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 sm:w-auto cursor-pointer"
                     >
                       {excelBusy === 'sync' ? (
                         <Loader2 className="h-4 w-4 animate-spin shrink-0" />
@@ -2379,7 +2639,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span>تحميل ملف Excel المحدّث</span>
                     </button>
 
-                    <label className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#0284C7] bg-[#F0F9FF] px-4 py-2.5 text-xs font-bold text-[#0369A1] transition hover:bg-[#E0F2FE] sm:w-auto">
+                    <label className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#D97706] bg-[#FAF7F5] px-4 py-2.5 text-xs font-bold text-[#B45309] transition hover:bg-[#FEF3C7] sm:w-auto">
                       {excelBusy === 'import' ? (
                         <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                       ) : (
@@ -2401,7 +2661,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         downloadSamplePerCategoryExcel(shelfCategories, categoryImages);
                         notify('تم تحميل نموذج Excel تجريبي يضم 6 منتجات (منتج لكل قسم) بروابط صور آمنة.');
                       }}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-xs font-bold text-[#1E293B] transition hover:border-[#D97706] hover:text-[#B45309] sm:w-auto cursor-pointer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#D6C7BE] bg-white px-4 py-2.5 text-xs font-bold text-[#3B242B] transition hover:border-[#D97706] hover:text-[#B45309] sm:w-auto cursor-pointer"
                     >
                       <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#D97706]" />
                       <span>نموذج لكل قسم (6 منتجات بصور)</span>
@@ -2416,7 +2676,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setExcelBusy(null);
                         notify('تم تحديث قائمة المنتجات الحية من قاعدة البيانات.');
                       }}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-bold text-[#1E293B] transition hover:bg-[#F1F5F9] disabled:opacity-60 sm:w-auto cursor-pointer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2.5 text-xs font-bold text-[#3B242B] transition hover:bg-[#F0E9E4] disabled:opacity-60 sm:w-auto cursor-pointer"
                       title="تحديث من قاعدة البيانات"
                     >
                       <RefreshCw className={`h-4 w-4 shrink-0 ${excelBusy === 'refresh' ? 'animate-spin' : ''}`} />
@@ -2430,24 +2690,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <form
                 ref={productFormRef}
                 onSubmit={handleSaveProduct}
-                className="box-border min-w-0 space-y-6 rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs sm:p-6 scroll-mt-4"
+                className="box-border min-w-0 space-y-6 rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs sm:p-6 scroll-mt-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E7DED8] pb-4">
                   <div className="min-w-0">
-                    <h3 className="font-display text-base font-extrabold text-[#1E3A8A]">
+                    <h3 className="font-display text-base font-extrabold text-[#350D19]">
                       {prodDraft.id ? `تعديل منتج: ${prodDraft.name}` : 'إضافة منتج جديد يدوياً'}
                     </h3>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                    <p className="mt-0.5 text-xs text-[#6E565E]">
                       يُحفظ المنتج فوراً في قاعدة البيانات ويظهر تلقائياً في المتجر وفي ملف Excel المحدّث.
                     </p>
                   </div>
                   {prodDraft.id && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''))
-                      }
-                      className="min-h-[40px] rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-xs font-bold text-[#1E293B] hover:bg-[#F1F5F9] cursor-pointer"
+                      onClick={() => {
+                        setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
+                        setWarrantyCustomMode(false);
+                      }}
+                      className="min-h-[40px] rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 text-xs font-bold text-[#3B242B] hover:bg-[#F0E9E4] cursor-pointer"
                     >
                       إضافة منتج جديد بدلاً من التعديل
                     </button>
@@ -2456,14 +2717,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 {/* Section 1: Basic Info & Classification */}
                 <div className="min-w-0 space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
                     <Package className="h-4 w-4 shrink-0" />
                     <span>1. البيانات الأساسية والتصنيف</span>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
                     <div className="min-w-0 space-y-1 md:col-span-2 lg:col-span-2">
-                      <label className="block text-xs font-bold text-[#1E293B]">
+                      <label className="block text-xs font-bold text-[#3B242B]">
                         اسم المنتج <span className="text-[#E11D48]">*</span>
                       </label>
                       <input
@@ -2471,23 +2732,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         value={prodDraft.name}
                         onChange={(e) => setProdDraft({ ...prodDraft, name: e.target.value })}
                         placeholder="مثال: مكنسة كهربائية لاسلكية قوية 450 وات"
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                       />
                     </div>
 
                     <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#1E293B]">كود المنتج (SKU)</label>
+                      <label className="block text-xs font-bold text-[#3B242B]">كود المنتج (SKU)</label>
                       <input
                         dir="ltr"
                         value={prodDraft.product_code}
                         onChange={(e) => setProdDraft({ ...prodDraft, product_code: e.target.value })}
                         placeholder="ASG-101"
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-left font-mono text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-left font-mono text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                       />
                     </div>
 
                     <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#1E293B]">القسم الرئيسي</label>
+                      <label className="block text-xs font-bold text-[#3B242B]">القسم الرئيسي</label>
                       <select
                         value={prodDraft.category_id}
                         onChange={(e) =>
@@ -2497,7 +2758,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             branch_id: '',
                           })
                         }
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30 cursor-pointer"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30 cursor-pointer"
                       >
                         <option value="">اختر القسم</option>
                         {categories.map((c) => (
@@ -2509,11 +2770,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#1E293B]">الفرع / النوع (اختياري)</label>
+                      <label className="block text-xs font-bold text-[#3B242B]">الفرع / النوع (اختياري)</label>
                       <select
                         value={prodDraft.branch_id}
                         onChange={(e) => setProdDraft({ ...prodDraft, branch_id: e.target.value })}
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30 cursor-pointer"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30 cursor-pointer"
                       >
                         <option value="">بدون فرع محدد</option>
                         {prodFormBranches.map((b) => (
@@ -2524,44 +2785,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </select>
                     </div>
 
-                    <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#1E293B]">الضمان</label>
-                      <input
-                        value={prodDraft.warranty}
-                        onChange={(e) => setProdDraft({ ...prodDraft, warranty: e.target.value })}
-                        placeholder="مثال: ضمان عامين"
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
-                      />
+                    <div className="min-w-0 space-y-1.5">
+                      <label className="block text-xs font-bold text-[#1F1216]">الضمان</label>
+                      <select
+                        value={
+                          warrantyCustomMode
+                            ? '__custom__'
+                            : WARRANTY_PRESETS.includes(prodDraft.warranty.trim())
+                            ? prodDraft.warranty.trim()
+                            : prodDraft.warranty.trim()
+                            ? '__custom__'
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__custom__') {
+                            setWarrantyCustomMode(true);
+                            if (WARRANTY_PRESETS.includes(prodDraft.warranty.trim())) {
+                              setProdDraft({ ...prodDraft, warranty: '' });
+                            }
+                          } else {
+                            setWarrantyCustomMode(false);
+                            setProdDraft({ ...prodDraft, warranty: val });
+                          }
+                        }}
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30 cursor-pointer"
+                      >
+                        <option value="">بدون ضمان / غير محدد</option>
+                        {WARRANTY_PRESETS.map((preset) => (
+                          <option key={preset} value={preset}>
+                            {preset}
+                          </option>
+                        ))}
+                        <option value="__custom__">أخرى — إدخال يدوي</option>
+                      </select>
+                      {(warrantyCustomMode ||
+                        (prodDraft.warranty.trim() !== '' &&
+                          !WARRANTY_PRESETS.includes(prodDraft.warranty.trim()))) && (
+                        <input
+                          value={prodDraft.warranty}
+                          onChange={(e) => setProdDraft({ ...prodDraft, warranty: e.target.value })}
+                          placeholder="اكتب مدة أو نوع الضمان يدوياً (مثال: ضمان دولي 18 شهر)"
+                          className="box-border min-h-[44px] w-full rounded-xl border border-[#D97706]/60 bg-white px-3 py-2 text-sm text-[#1F1216] focus:border-[#4A1525] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                        />
+                      )}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
                     <div className="min-w-0 space-y-1 md:col-span-8">
-                      <label className="block text-xs font-bold text-[#1E293B]">وصف المنتج</label>
+                      <label className="block text-xs font-bold text-[#3B242B]">وصف المنتج</label>
                       <textarea
                         rows={3}
                         value={prodDraft.description}
                         onChange={(e) => setProdDraft({ ...prodDraft, description: e.target.value })}
                         placeholder="اكتب وصفاً مختصراً وواضحاً لمميزات المنتج والاستخدام..."
-                        className="box-border w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-sm leading-relaxed text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                        className="box-border w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2.5 text-sm leading-relaxed text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                       />
                     </div>
 
                     <div className="min-w-0 space-y-2 md:col-span-4">
                       <div className="space-y-1">
-                        <label className="block text-xs font-bold text-[#1E293B]">الكمية بالمخزون</label>
+                        <label className="block text-xs font-bold text-[#3B242B]">الكمية بالمخزون</label>
                         <input
                           type="number"
                           min="0"
                           value={prodDraft.stock_quantity}
                           onChange={(e) => setProdDraft({ ...prodDraft, stock_quantity: e.target.value })}
                           placeholder="10"
-                          className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                          className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 font-mono text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                         />
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3 pt-1">
-                        <label className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs font-bold text-[#1E293B] cursor-pointer hover:border-[#D97706]">
+                        <label className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 text-xs font-bold text-[#3B242B] cursor-pointer hover:border-[#D97706]">
                           <input
                             type="checkbox"
                             checked={prodDraft.is_featured}
@@ -2572,14 +2869,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           />
                           <span>مميز</span>
                         </label>
-                        <label className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs font-bold text-[#1E293B] cursor-pointer hover:border-[#2563EB]">
+                        <label className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 text-xs font-bold text-[#3B242B] cursor-pointer hover:border-[#4A1525]">
                           <input
                             type="checkbox"
                             checked={prodDraft.is_active}
                             onChange={(e) =>
                               setProdDraft({ ...prodDraft, is_active: e.target.checked })
                             }
-                            className="h-4 w-4 accent-[#2563EB]"
+                            className="h-4 w-4 accent-[#4A1525]"
                           />
                           <span>نشط بالمتجر</span>
                         </label>
@@ -2589,9 +2886,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 {/* Section 2: Pricing & Discount */}
-                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
                       <Tag className="h-4 w-4 shrink-0" />
                       <span>2. التسعير والخصم</span>
                     </div>
@@ -2604,7 +2901,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#1E293B]">
+                      <label className="block text-xs font-bold text-[#3B242B]">
                         سعر البيع الأساسي (ج.م) <span className="text-[#E11D48]">*</span>
                       </label>
                       <input
@@ -2615,11 +2912,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         value={prodDraft.sale_price}
                         onChange={(e) => setProdDraft({ ...prodDraft, sale_price: e.target.value })}
                         placeholder="0"
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm font-bold text-[#1E3A8A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 font-mono text-sm font-bold text-[#350D19] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                       />
                     </div>
                     <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#1E293B]">
+                      <label className="block text-xs font-bold text-[#3B242B]">
                         السعر قبل الخصم (اختياري)
                       </label>
                       <input
@@ -2631,11 +2928,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setProdDraft({ ...prodDraft, before_discount_price: e.target.value })
                         }
                         placeholder="مثال: 5500"
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#EA580C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]/30"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 font-mono text-sm text-[#1F1216] focus:border-[#EA580C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]/30"
                       />
                     </div>
                     <div className="min-w-0 space-y-1">
-                      <label className="block text-xs font-bold text-[#1E293B]">
+                      <label className="block text-xs font-bold text-[#3B242B]">
                         سعر التكلفة (خاص بالتقارير)
                       </label>
                       <input
@@ -2645,20 +2942,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         value={prodDraft.cost_price}
                         onChange={(e) => setProdDraft({ ...prodDraft, cost_price: e.target.value })}
                         placeholder="لا يظهر للعملاء"
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 font-mono text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                       />
                     </div>
                   </div>
                 </div>
 
                 {/* Section 3: Multi-Image Uploader */}
-                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
                       <ImageIcon className="h-4 w-4 shrink-0" />
                       <span>3. صور المنتج (حتى 4 صور — ImgBB / روابط آمنة فقط)</span>
                     </div>
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] text-[#6E565E]">
                       لا يُحفظ أي Base64 أو Blob في قاعدة البيانات
                     </span>
                   </div>
@@ -2692,21 +2989,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 {/* Section 4: Multi-Option Variants & Materials */}
-                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                      <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
                         <Layers className="h-4 w-4 shrink-0" />
                         <span>4. الخيارات والمتغيرات المتعددة ({prodDraft.variants.length})</span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
+                      <p className="mt-0.5 text-[11px] text-[#6E565E]">
                         اختيار أي خيار في المتجر يحدّث السعر والسعر قبل الخصم والمواصفة داخل السلة والطلب تلقائياً.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={handleAddVariant}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#0284C7] bg-[#F0F9FF] px-4 py-2 text-xs font-bold text-[#0369A1] transition hover:bg-[#E0F2FE] sm:w-auto cursor-pointer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#D97706] bg-[#FAF7F5] px-4 py-2 text-xs font-bold text-[#B45309] transition hover:bg-[#FEF3C7] sm:w-auto cursor-pointer"
                     >
                       <Plus className="h-4 w-4 shrink-0" />
                       <span>إضافة خيار جديد</span>
@@ -2714,7 +3011,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   {prodDraft.variants.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-5 text-center text-xs text-slate-500">
+                    <div className="rounded-xl border border-dashed border-[#D6C7BE] bg-[#FAF7F5] px-4 py-5 text-center text-xs text-[#6E565E]">
                       لا توجد خيارات متعددة مضافة بعد — اضغط «إضافة خيار جديد» لإضافة السعة أو المقاس أو الأبعاد أو اللون أو الخامة بسعر مستقل.
                     </div>
                   ) : (
@@ -2724,15 +3021,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         return (
                           <div
                             key={variant.id || `var-${idx}`}
-                            className="box-border min-w-0 space-y-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 sm:p-4"
+                            className="box-border min-w-0 space-y-3 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] p-3.5 sm:p-4"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E7DED8] pb-2.5">
                               <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                <span className="rounded-lg bg-[#1E3A8A] px-2 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+                                <span className="rounded-lg bg-[#350D19] px-2 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
                                   خيار {idx + 1}
                                 </span>
                                 {previewLabel && (
-                                  <span className="truncate rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-0.5 text-[11px] font-bold text-[#0369A1]">
+                                  <span className="truncate rounded-lg border border-[#FDE68A] bg-[#FAF7F5] px-2.5 py-0.5 text-[11px] font-bold text-[#B45309]">
                                     {previewLabel}
                                   </span>
                                 )}
@@ -2741,7 +3038,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleDuplicateVariant(idx)}
-                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-bold text-[#1E293B] hover:border-[#0284C7] cursor-pointer"
+                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#D6C7BE] bg-white px-2.5 text-[11px] font-bold text-[#3B242B] hover:border-[#D97706] cursor-pointer"
                                   title="تكرار الخيار"
                                 >
                                   <Copy className="h-3.5 w-3.5" />
@@ -2761,7 +3058,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                               <div className="min-w-0 space-y-1">
-                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                <label className="block text-[11px] font-bold text-[#3B242B]">
                                   السعة / المقاس
                                 </label>
                                 <input
@@ -2770,12 +3067,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     handleUpdateVariant(idx, { size_or_capacity: e.target.value })
                                   }
                                   placeholder="مثال: 6 لتر أو كبير"
-                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                                 />
                               </div>
 
                               <div className="min-w-0 space-y-1">
-                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                <label className="block text-[11px] font-bold text-[#3B242B]">
                                   الأبعاد / الحجم
                                 </label>
                                 <input
@@ -2784,12 +3081,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     handleUpdateVariant(idx, { dimensions: e.target.value })
                                   }
                                   placeholder="مثال: 35×28×30 سم"
-                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                                 />
                               </div>
 
                               <div className="min-w-0 space-y-1">
-                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                <label className="block text-[11px] font-bold text-[#3B242B]">
                                   اللون
                                 </label>
                                 <input
@@ -2798,12 +3095,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     handleUpdateVariant(idx, { color: e.target.value })
                                   }
                                   placeholder="مثال: أسود مطفي"
-                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                                 />
                               </div>
 
                               <div className="min-w-0 space-y-1">
-                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                <label className="block text-[11px] font-bold text-[#3B242B]">
                                   الخامة / المادة
                                 </label>
                                 <input
@@ -2812,12 +3109,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     handleUpdateVariant(idx, { material: e.target.value })
                                   }
                                   placeholder="مثال: ستانلس ستيل 304 / جرانيت"
-                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                                 />
                               </div>
 
                               <div className="min-w-0 space-y-1">
-                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                <label className="block text-[11px] font-bold text-[#3B242B]">
                                   السعر للخيار (ج.م)
                                 </label>
                                 <input
@@ -2832,12 +3129,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     })
                                   }
                                   placeholder="اتركه فارغاً للسعر الأساسي"
-                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs font-bold text-[#1E3A8A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 font-mono text-xs font-bold text-[#350D19] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                                 />
                               </div>
 
                               <div className="min-w-0 space-y-1">
-                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                <label className="block text-[11px] font-bold text-[#3B242B]">
                                   قبل الخصم للخيار (ج.م)
                                 </label>
                                 <input
@@ -2852,7 +3149,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     })
                                   }
                                   placeholder="اختياري"
-                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#EA580C] focus:outline-none focus:ring-2 focus:ring-[#F97316]/30"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 font-mono text-xs text-[#1F1216] focus:border-[#EA580C] focus:outline-none focus:ring-2 focus:ring-[#F97316]/30"
                                 />
                               </div>
                             </div>
@@ -2864,16 +3161,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 {/* Section 5: Flexible Extra Specs */}
-                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
                       <Sparkles className="h-4 w-4 shrink-0" />
                       <span>5. مواصفات إضافية مرنة ({prodDraft.specsRows.length})</span>
                     </div>
                     <button
                       type="button"
                       onClick={handleAddSpecRow}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-bold text-[#1E293B] hover:border-[#0284C7] hover:text-[#0369A1] sm:w-auto cursor-pointer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-3.5 py-2 text-xs font-bold text-[#3B242B] hover:border-[#D97706] hover:text-[#B45309] sm:w-auto cursor-pointer"
                     >
                       <Plus className="h-4 w-4 shrink-0" />
                       <span>إضافة مواصفة</span>
@@ -2881,7 +3178,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   {prodDraft.specsRows.length === 0 ? (
-                    <p className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-3 text-center text-xs text-slate-500">
+                    <p className="rounded-xl border border-dashed border-[#D6C7BE] bg-[#FAF7F5] px-4 py-3 text-center text-xs text-[#6E565E]">
                       مثال: القدرة: 1800 وات · بلد المنشأ: أصلي مستورد · عدد البرامج: 8 برامج.
                     </p>
                   ) : (
@@ -2889,19 +3186,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {prodDraft.specsRows.map((row) => (
                         <div
                           key={row.id}
-                          className="grid grid-cols-1 gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 sm:grid-cols-12 sm:items-center"
+                          className="grid grid-cols-1 gap-2 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-2.5 sm:grid-cols-12 sm:items-center"
                         >
                           <input
                             value={row.key}
                             onChange={(e) => handleUpdateSpecRow(row.id, 'key', e.target.value)}
                             placeholder="اسم المواصفة (مثال: القدرة)"
-                            className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] sm:col-span-5 focus:border-[#0284C7] focus:outline-none"
+                            className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs font-semibold text-[#1F1216] sm:col-span-5 focus:border-[#D97706] focus:outline-none"
                           />
                           <input
                             value={row.value}
                             onChange={(e) => handleUpdateSpecRow(row.id, 'value', e.target.value)}
                             placeholder="القيمة (مثال: 1800 وات)"
-                            className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] sm:col-span-6 focus:border-[#0284C7] focus:outline-none"
+                            className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] sm:col-span-6 focus:border-[#D97706] focus:outline-none"
                           />
                           <button
                             type="button"
@@ -2918,11 +3215,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 {/* Submit Bar */}
-                <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-4 sm:flex-row sm:items-center">
+                <div className="flex flex-col gap-2 border-t border-[#E7DED8] pt-4 sm:flex-row sm:items-center">
                   <button
                     type="submit"
                     disabled={busy}
-                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#2563EB] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 sm:w-auto cursor-pointer"
+                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 sm:w-auto cursor-pointer"
                   >
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                     <span>{prodDraft.id ? 'حفظ تعديلات المنتج' : 'حفظ وإضافة المنتج'}</span>
@@ -2930,10 +3227,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {prodDraft.id && (
                     <button
                       type="button"
-                      onClick={() =>
-                        setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''))
-                      }
-                      className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-5 py-2.5 text-xs font-bold text-[#1E293B] hover:bg-[#F8FAFC] sm:w-auto cursor-pointer"
+                      onClick={() => {
+                        setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
+                        setWarrantyCustomMode(false);
+                      }}
+                      className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl border border-[#D6C7BE] bg-white px-5 py-2.5 text-xs font-bold text-[#3B242B] hover:bg-[#FAF7F5] sm:w-auto cursor-pointer"
                     >
                       إلغاء التعديل
                     </button>
@@ -2942,25 +3240,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </form>
 
               {/* Searchable Live Products Table */}
-              <div className="box-border min-w-0 overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-xs">
-                <div className="flex flex-col gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <h3 className="font-display text-sm font-extrabold text-[#1E293B]">
+              <div className="box-border min-w-0 overflow-hidden rounded-2xl border border-[#D6C7BE] bg-white shadow-xs">
+                <div className="flex flex-col gap-3 border-b border-[#E7DED8] bg-[#FAF7F5] p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <h3 className="font-display text-sm font-extrabold text-[#3B242B]">
                     قائمة المنتجات الحية ({filteredAdminProducts.length} / {liveProducts.length})
                   </h3>
                   <div className="relative w-full sm:w-72">
-                    <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8C737B]" />
                     <input
                       value={prodSearch}
                       onChange={(e) => setProdSearch(e.target.value)}
                       placeholder="ابحث بالاسم، الكود، القسم، الخامة..."
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white pr-9 pl-3 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-white pr-9 pl-3 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                     />
                   </div>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[760px] text-right text-xs">
-                    <thead className="border-b border-[#E2E8F0] bg-[#F0F9FF] font-bold text-[#1D4ED8]">
+                    <thead className="border-b border-[#E7DED8] bg-[#FAF7F5] font-bold text-[#6B1D34]">
                       <tr>
                         <th className="p-3">المنتج</th>
                         <th className="p-3">القسم</th>
@@ -2971,10 +3269,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <th className="p-3 text-center">إجراء</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#F1F5F9]">
+                    <tbody className="divide-y divide-[#F0E9E4]">
                       {filteredAdminProducts.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="p-8 text-center text-slate-500">
+                          <td colSpan={7} className="p-8 text-center text-[#6E565E]">
                             لا توجد منتجات مطابقة حالياً.
                           </td>
                         </tr>
@@ -2990,10 +3288,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           const firstMat = variants.find((v) => v.material)?.material;
 
                           return (
-                            <tr key={p.id} className="hover:bg-[#F8FAFC]">
+                            <tr key={p.id} className="hover:bg-[#FAF7F5]">
                               <td className="p-3">
                                 <div className="flex items-center gap-3 min-w-[220px]">
-                                  <div className="aspect-[4/3] w-14 shrink-0 overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
+                                  <div className="aspect-[4/3] w-14 shrink-0 overflow-hidden rounded-lg border border-[#E7DED8] bg-[#FAF7F5]">
                                     {thumb ? (
                                       <img
                                         src={thumb}
@@ -3008,7 +3306,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     )}
                                   </div>
                                   <div className="min-w-0">
-                                    <p className="truncate font-bold text-[#0F172A] max-w-[240px]">
+                                    <p className="truncate font-bold text-[#1F1216] max-w-[240px]">
                                       {p.name}
                                     </p>
                                     <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -3018,7 +3316,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         </span>
                                       )}
                                       {variants.length > 0 && (
-                                        <span className="rounded bg-[#E0F2FE] px-1.5 py-0.5 text-[10px] font-bold text-[#0369A1]">
+                                        <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-bold text-[#B45309]">
                                           {variants.length} خيارات
                                         </span>
                                       )}
@@ -3031,18 +3329,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </div>
                                 </div>
                               </td>
-                              <td className="p-3 text-slate-600 font-semibold whitespace-nowrap">
+                              <td className="p-3 text-[#5C474E] font-semibold whitespace-nowrap">
                                 {catName}
                               </td>
-                              <td dir="ltr" className="p-3 text-right font-mono text-slate-600 whitespace-nowrap">
+                              <td dir="ltr" className="p-3 text-right font-mono text-[#5C474E] whitespace-nowrap">
                                 {p.product_code || '—'}
                               </td>
                               <td className="p-3 whitespace-nowrap">
-                                <div className="font-mono font-bold text-[#1D4ED8] tabular-nums">
+                                <div className="font-mono font-bold text-[#6B1D34] tabular-nums">
                                   {formatCurrency(p.sale_price)}
                                 </div>
                                 {beforePrice && beforePrice > p.sale_price && (
-                                  <div className="font-mono text-[11px] text-slate-400 line-through tabular-nums">
+                                  <div className="font-mono text-[11px] text-[#8C737B] line-through tabular-nums">
                                     {formatCurrency(beforePrice)}
                                   </div>
                                 )}
@@ -3052,7 +3350,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                                     Number(p.stock_quantity || 0) <= 0
                                       ? 'bg-[#FFF1F2] text-[#E11D48]'
-                                      : 'bg-[#F0F9FF] text-[#0369A1]'
+                                      : 'bg-[#FAF7F5] text-[#B45309]'
                                   }`}
                                 >
                                   {p.stock_quantity}
@@ -3062,8 +3360,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <span
                                   className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
                                     p.is_active === false
-                                      ? 'bg-slate-200 text-slate-600'
-                                      : 'bg-[#2563EB]/12 text-[#1D4ED8]'
+                                      ? 'bg-slate-200 text-[#5C474E]'
+                                      : 'bg-[#4A1525]/12 text-[#6B1D34]'
                                   }`}
                                 >
                                   {p.is_active === false ? 'مخفي' : 'نشط'}
@@ -3074,7 +3372,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleStartEditProduct(p)}
-                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#DBEAFE] bg-[#F0F9FF] px-3 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] cursor-pointer"
+                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-3 text-[11px] font-bold text-[#6B1D34] hover:bg-[#E7DED8] cursor-pointer"
                                   >
                                     <Pencil className="h-3.5 w-3.5" />
                                     <span>تعديل</span>
@@ -3192,10 +3490,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* Create / Edit Promo Card Offer (Matching 99.png) */}
               <form
                 onSubmit={handleAddOffer}
-                className="box-border min-w-0 space-y-4 rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs"
+                className="box-border min-w-0 space-y-4 rounded-2xl border border-[#D6C7BE] bg-white p-5 shadow-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-extrabold text-[#1E3A8A]">
+                  <h2 className="font-display text-base font-extrabold text-[#350D19]">
                     {editingOfferId ? 'تعديل عرض / كارت ترويجي' : 'إنشاء عرض / كارت ترويجي جديد'}
                   </h2>
                   {editingOfferId && (
@@ -3207,7 +3505,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         setOfferImgError(null);
                         setOfferDraft(makeEmptyOfferDraft());
                       }}
-                      className="rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-1.5 text-xs font-bold text-[#1E293B] hover:bg-[#F1F5F9] cursor-pointer"
+                      className="rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs font-bold text-[#3B242B] hover:bg-[#F0E9E4] cursor-pointer"
                     >
                       إلغاء التعديل
                     </button>
@@ -3217,7 +3515,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* Row 1: Title & Short Description */}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div className="min-w-0 space-y-1">
-                    <label className="block text-xs font-bold text-[#1E293B]">
+                    <label className="block text-xs font-bold text-[#3B242B]">
                       عنوان العرض <span className="text-[#E11D48]">*</span>
                     </label>
                     <input
@@ -3225,18 +3523,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       value={offerDraft.title}
                       onChange={(e) => setOfferDraft({ ...offerDraft, title: e.target.value })}
                       placeholder="مثال: خصم خاص على أجهزة المطبخ"
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                     />
                   </div>
                   <div className="min-w-0 space-y-1">
-                    <label className="block text-xs font-bold text-[#1E293B]">
+                    <label className="block text-xs font-bold text-[#3B242B]">
                       وصف قصير (اختياري)
                     </label>
                     <input
                       value={offerDraft.description}
                       onChange={(e) => setOfferDraft({ ...offerDraft, description: e.target.value })}
                       placeholder="وصف مختصر يظهر مع العرض"
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                     />
                   </div>
                 </div>
@@ -3244,7 +3542,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* Row 2: Promo Card Image + Discount Type + Discount Value */}
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
                   <div className="min-w-0 space-y-1 lg:col-span-6">
-                    <label className="block text-xs font-bold text-[#1E293B]">
+                    <label className="block text-xs font-bold text-[#3B242B]">
                       صورة الكارت الترويجي (اختياري — يُنشر الكارت بدون صورة عند تركه فارغاً)
                     </label>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -3262,7 +3560,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setOfferDraft({ ...offerDraft, image_url: val });
                         }}
                         placeholder="https://... (اختياري)"
-                        className="box-border min-h-[44px] flex-1 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-left text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                        className="box-border min-h-[44px] flex-1 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 text-left text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                       />
                       <input
                         ref={offerFileInputRef}
@@ -3275,7 +3573,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={offerUploadingImg}
                         onClick={() => offerFileInputRef.current?.click()}
-                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60 cursor-pointer"
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#350D19] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#6B1D34] disabled:opacity-60 cursor-pointer"
                       >
                         {offerUploadingImg ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
@@ -3299,7 +3597,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <p className="text-[11px] font-semibold text-[#E11D48]">{offerImgError}</p>
                     )}
                     {offerDraft.image_url && isSafeMediaUrl(offerDraft.image_url) && (
-                      <div className="mt-2 h-16 w-28 overflow-hidden rounded-lg border border-[#CBD5E1] bg-[#F8FAFC]">
+                      <div className="mt-2 h-16 w-28 overflow-hidden rounded-lg border border-[#D6C7BE] bg-[#FAF7F5]">
                         <img
                           src={offerDraft.image_url}
                           alt="معاينة صورة العرض"
@@ -3311,7 +3609,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   <div className="min-w-0 space-y-1 lg:col-span-3">
-                    <label className="block text-xs font-bold text-[#1E293B]">نوع الخصم</label>
+                    <label className="block text-xs font-bold text-[#3B242B]">نوع الخصم</label>
                     <select
                       value={offerDraft.discount_type}
                       onChange={(e) =>
@@ -3320,7 +3618,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           discount_type: e.target.value as 'percentage' | 'fixed_price',
                         })
                       }
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none cursor-pointer"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs font-semibold text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none cursor-pointer"
                     >
                       <option value="percentage">نسبة مئوية (%)</option>
                       <option value="fixed_price">سعر ثابت (ج.م)</option>
@@ -3328,7 +3626,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   <div className="min-w-0 space-y-1 lg:col-span-3">
-                    <label className="block text-xs font-bold text-[#1E293B]">
+                    <label className="block text-xs font-bold text-[#3B242B]">
                       {offerDraft.discount_type === 'percentage' ? 'نسبة الخصم %' : 'السعر الثابت (ج.م)'}
                     </label>
                     <input
@@ -3340,7 +3638,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onChange={(e) =>
                         setOfferDraft({ ...offerDraft, discount_value: e.target.value })
                       }
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-sm font-bold text-[#1E3A8A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 font-mono text-sm font-bold text-[#350D19] focus:border-[#D97706] focus:bg-white focus:outline-none"
                     />
                   </div>
                 </div>
@@ -3348,34 +3646,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* Row 3: Start & End Datetimes */}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div className="min-w-0 space-y-1">
-                    <label className="block text-xs font-bold text-[#1E293B]">
+                    <label className="block text-xs font-bold text-[#3B242B]">
                       تاريخ ووقت البداية
                     </label>
                     <input
                       type="datetime-local"
                       value={offerDraft.starts_at}
                       onChange={(e) => setOfferDraft({ ...offerDraft, starts_at: e.target.value })}
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 font-mono text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                     />
                   </div>
                   <div className="min-w-0 space-y-1">
-                    <label className="block text-xs font-bold text-[#1E293B]">
+                    <label className="block text-xs font-bold text-[#3B242B]">
                       تاريخ ووقت الانتهاء
                     </label>
                     <input
                       type="datetime-local"
                       value={offerDraft.ends_at}
                       onChange={(e) => setOfferDraft({ ...offerDraft, ends_at: e.target.value })}
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 font-mono text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                     />
                   </div>
                 </div>
 
                 {/* Row 4: Scope Targeting ("نطاق التطبيق") */}
-                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-4">
+                <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-[#1E293B]">نطاق التطبيق</span>
-                    <span className="rounded-lg border border-[#CBD5E1] bg-[#F1F5F9] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#1E3A8A] tabular-nums">
+                    <span className="text-xs font-extrabold text-[#3B242B]">نطاق التطبيق</span>
+                    <span className="rounded-lg border border-[#D6C7BE] bg-[#F0E9E4] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#350D19] tabular-nums">
                       المختار: {offerDraft.target_ids.length}
                     </span>
                   </div>
@@ -3403,8 +3701,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }}
                           className={`min-h-[40px] rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
                             active
-                              ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-xs'
-                              : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:border-[#0284C7]'
+                              ? 'border-[#350D19] bg-[#350D19] text-white shadow-xs'
+                              : 'border-[#D6C7BE] bg-white text-[#3B242B] hover:border-[#D97706]'
                           }`}
                         >
                           {mode.label}
@@ -3414,10 +3712,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
 
                   {/* Checklist Container matching 99.png */}
-                  <div className="space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5">
+                  <div className="space-y-3 rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] p-3.5">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <div className="relative flex-1 min-w-0">
-                        <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8C737B]" />
                         <input
                           value={offerScopeSearch}
                           onChange={(e) => setOfferScopeSearch(e.target.value)}
@@ -3428,20 +3726,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               ? 'ابحث عن فرع...'
                               : 'ابحث عن منتج أو كود...'
                           }
-                          className="box-border min-h-[42px] w-full rounded-xl border border-[#CBD5E1] bg-white pr-9 pl-3 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none"
+                          className="box-border min-h-[42px] w-full rounded-xl border border-[#D6C7BE] bg-white pr-9 pl-3 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none"
                         />
                       </div>
                       <button
                         type="button"
                         onClick={handleSelectVisibleOfferTargets}
-                        className="min-h-[42px] shrink-0 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-bold text-[#1E293B] hover:border-[#0284C7] hover:text-[#1D4ED8] cursor-pointer"
+                        className="min-h-[42px] shrink-0 rounded-xl border border-[#D6C7BE] bg-white px-4 py-2 text-xs font-bold text-[#3B242B] hover:border-[#D97706] hover:text-[#6B1D34] cursor-pointer"
                       >
                         تحديد الظاهر ({offerScopeItems.length})
                       </button>
                     </div>
 
                     {offerScopeItems.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-slate-500">
+                      <p className="py-6 text-center text-xs text-[#6E565E]">
                         لا توجد عناصر مطابقة للبحث ضمن هذا النطاق.
                       </p>
                     ) : (
@@ -3453,14 +3751,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               key={it.id}
                               className={`flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
                                 checked
-                                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1E3A8A]'
-                                  : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:border-[#0284C7]'
+                                  ? 'border-[#4A1525] bg-[#FAF7F5] text-[#350D19]'
+                                  : 'border-[#D6C7BE] bg-white text-[#3B242B] hover:border-[#D97706]'
                               }`}
                             >
                               <span className="min-w-0 truncate">
                                 {it.label}
                                 {it.meta && (
-                                  <span className="mr-1.5 font-mono text-[10px] font-normal text-slate-500">
+                                  <span className="mr-1.5 font-mono text-[10px] font-normal text-[#6E565E]">
                                     ({it.meta})
                                   </span>
                                 )}
@@ -3469,7 +3767,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 type="checkbox"
                                 checked={checked}
                                 onChange={() => handleToggleOfferTargetId(it.id)}
-                                className="h-4 w-4 shrink-0 accent-[#2563EB]"
+                                className="h-4 w-4 shrink-0 accent-[#4A1525]"
                               />
                             </label>
                           );
@@ -3480,15 +3778,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 {/* Bottom Row: Toggle & Submit */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
-                  <label className="inline-flex min-h-[44px] items-center gap-2 text-xs font-bold text-[#1E293B] cursor-pointer">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E7DED8] pt-4">
+                  <label className="inline-flex min-h-[44px] items-center gap-2 text-xs font-bold text-[#3B242B] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={offerDraft.is_active}
                       onChange={(e) =>
                         setOfferDraft({ ...offerDraft, is_active: e.target.checked })
                       }
-                      className="h-4 w-4 accent-[#2563EB]"
+                      className="h-4 w-4 accent-[#4A1525]"
                     />
                     <span>تشغيل العرض</span>
                   </label>
@@ -3496,7 +3794,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="submit"
                     disabled={busy}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#2563EB] px-6 py-2.5 text-sm font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-6 py-2.5 text-sm font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
                   >
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                     <span>{editingOfferId ? 'حفظ تعديلات العرض' : 'حفظ ونشر العرض'}</span>
@@ -3507,7 +3805,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* Saved Offers List (including paused offers) */}
               <div className="space-y-2.5">
                 {liveOffers.length === 0 ? (
-                  <div className="rounded-2xl border border-[#CBD5E1] bg-white p-8 text-center text-xs text-slate-500">
+                  <div className="rounded-2xl border border-[#D6C7BE] bg-white p-8 text-center text-xs text-[#6E565E]">
                     لا توجد عروض ترويجية مسجلة حالياً.
                   </div>
                 ) : (
@@ -3530,7 +3828,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     return (
                       <div
                         key={o.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#CBD5E1] bg-white px-4 py-3 text-sm shadow-xs"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D6C7BE] bg-white px-4 py-3 text-sm shadow-xs"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           {img && (
@@ -3538,23 +3836,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               src={img}
                               alt={o.title}
                               referrerPolicy="no-referrer"
-                              className="h-12 w-16 shrink-0 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] object-contain p-0.5"
+                              className="h-12 w-16 shrink-0 rounded-lg border border-[#E7DED8] bg-[#FAF7F5] object-contain p-0.5"
                             />
                           )}
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <p className="font-bold text-[#0F172A] truncate">{o.title}</p>
+                              <p className="font-bold text-[#1F1216] truncate">{o.title}</p>
                               <span
                                 className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
                                   o.is_active
-                                    ? 'bg-[#2563EB]/12 text-[#1D4ED8]'
-                                    : 'bg-slate-200 text-slate-600'
+                                    ? 'bg-[#4A1525]/12 text-[#6B1D34]'
+                                    : 'bg-slate-200 text-[#5C474E]'
                                 }`}
                               >
                                 {o.is_active ? 'نشط' : 'متوقف'}
                               </span>
                             </div>
-                            <p className="mt-0.5 text-xs text-slate-500">
+                            <p className="mt-0.5 text-xs text-[#6E565E]">
                               {o.discount_type === 'percentage'
                                 ? `خصم ${o.discount_value}%`
                                 : `سعر ثابت ${formatCurrency(o.discount_value)}`}{' '}
@@ -3572,7 +3870,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             className={`rounded-lg border px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
                               o.is_active
                                 ? 'border-[#F59E0B]/50 bg-[#FFFBEB] text-[#B45309]'
-                                : 'border-[#DBEAFE] bg-[#F0F9FF] text-[#1D4ED8]'
+                                : 'border-[#E7DED8] bg-[#FAF7F5] text-[#6B1D34]'
                             }`}
                           >
                             {o.is_active ? 'إيقاف' : 'تشغيل'}
@@ -3580,7 +3878,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => handleStartEditOffer(o)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11px] font-bold text-[#1E293B] hover:border-[#0284C7] cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#D6C7BE] bg-white px-3 py-1.5 text-[11px] font-bold text-[#3B242B] hover:border-[#D97706] cursor-pointer"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                             <span>تعديل</span>
@@ -3607,16 +3905,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {activeTab === 'shipping' && (
             <div className="box-border min-w-0 space-y-5">
               {/* Card 1: Store-Wide Shipping Status Card */}
-              <div className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs">
+              <div className="rounded-2xl border border-[#D6C7BE] bg-white p-5 shadow-xs">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
-                      <Truck className="h-5 w-5 shrink-0 text-[#1E3A8A]" />
-                      <h2 className="font-display text-base font-extrabold text-[#0F172A] sm:text-lg">
+                      <Truck className="h-5 w-5 shrink-0 text-[#350D19]" />
+                      <h2 className="font-display text-base font-extrabold text-[#1F1216] sm:text-lg">
                         حالة حساب الشحن على المتجر بالكامل
                       </h2>
                     </div>
-                    <p className="text-xs leading-relaxed text-slate-600">
+                    <p className="text-xs leading-relaxed text-[#5C474E]">
                       تحكّم فوري في تفعيل أو إلغاء حساب مصاريف الشحن لجميع المنتجات وفي إجمالي فاتورة واتساب.
                     </p>
                   </div>
@@ -3625,7 +3923,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className={`inline-flex shrink-0 items-center justify-center rounded-full border px-4 py-1.5 text-xs font-bold ${
                       shippingStopped
                         ? 'border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]'
-                        : 'border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1]'
+                        : 'border-[#FDE68A] bg-[#FAF7F5] text-[#B45309]'
                     }`}
                   >
                     {shippingStopped
@@ -3641,8 +3939,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onClick={() => void handleToggleStoreShipping(false)}
                     className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-5 py-2.5 text-xs font-bold transition cursor-pointer disabled:cursor-default ${
                       !shippingStopped
-                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white shadow-xs'
-                        : 'border-[#CBD5E1] bg-white text-[#1E293B] hover:border-[#1E3A8A] hover:text-[#1E3A8A]'
+                        ? 'border-[#350D19] bg-[#350D19] text-white shadow-xs'
+                        : 'border-[#D6C7BE] bg-white text-[#3B242B] hover:border-[#350D19] hover:text-[#350D19]'
                     }`}
                   >
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -3666,8 +3964,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* Card 2: Automatic Free-Shipping Threshold */}
-              <div className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs space-y-4">
-                <h3 className="font-display text-base font-extrabold text-[#0F172A]">
+              <div className="rounded-2xl border border-[#D6C7BE] bg-white p-5 shadow-xs space-y-4">
+                <h3 className="font-display text-base font-extrabold text-[#1F1216]">
                   إعداد الشحن المجاني التلقائي
                 </h3>
 
@@ -3683,7 +3981,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
                   <label
                     className={`inline-flex min-h-[44px] items-center gap-2 text-xs font-bold ${
-                      shippingStopped ? 'text-slate-400 cursor-not-allowed' : 'text-[#1E293B] cursor-pointer'
+                      shippingStopped ? 'text-[#8C737B] cursor-not-allowed' : 'text-[#3B242B] cursor-pointer'
                     }`}
                   >
                     <input
@@ -3691,14 +3989,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       checked={!shippingStopped && freeShippingEnabledDraft}
                       disabled={shippingStopped}
                       onChange={(e) => setFreeShippingEnabledDraft(e.target.checked)}
-                      className="h-4 w-4 accent-[#2563EB] disabled:opacity-50"
+                      className="h-4 w-4 accent-[#4A1525] disabled:opacity-50"
                     />
                     <span>تفعيل الشحن المجاني عند تجاوز حد الطلب</span>
                   </label>
 
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                     <div className="space-y-1">
-                      <label className="block text-[11px] font-bold text-[#1E293B]">
+                      <label className="block text-[11px] font-bold text-[#3B242B]">
                         الحد الأدنى لإجمالي الطلب بعد الخصم (ج.م)
                       </label>
                       <input
@@ -3708,7 +4006,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         value={shippingStopped ? '' : shippingThresholdDraft}
                         onChange={(e) => setShippingThresholdDraft(e.target.value)}
                         placeholder={shippingStopped ? 'متوقف' : '15000'}
-                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-sm text-[#0F172A] placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 sm:w-44"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 font-mono text-sm text-[#1F1216] placeholder:text-[#8C737B] disabled:cursor-not-allowed disabled:bg-[#F0E9E4] disabled:text-[#8C737B] sm:w-44"
                       />
                     </div>
 
@@ -3716,7 +4014,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button"
                       disabled={busy || shippingStopped}
                       onClick={() => void handleSaveShippingThreshold()}
-                      className="min-h-[44px] rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                      className="min-h-[44px] rounded-xl bg-[#350D19] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#6B1D34] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                     >
                       حفظ الشحن المجاني
                     </button>
@@ -3725,8 +4023,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* Card 3: Add Governorate & List (Matching 999.png) */}
-              <div className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs space-y-5">
-                <h3 className="font-display text-base font-extrabold text-[#0F172A]">
+              <div className="rounded-2xl border border-[#D6C7BE] bg-white p-5 shadow-xs space-y-5">
+                <h3 className="font-display text-base font-extrabold text-[#1F1216]">
                   إضافة محافظة أو منطقة جديدة
                 </h3>
 
@@ -3735,7 +4033,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end"
                 >
                   <div className="space-y-1 md:col-span-5">
-                    <label className="block text-[11px] font-bold text-[#1E293B]">
+                    <label className="block text-[11px] font-bold text-[#3B242B]">
                       اسم المحافظة / المنطقة <span className="text-[#E11D48]">*</span>
                     </label>
                     <input
@@ -3743,12 +4041,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       value={newGovName}
                       onChange={(e) => setNewGovName(e.target.value)}
                       placeholder="مثال: القاهرة"
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                     />
                   </div>
 
                   <div className="space-y-1 md:col-span-3">
-                    <label className="block text-[11px] font-bold text-[#1E293B]">
+                    <label className="block text-[11px] font-bold text-[#3B242B]">
                       سعر الشحن (ج.م) <span className="text-[#E11D48]">*</span>
                     </label>
                     <input
@@ -3758,16 +4056,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       value={newGovFee}
                       onChange={(e) => setNewGovFee(e.target.value)}
                       placeholder="70"
-                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 font-mono text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 font-mono text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                     />
                   </div>
 
-                  <label className="inline-flex min-h-[44px] items-center justify-center gap-2 text-xs font-bold text-[#1E293B] md:col-span-2 cursor-pointer">
+                  <label className="inline-flex min-h-[44px] items-center justify-center gap-2 text-xs font-bold text-[#3B242B] md:col-span-2 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={newGovActive}
                       onChange={(e) => setNewGovActive(e.target.checked)}
-                      className="h-4 w-4 accent-[#2563EB]"
+                      className="h-4 w-4 accent-[#4A1525]"
                     />
                     <span>التوصيل متاح</span>
                   </label>
@@ -3775,7 +4073,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <button
                     type="submit"
                     disabled={busy}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60 md:col-span-2 cursor-pointer"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#350D19] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#6B1D34] disabled:opacity-60 md:col-span-2 cursor-pointer"
                   >
                     <Plus className="h-4 w-4" />
                     <span>إضافة</span>
@@ -3790,7 +4088,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       return (
                         <div
                           key={g.id}
-                          className="space-y-2.5 rounded-xl border border-[#0284C7] bg-[#F0F9FF] p-3.5"
+                          className="space-y-2.5 rounded-xl border border-[#D97706] bg-[#FAF7F5] p-3.5"
                         >
                           <input
                             value={editingGovDraft.name}
@@ -3798,7 +4096,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setEditingGovDraft({ ...editingGovDraft, name: e.target.value })
                             }
                             placeholder="اسم المحافظة"
-                            className="box-border min-h-[40px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-bold text-[#0F172A]"
+                            className="box-border min-h-[40px] w-full rounded-lg border border-[#D6C7BE] bg-white px-3 text-xs font-bold text-[#1F1216]"
                           />
                           <div className="flex items-center gap-2">
                             <input
@@ -3811,10 +4109,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   shipping_fee: e.target.value,
                                 })
                               }
-                              className="box-border min-h-[40px] w-24 rounded-lg border border-[#CBD5E1] bg-white px-2.5 font-mono text-xs text-[#0F172A]"
+                              className="box-border min-h-[40px] w-24 rounded-lg border border-[#D6C7BE] bg-white px-2.5 font-mono text-xs text-[#1F1216]"
                             />
-                            <span className="text-[11px] text-slate-600">ج.م</span>
-                            <label className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-[#1E293B] cursor-pointer">
+                            <span className="text-[11px] text-[#5C474E]">ج.م</span>
+                            <label className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-[#3B242B] cursor-pointer">
                               <input
                                 type="checkbox"
                                 checked={editingGovDraft.is_active}
@@ -3824,7 +4122,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     is_active: e.target.checked,
                                   })
                                 }
-                                className="h-3.5 w-3.5 accent-[#2563EB]"
+                                className="h-3.5 w-3.5 accent-[#4A1525]"
                               />
                               <span>متاح</span>
                             </label>
@@ -3834,14 +4132,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               type="button"
                               disabled={busy}
                               onClick={() => void handleSaveGovEdit(g.id)}
-                              className="flex-1 min-h-[36px] rounded-lg bg-[#1E3A8A] text-[11px] font-bold text-white cursor-pointer"
+                              className="flex-1 min-h-[36px] rounded-lg bg-[#350D19] text-[11px] font-bold text-white cursor-pointer"
                             >
                               حفظ
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingGovId(null)}
-                              className="flex-1 min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white text-[11px] font-bold text-[#1E293B] cursor-pointer"
+                              className="flex-1 min-h-[36px] rounded-lg border border-[#D6C7BE] bg-white text-[11px] font-bold text-[#3B242B] cursor-pointer"
                             >
                               إلغاء
                             </button>
@@ -3855,13 +4153,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         key={g.id}
                         className={`flex items-center justify-between gap-2 rounded-xl border p-3.5 transition ${
                           g.is_active
-                            ? 'border-[#CBD5E1] bg-[#F8FAFC]'
-                            : 'border-slate-200 bg-slate-100 opacity-75'
+                            ? 'border-[#D6C7BE] bg-[#FAF7F5]'
+                            : 'border-[#E7DED8] bg-[#F0E9E4] opacity-75'
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <p className="truncate text-xs font-extrabold text-[#0F172A]">
+                            <p className="truncate text-xs font-extrabold text-[#1F1216]">
                               {g.name}
                             </p>
                             {!g.is_active && (
@@ -3870,7 +4168,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 font-mono text-xs font-bold text-[#0284C7] tabular-nums">
+                          <p className="mt-0.5 font-mono text-xs font-bold text-[#D97706] tabular-nums">
                             {formatCurrency(g.shipping_fee)}
                           </p>
                         </div>
@@ -3879,7 +4177,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => handleStartEditGov(g)}
-                            className="min-h-[36px] rounded-lg border border-[#CBD5E1] bg-white px-3 text-[11px] font-bold text-[#1E293B] hover:border-[#0284C7] hover:text-[#1D4ED8] cursor-pointer"
+                            className="min-h-[36px] rounded-lg border border-[#D6C7BE] bg-white px-3 text-[11px] font-bold text-[#3B242B] hover:border-[#D97706] hover:text-[#6B1D34] cursor-pointer"
                           >
                             تعديل
                           </button>
@@ -3904,27 +4202,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* EXPENSES */}
           {activeTab === 'expenses' && (
             <div className="space-y-5">
-              <form onSubmit={handleAddExpense} className="grid gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:grid-cols-2 lg:grid-cols-5">
-                <input required value={expDraft.title} onChange={(e) => setExpDraft({ ...expDraft, title: e.target.value })} placeholder="بند المصروف *" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs" />
-                <input value={expDraft.category} onChange={(e) => setExpDraft({ ...expDraft, category: e.target.value })} placeholder="التصنيف" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs" />
-                <input required type="number" value={expDraft.amount} onChange={(e) => setExpDraft({ ...expDraft, amount: e.target.value })} placeholder="المبلغ (ج.م)" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs font-mono" />
-                <input type="date" value={expDraft.expense_date} onChange={(e) => setExpDraft({ ...expDraft, expense_date: e.target.value })} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs" />
-                <button type="submit" className="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white cursor-pointer">
+              <form onSubmit={handleAddExpense} className="grid gap-3 rounded-2xl border border-[#E7DED8] bg-white p-5 sm:grid-cols-2 lg:grid-cols-5">
+                <input required value={expDraft.title} onChange={(e) => setExpDraft({ ...expDraft, title: e.target.value })} placeholder="بند المصروف *" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs" />
+                <input value={expDraft.category} onChange={(e) => setExpDraft({ ...expDraft, category: e.target.value })} placeholder="التصنيف" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs" />
+                <input required type="number" value={expDraft.amount} onChange={(e) => setExpDraft({ ...expDraft, amount: e.target.value })} placeholder="المبلغ (ج.م)" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs font-mono" />
+                <input type="date" value={expDraft.expense_date} onChange={(e) => setExpDraft({ ...expDraft, expense_date: e.target.value })} className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs" />
+                <button type="submit" className="rounded-xl bg-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer">
                   إضافة مصروف
                 </button>
               </form>
 
-              <div className="divide-y divide-[#F1F5F9] rounded-2xl border border-[#E2E8F0] bg-white">
+              <div className="divide-y divide-[#F0E9E4] rounded-2xl border border-[#E7DED8] bg-white">
                 {expenses.length === 0 ? (
-                  <p className="p-8 text-center text-xs text-slate-500">لا توجد مصروفات مسجلة.</p>
+                  <p className="p-8 text-center text-xs text-[#6E565E]">لا توجد مصروفات مسجلة.</p>
                 ) : (
                   expenses.map((ex) => (
                     <div key={ex.id} className="flex items-center justify-between px-4 py-3 text-xs">
                       <div>
                         <p className="font-bold">{ex.title}</p>
-                        <p className="text-slate-500">{ex.category} · {ex.expense_date}</p>
+                        <p className="text-[#6E565E]">{ex.category} · {ex.expense_date}</p>
                       </div>
-                      <span className="font-mono font-bold text-[#1D4ED8] tabular-nums">
+                      <span className="font-mono font-bold text-[#6B1D34] tabular-nums">
                         {formatCurrency(ex.amount)}
                       </span>
                     </div>
@@ -3939,75 +4237,355 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <FinancialReportsTab orders={orders} expenses={expenses} settings={settings} />
           )}
 
-          {/* STAFF */}
+          {/* STAFF (matches 89.png layout in storefront burgundy/amber/ivory palette) */}
           {activeTab === 'staff' && (
-            <div className="space-y-5">
-              <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#1D4ED8]">
-                  حسابات الموظفين ({staffList.length})
-                </h2>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <input value={staffDraft.full_name} onChange={(e) => setStaffDraft({ ...staffDraft, full_name: e.target.value })} placeholder="الاسم" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs" />
-                  <input dir="ltr" value={staffDraft.phone} onChange={(e) => setStaffDraft({ ...staffDraft, phone: e.target.value })} placeholder="الهاتف" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-right" />
-                  <input type="password" value={staffDraft.password} onChange={(e) => setStaffDraft({ ...staffDraft, password: e.target.value })} placeholder="كلمة المرور" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs" />
-                  <input type="password" value={staffDraft.pin} onChange={(e) => setStaffDraft({ ...staffDraft, pin: e.target.value })} placeholder="PIN إضافي" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs" />
+            <div className="rounded-2xl border border-[#E7DED8] bg-white p-5 sm:p-6 shadow-xs space-y-6">
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-extrabold text-[#1F1216]">
+                    {staffDraft.id ? `تعديل بيانات الموظف: ${staffDraft.full_name}` : 'إضافة موظف جديد'}
+                  </h2>
+                  {staffDraft.id && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStaffDraft({
+                          id: '',
+                          full_name: '',
+                          phone: '',
+                          password: '',
+                          pin: '',
+                          permissions: [],
+                          is_active: true,
+                        })
+                      }
+                      className="rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs font-bold text-[#4A1525] hover:bg-[#F0E9E4] cursor-pointer"
+                    >
+                      إلغاء التعديل
+                    </button>
+                  )}
                 </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {PERMISSION_KEYS.map((pk) => {
-                    const checked = staffDraft.permissions.includes(pk.key);
-                    return (
-                      <label key={pk.key} className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setStaffDraft((prev) => ({
-                              ...prev,
-                              permissions: checked
-                                ? prev.permissions.filter((x) => x !== pk.key)
-                                : [...prev.permissions, pk.key],
-                            }))
-                          }
-                          className="accent-[#2563EB]"
-                        />
-                        <span>{pk.label}</span>
-                      </label>
-                    );
-                  })}
+
+                {/* 4-column inputs row per 89.png */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#1F1216]">
+                      الاسم <span className="text-[#E11D48]">*</span>
+                    </label>
+                    <input
+                      value={staffDraft.full_name}
+                      onChange={(e) => setStaffDraft({ ...staffDraft, full_name: e.target.value })}
+                      placeholder="اسم الموظف"
+                      className="box-border min-h-[42px] w-full rounded-xl border border-[#E7DED8] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#4A1525] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#1F1216]">
+                      رقم الموبايل <span className="text-[#E11D48]">*</span>
+                    </label>
+                    <input
+                      dir="ltr"
+                      value={staffDraft.phone}
+                      onChange={(e) => setStaffDraft({ ...staffDraft, phone: e.target.value })}
+                      placeholder="01XXXXXXXXX"
+                      className="box-border min-h-[42px] w-full rounded-xl border border-[#E7DED8] bg-white px-3 py-2 text-right font-mono text-xs text-[#1F1216] focus:border-[#4A1525] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#1F1216]">
+                      كلمة السر {!staffDraft.id && <span className="text-[#E11D48]">*</span>}
+                    </label>
+                    <input
+                      type="password"
+                      value={staffDraft.password}
+                      onChange={(e) => setStaffDraft({ ...staffDraft, password: e.target.value })}
+                      placeholder={staffDraft.id ? 'اتركها فارغة للإبقاء' : 'كلمة المرور'}
+                      className="box-border min-h-[42px] w-full rounded-xl border border-[#E7DED8] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#4A1525] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#1F1216]">
+                      كلمة السر الإضافية {!staffDraft.id && <span className="text-[#E11D48]">*</span>}
+                    </label>
+                    <input
+                      type="password"
+                      value={staffDraft.pin}
+                      onChange={(e) => setStaffDraft({ ...staffDraft, pin: e.target.value })}
+                      placeholder={staffDraft.id ? 'اتركها فارغة للإبقاء' : 'PIN إضافي'}
+                      className="box-border min-h-[42px] w-full rounded-xl border border-[#E7DED8] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#4A1525] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                    />
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const { error } = await supabase.rpc('admin_upsert_staff', {
-                      p_token: session.token,
-                      p_full_name: staffDraft.full_name,
-                      p_phone: staffDraft.phone,
-                      p_password: staffDraft.password,
-                      p_pin: staffDraft.pin,
-                      p_permissions: staffDraft.permissions,
-                    });
-                    if (error) return notify(error.message);
-                    await loadAdminTables();
-                    notify('تم حفظ حساب الموظف.');
-                  }}
-                  className="mt-4 rounded-xl bg-[#2563EB] px-5 py-2 text-xs font-bold text-white cursor-pointer"
-                >
-                  حفظ حساب الموظف
-                </button>
+
+                {/* Boxed permissions card per 89.png */}
+                <div className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[#1F1216]">
+                      الصلاحيات الممنوحة (تُفرض في قاعدة البيانات):
+                    </span>
+                    <label className="inline-flex items-center gap-2 text-xs font-extrabold text-[#4A1525] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={staffDraft.permissions.includes('all')}
+                        onChange={(e) =>
+                          setStaffDraft((prev) => ({
+                            ...prev,
+                            permissions: e.target.checked ? (['all'] as PermissionKey[]) : [],
+                          }))
+                        }
+                        className="h-4 w-4 accent-[#4A1525]"
+                      />
+                      <span>تحديد الكل (صلاحيات كاملة)</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3 md:grid-cols-5">
+                    {PERMISSION_KEYS.map((pk) => {
+                      const hasAll = staffDraft.permissions.includes('all');
+                      const checked = hasAll || staffDraft.permissions.includes(pk.key);
+                      return (
+                        <label
+                          key={pk.key}
+                          className="inline-flex items-center gap-2 text-xs font-semibold text-[#3B242B] cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setStaffDraft((prev) => {
+                                if (prev.permissions.includes('all')) {
+                                  const withoutAll = PERMISSION_KEYS.map((x) => x.key).filter(
+                                    (k) => k !== pk.key
+                                  );
+                                  return { ...prev, permissions: withoutAll };
+                                }
+                                const next = prev.permissions.includes(pk.key)
+                                  ? prev.permissions.filter((x) => x !== pk.key)
+                                  : [...prev.permissions, pk.key];
+                                return { ...prev, permissions: next };
+                              })
+                            }
+                            className="h-3.5 w-3.5 accent-[#4A1525]"
+                          />
+                          <span>{pk.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[#1F1216] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={staffDraft.is_active}
+                      onChange={(e) =>
+                        setStaffDraft((prev) => ({ ...prev, is_active: e.target.checked }))
+                      }
+                      className="h-4 w-4 accent-[#4A1525]"
+                    />
+                    <span>حساب الموظف نشط</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={staffBusy}
+                    onClick={async () => {
+                      const cleanName = staffDraft.full_name.trim();
+                      const cleanPhone = staffDraft.phone.trim();
+                      if (!cleanName || !cleanPhone) {
+                        notify('يرجى إدخال اسم الموظف ورقم الموبايل.');
+                        return;
+                      }
+                      if (!staffDraft.id && (!staffDraft.password.trim() || !staffDraft.pin.trim())) {
+                        notify('يرجى إدخال كلمة السر وكلمة السر الإضافية (PIN) للموظف الجديد.');
+                        return;
+                      }
+                      if (staffDraft.permissions.length === 0) {
+                        notify('يرجى تحديد صلاحية واحدة على الأقل للموظف.');
+                        return;
+                      }
+                      setStaffBusy(true);
+                      try {
+                        const { error } = await supabase.rpc('admin_upsert_staff', {
+                          p_token: session.token,
+                          p_full_name: cleanName,
+                          p_phone: cleanPhone,
+                          p_password: staffDraft.password.trim() || null,
+                          p_pin: staffDraft.pin.trim() || null,
+                          p_permissions: staffDraft.permissions,
+                          p_id: staffDraft.id || null,
+                          p_role: 'staff',
+                          p_is_active: staffDraft.is_active,
+                        });
+                        if (error) {
+                          notify(
+                            formatDbError(
+                              error,
+                              'تعذر حفظ حساب الموظف عبر admin_upsert_staff'
+                            )
+                          );
+                          return;
+                        }
+                        const wasEdit = Boolean(staffDraft.id);
+                        setStaffDraft({
+                          id: '',
+                          full_name: '',
+                          phone: '',
+                          password: '',
+                          pin: '',
+                          permissions: [],
+                          is_active: true,
+                        });
+                        await loadAdminTables('staff');
+                        notify(wasEdit ? 'تم حفظ تعديلات الموظف بنجاح.' : 'تم إضافة الموظف بنجاح.');
+                      } finally {
+                        setStaffBusy(false);
+                      }
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#4A1525] px-6 py-2.5 text-xs font-extrabold text-[#FBBF24] shadow-xs transition hover:bg-[#350D19] disabled:opacity-60 cursor-pointer"
+                  >
+                    {staffBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{staffDraft.id ? 'حفظ التعديلات' : 'إضافة الموظف'}</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="divide-y divide-[#F1F5F9] rounded-2xl border border-[#E2E8F0] bg-white">
-                {staffList.map((st) => (
-                  <div key={st.id} className="flex items-center justify-between px-4 py-3 text-xs">
-                    <div>
-                      <p className="font-bold">{st.full_name}</p>
-                      <p className="font-mono text-slate-500">{st.phone}</p>
-                    </div>
-                    <span className={st.is_active ? 'font-bold text-[#0284C7]' : 'font-bold text-[#E11D48]'}>
-                      {st.is_active ? 'نشط' : 'موقوف'}
-                    </span>
+              <div className="border-t border-[#E7DED8] pt-5 space-y-3">
+                <h3 className="font-display text-sm font-extrabold text-[#1F1216]">
+                  قائمة الموظفين ({staffList.length})
+                </h3>
+                {staffList.length === 0 ? (
+                  <p className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-6 text-center text-xs text-[#5C474E]">
+                    لا يوجد موظفون مسجّلون حالياً.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {staffList.map((st) => {
+                      const rawPerms = Array.isArray(st.permissions)
+                        ? st.permissions
+                        : typeof st.permissions === 'string'
+                        ? [st.permissions]
+                        : [];
+                      const permLabels = rawPerms.includes('all')
+                        ? 'صلاحيات كاملة'
+                        : rawPerms
+                            .map((k) => PERMISSION_KEYS.find((pk) => pk.key === k)?.label || k)
+                            .join(' · ') || 'بدون صلاحيات';
+                      const isConfirming = confirmDeleteStaffId === st.id;
+
+                      return (
+                        <div
+                          key={st.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-4 py-3 text-xs"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-extrabold text-[#1F1216]">{st.full_name}</span>
+                              <span className="text-[#5C474E]">—</span>
+                              <span dir="ltr" className="font-mono font-bold text-[#1F1216]">
+                                {st.phone}
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                                  st.is_active
+                                    ? 'bg-[#D1FAE5] text-[#047857]'
+                                    : 'bg-[#FFF1F2] text-[#E11D48]'
+                                }`}
+                              >
+                                {st.is_active ? 'نشط' : 'موقوف'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#5C474E]">{permLabels}</p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteStaffId(null);
+                                setStaffDraft({
+                                  id: st.id,
+                                  full_name: st.full_name || '',
+                                  phone: st.phone || '',
+                                  password: '',
+                                  pin: '',
+                                  permissions: rawPerms as PermissionKey[],
+                                  is_active: st.is_active !== false,
+                                });
+                              }}
+                              className="inline-flex min-h-[34px] items-center rounded-lg border border-[#D6C7BE] bg-white px-3.5 text-[11px] font-bold text-[#1F1216] hover:border-[#4A1525] hover:text-[#4A1525] cursor-pointer"
+                            >
+                              تعديل
+                            </button>
+
+                            {isConfirming ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={staffBusy}
+                                  onClick={async () => {
+                                    setStaffBusy(true);
+                                    try {
+                                      const { error } = await supabase.rpc('admin_delete_staff', {
+                                        p_token: session.token,
+                                        p_staff_id: st.id,
+                                      });
+                                      if (error) {
+                                        notify(
+                                          formatDbError(
+                                            error,
+                                            'تعذر حذف الموظف عبر admin_delete_staff'
+                                          )
+                                        );
+                                        return;
+                                      }
+                                      setConfirmDeleteStaffId(null);
+                                      if (staffDraft.id === st.id) {
+                                        setStaffDraft({
+                                          id: '',
+                                          full_name: '',
+                                          phone: '',
+                                          password: '',
+                                          pin: '',
+                                          permissions: [],
+                                          is_active: true,
+                                        });
+                                      }
+                                      await loadAdminTables('staff');
+                                      notify(`تم حذف الموظف "${st.full_name}" وإنهاء جلساته.`);
+                                    } finally {
+                                      setStaffBusy(false);
+                                    }
+                                  }}
+                                  className="inline-flex min-h-[34px] items-center rounded-lg bg-[#E11D48] px-3 text-[11px] font-bold text-white hover:bg-[#BE123C] cursor-pointer"
+                                >
+                                  تأكيد
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteStaffId(null)}
+                                  className="inline-flex min-h-[34px] items-center rounded-lg border border-[#D6C7BE] bg-white px-2.5 text-[11px] font-bold text-[#5C474E] cursor-pointer"
+                                >
+                                  إلغاء
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteStaffId(st.id)}
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3 text-[11px] font-bold text-[#E11D48] hover:bg-[#FFE4E6] cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>حذف</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
+                )}
               </div>
             </div>
           )}
@@ -4016,31 +4594,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {activeTab === 'logs' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-lg font-extrabold text-[#1E293B]">
+                <h2 className="font-display text-lg font-extrabold text-[#3B242B]">
                   سجل النشاط والويب هوك ({logs.length})
                 </h2>
                 <button
                   type="button"
                   onClick={() => void handleMarkAllLogsRead()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DBEAFE] bg-white px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E7DED8] bg-white px-3 py-1.5 text-xs font-semibold text-[#6B1D34] cursor-pointer"
                 >
-                  <CheckCheck className="h-4 w-4 text-[#0284C7]" />
+                  <CheckCheck className="h-4 w-4 text-[#D97706]" />
                   <span>تحديد الكل كمقروء</span>
                 </button>
               </div>
-              <div className="divide-y divide-[#F1F5F9] rounded-2xl border border-[#E2E8F0] bg-white">
+              <div className="divide-y divide-[#F0E9E4] rounded-2xl border border-[#E7DED8] bg-white">
                 {logs.length === 0 ? (
-                  <p className="p-8 text-center text-xs text-slate-500">لا توجد سجلات.</p>
+                  <p className="p-8 text-center text-xs text-[#6E565E]">لا توجد سجلات.</p>
                 ) : (
                   logs.map((lg) => (
                     <div key={lg.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3 text-xs">
                       <div>
                         <p className="font-bold">{lg.action}</p>
-                        <p className="text-slate-500">
+                        <p className="text-[#6E565E]">
                           {lg.actor_name || lg.actor_type || 'نظام'} · {lg.entity_type || ''}
                         </p>
                       </div>
-                      <span dir="ltr" className="font-mono text-[10px] text-slate-400">
+                      <span dir="ltr" className="font-mono text-[10px] text-[#8C737B]">
                         {new Date(lg.created_at).toLocaleString('ar-EG')}
                       </span>
                     </div>
@@ -4053,20 +4631,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* ITEMS 2 & 5: SETTINGS, 3-SLOT HEADER BANNERS & FULL PAYMENT METHODS */}
           {activeTab === 'settings' && (
             <form onSubmit={handleSaveSettings} className="space-y-6">
-              <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h2 className="font-display text-base font-extrabold text-[#1D4ED8]">
+              <div className="space-y-4 rounded-2xl border border-[#E7DED8] bg-white p-5">
+                <h2 className="font-display text-base font-extrabold text-[#6B1D34]">
                   هوية المتجر والتواصل
                 </h2>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <input value={settingsForm.store_name} onChange={(e) => setSettingsForm({ ...settingsForm, store_name: e.target.value })} placeholder="اسم المتجر" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm" />
-                  <input value={settingsForm.brand_subtitle} onChange={(e) => setSettingsForm({ ...settingsForm, brand_subtitle: e.target.value })} placeholder="الوصف المختصر" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm" />
-                  <input dir="ltr" value={settingsForm.whatsapp_number} onChange={(e) => setSettingsForm({ ...settingsForm, whatsapp_number: e.target.value })} placeholder="رقم واتساب محلي" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm text-right" />
-                  <input dir="ltr" value={settingsForm.whatsapp_intl} onChange={(e) => setSettingsForm({ ...settingsForm, whatsapp_intl: e.target.value })} placeholder="رقم واتساب دولي" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm text-right" />
-                  <input value={settingsForm.address} onChange={(e) => setSettingsForm({ ...settingsForm, address: e.target.value })} placeholder="العنوان" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm sm:col-span-2" />
-                  <input dir="ltr" value={settingsForm.facebook_url} onChange={(e) => setSettingsForm({ ...settingsForm, facebook_url: e.target.value })} placeholder="رابط فيسبوك" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-right" />
-                  <input dir="ltr" value={settingsForm.instagram_url} onChange={(e) => setSettingsForm({ ...settingsForm, instagram_url: e.target.value })} placeholder="رابط إنستجرام" className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-right" />
+                  <input value={settingsForm.store_name} onChange={(e) => setSettingsForm({ ...settingsForm, store_name: e.target.value })} placeholder="اسم المتجر" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm" />
+                  <input value={settingsForm.brand_subtitle} onChange={(e) => setSettingsForm({ ...settingsForm, brand_subtitle: e.target.value })} placeholder="الوصف المختصر" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm" />
+                  <input dir="ltr" value={settingsForm.whatsapp_number} onChange={(e) => setSettingsForm({ ...settingsForm, whatsapp_number: e.target.value })} placeholder="رقم واتساب محلي" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm text-right" />
+                  <input dir="ltr" value={settingsForm.whatsapp_intl} onChange={(e) => setSettingsForm({ ...settingsForm, whatsapp_intl: e.target.value })} placeholder="رقم واتساب دولي" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm text-right" />
+                  <input value={settingsForm.address} onChange={(e) => setSettingsForm({ ...settingsForm, address: e.target.value })} placeholder="العنوان" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm sm:col-span-2" />
+                  <input dir="ltr" value={settingsForm.facebook_url} onChange={(e) => setSettingsForm({ ...settingsForm, facebook_url: e.target.value })} placeholder="رابط فيسبوك" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs text-right" />
+                  <input dir="ltr" value={settingsForm.instagram_url} onChange={(e) => setSettingsForm({ ...settingsForm, instagram_url: e.target.value })} placeholder="رابط إنستجرام" className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs text-right" />
                 </div>
-                <textarea rows={2} value={settingsForm.hero_welcome_text} onChange={(e) => setSettingsForm({ ...settingsForm, hero_welcome_text: e.target.value })} placeholder="النص الترحيبي بالواجهة" className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm" />
+                <textarea rows={2} value={settingsForm.hero_welcome_text} onChange={(e) => setSettingsForm({ ...settingsForm, hero_welcome_text: e.target.value })} placeholder="النص الترحيبي بالواجهة" className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-sm" />
 
                 <ImageUploadField
                   label="شعار المتجر (Logo)"
@@ -4077,12 +4655,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* 3 Independent Header Banner Slots */}
-              <div className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
+              <div className="space-y-4 rounded-2xl border border-[#E7DED8] bg-white p-5">
                 <div>
-                  <h2 className="font-display text-base font-extrabold text-[#1D4ED8]">
+                  <h2 className="font-display text-base font-extrabold text-[#6B1D34]">
                     بانرات الهيدر المتحركة (3 شرائح)
                   </h2>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1 text-xs text-[#6E565E]">
                     الشرائح الفارغة يتم تخطيها تلقائياً في المتجر حتى لا تظهر أي صور مكسورة.
                   </p>
                 </div>
@@ -4094,13 +4672,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* ITEM 4: 2-COLUMN PAYMENT CARDS, EDITABLE FIELDS, TOGGLEABLE NON-GREEN BADGES & LIVE SUPABASE SAVE */}
-              <div className="space-y-4 rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#CBD5E1] pb-3">
+              <div className="space-y-4 rounded-2xl border border-[#D6C7BE] bg-white p-5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6C7BE] pb-3">
                   <div>
-                    <h2 className="font-display text-base font-extrabold text-[#1E3A8A]">
+                    <h2 className="font-display text-base font-extrabold text-[#350D19]">
                       طرق الدفع والشارات الترويجية
                     </h2>
-                    <p className="mt-0.5 text-xs text-slate-600">
+                    <p className="mt-0.5 text-xs text-[#5C474E]">
                       جميع الحقول قابلة للتعديل مباشرة. اضغط «حفظ الإعدادات وطرق الدفع» لتثبيت التغييرات في السلة فوراً.
                     </p>
                   </div>
@@ -4109,7 +4687,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`rounded-full px-3 py-1 text-[11px] font-bold ${
                         isSettingsDirty
                           ? 'bg-[#F59E0B] text-white'
-                          : 'bg-[#F4F6FA] border border-[#CBD5E1] text-slate-600'
+                          : 'bg-[#FAF7F5] border border-[#D6C7BE] text-[#5C474E]'
                       }`}
                     >
                       {isSettingsDirty ? 'توجد تغييرات غير محفوظة' : 'جميع التغييرات محفوظة'}
@@ -4120,9 +4698,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* 2-Column Grid of Payment Cards */}
                 <div className="grid gap-4 lg:grid-cols-2">
                   {/* 1. COD */}
-                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
-                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D6C7BE] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#1F1216] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={settingsForm.cod_enabled}
@@ -4130,13 +4708,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSaveStatus(null);
                             setSettingsForm({ ...settingsForm, cod_enabled: e.target.checked });
                           }}
-                          className="h-4 w-4 accent-[#2563EB]"
+                          className="h-4 w-4 accent-[#4A1525]"
                         />
                         <span>الدفع عند الاستلام (COD)</span>
                       </label>
                       <span
                         className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
-                          settingsForm.cod_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                          settingsForm.cod_enabled ? 'bg-[#4A1525]' : 'bg-[#E11D48]'
                         }`}
                       >
                         {settingsForm.cod_enabled ? 'مفعّل' : 'موقوف'}
@@ -4144,7 +4722,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات الدفع عند الاستلام</label>
+                      <label className="block text-[11px] font-bold text-[#3B242B]">تعليمات الدفع عند الاستلام</label>
                       <textarea
                         rows={2}
                         value={settingsForm.cod_instructions}
@@ -4153,13 +4731,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, cod_instructions: e.target.value });
                         }}
                         placeholder="تعليمات الدفع عند الاستلام..."
-                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                       />
                     </div>
 
-                    <div className="mt-auto space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                    <div className="mt-auto space-y-2 rounded-xl border border-[#D6C7BE] bg-white p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={settingsForm.cod_badge_enabled}
@@ -4176,7 +4754,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {settingsForm.cod_badge}
                           </span>
                         ) : (
-                          <span className="text-[10px] font-semibold text-slate-500">
+                          <span className="text-[10px] font-semibold text-[#6E565E]">
                             مخفية حالياً في السلة
                           </span>
                         )}
@@ -4188,15 +4766,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, cod_badge: e.target.value });
                         }}
                         placeholder='نص الشارة (مثال: شحن مجاني)'
-                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                        className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                       />
                     </div>
                   </div>
 
                   {/* 2. Vodafone Cash */}
-                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
-                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D6C7BE] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#1F1216] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={settingsForm.vf_enabled}
@@ -4204,13 +4782,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSaveStatus(null);
                             setSettingsForm({ ...settingsForm, vf_enabled: e.target.checked });
                           }}
-                          className="h-4 w-4 accent-[#2563EB]"
+                          className="h-4 w-4 accent-[#4A1525]"
                         />
                         <span>فودافون كاش</span>
                       </label>
                       <span
                         className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
-                          settingsForm.vf_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                          settingsForm.vf_enabled ? 'bg-[#4A1525]' : 'bg-[#E11D48]'
                         }`}
                       >
                         {settingsForm.vf_enabled ? 'مفعّل' : 'موقوف'}
@@ -4219,7 +4797,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <div className="grid gap-2.5 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">رقم المحفظة</label>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">رقم المحفظة</label>
                         <input
                           dir="ltr"
                           value={settingsForm.vf_account_number}
@@ -4228,11 +4806,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSettingsForm({ ...settingsForm, vf_account_number: e.target.value });
                           }}
                           placeholder="010xxxxxxxx"
-                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-right text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs font-mono text-right text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">اسم صاحب المحفظة</label>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">اسم صاحب المحفظة</label>
                         <input
                           value={settingsForm.vf_account_name}
                           onChange={(e) => {
@@ -4240,13 +4818,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSettingsForm({ ...settingsForm, vf_account_name: e.target.value });
                           }}
                           placeholder="اسم صاحب الحساب"
-                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                         />
                       </div>
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات التحويل</label>
+                      <label className="block text-[11px] font-bold text-[#3B242B]">تعليمات التحويل</label>
                       <textarea
                         rows={2}
                         value={settingsForm.vf_instructions}
@@ -4255,13 +4833,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, vf_instructions: e.target.value });
                         }}
                         placeholder="تعليمات التحويل عبر فودافون كاش..."
-                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                       />
                     </div>
 
-                    <div className="mt-auto space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                    <div className="mt-auto space-y-2 rounded-xl border border-[#D6C7BE] bg-white p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={settingsForm.vf_badge_enabled}
@@ -4278,7 +4856,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {settingsForm.vf_badge}
                           </span>
                         ) : (
-                          <span className="text-[10px] font-semibold text-slate-500">
+                          <span className="text-[10px] font-semibold text-[#6E565E]">
                             مخفية حالياً في السلة
                           </span>
                         )}
@@ -4290,15 +4868,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, vf_badge: e.target.value });
                         }}
                         placeholder='نص الشارة (مثال: شحن مجاني بدون حد أدنى)'
-                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                        className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                       />
                     </div>
                   </div>
 
                   {/* 3. InstaPay */}
-                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
-                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D6C7BE] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#1F1216] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={settingsForm.ipa_enabled}
@@ -4306,13 +4884,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSaveStatus(null);
                             setSettingsForm({ ...settingsForm, ipa_enabled: e.target.checked });
                           }}
-                          className="h-4 w-4 accent-[#2563EB]"
+                          className="h-4 w-4 accent-[#4A1525]"
                         />
                         <span>إنستا باي (InstaPay)</span>
                       </label>
                       <span
                         className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
-                          settingsForm.ipa_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                          settingsForm.ipa_enabled ? 'bg-[#4A1525]' : 'bg-[#E11D48]'
                         }`}
                       >
                         {settingsForm.ipa_enabled ? 'مفعّل' : 'موقوف'}
@@ -4321,7 +4899,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <div className="grid gap-2.5 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">عنوان IPA / رقم الحساب</label>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">عنوان IPA / رقم الحساب</label>
                         <input
                           dir="ltr"
                           value={settingsForm.ipa_account_number}
@@ -4330,11 +4908,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSettingsForm({ ...settingsForm, ipa_account_number: e.target.value });
                           }}
                           placeholder="name@instapay"
-                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-right text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs font-mono text-right text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">اسم صاحب الحساب</label>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">اسم صاحب الحساب</label>
                         <input
                           value={settingsForm.ipa_account_name}
                           onChange={(e) => {
@@ -4342,13 +4920,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSettingsForm({ ...settingsForm, ipa_account_name: e.target.value });
                           }}
                           placeholder="اسم صاحب الحساب"
-                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                         />
                       </div>
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات التحويل</label>
+                      <label className="block text-[11px] font-bold text-[#3B242B]">تعليمات التحويل</label>
                       <textarea
                         rows={2}
                         value={settingsForm.ipa_instructions}
@@ -4357,13 +4935,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, ipa_instructions: e.target.value });
                         }}
                         placeholder="تعليمات التحويل عبر إنستا باي..."
-                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                       />
                     </div>
 
-                    <div className="mt-auto space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                    <div className="mt-auto space-y-2 rounded-xl border border-[#D6C7BE] bg-white p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={settingsForm.ipa_badge_enabled}
@@ -4371,16 +4949,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setSaveStatus(null);
                               setSettingsForm({ ...settingsForm, ipa_badge_enabled: e.target.checked });
                             }}
-                            className="accent-[#2563EB]"
+                            className="accent-[#4A1525]"
                           />
                           <span>ظاهرة</span>
                         </label>
                         {settingsForm.ipa_badge_enabled && settingsForm.ipa_badge.trim() ? (
-                          <span className="rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                          <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                             {settingsForm.ipa_badge}
                           </span>
                         ) : (
-                          <span className="text-[10px] font-semibold text-slate-500">
+                          <span className="text-[10px] font-semibold text-[#6E565E]">
                             مخفية حالياً في السلة
                           </span>
                         )}
@@ -4392,15 +4970,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, ipa_badge: e.target.value });
                         }}
                         placeholder="نص الشارة (مثال: تحويل فوري)"
-                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                        className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                       />
                     </div>
                   </div>
 
                   {/* 4. EasyKash */}
-                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#CBD5E1] bg-[#F4F6FA] p-4 shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#CBD5E1] pb-2.5">
-                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#0F172A] cursor-pointer">
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D6C7BE] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#1F1216] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={settingsForm.ek_enabled}
@@ -4408,13 +4986,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSaveStatus(null);
                             setSettingsForm({ ...settingsForm, ek_enabled: e.target.checked });
                           }}
-                          className="h-4 w-4 accent-[#2563EB]"
+                          className="h-4 w-4 accent-[#4A1525]"
                         />
                         <span>إيزي كاش (EasyKash)</span>
                       </label>
                       <span
                         className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
-                          settingsForm.ek_enabled ? 'bg-[#2563EB]' : 'bg-[#E11D48]'
+                          settingsForm.ek_enabled ? 'bg-[#4A1525]' : 'bg-[#E11D48]'
                         }`}
                       >
                         {settingsForm.ek_enabled ? 'مفعّل' : 'موقوف'}
@@ -4423,7 +5001,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <div className="grid gap-2.5 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">رقم المحفظة / الحساب</label>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">رقم المحفظة / الحساب</label>
                         <input
                           dir="ltr"
                           value={settingsForm.ek_account_number}
@@ -4432,11 +5010,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSettingsForm({ ...settingsForm, ek_account_number: e.target.value });
                           }}
                           placeholder="رقم حساب / محفظة إيزي كاش"
-                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-right text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs font-mono text-right text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#1E293B]">اسم صاحب الحساب</label>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">اسم صاحب الحساب</label>
                         <input
                           value={settingsForm.ek_account_name}
                           onChange={(e) => {
@@ -4444,13 +5022,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setSettingsForm({ ...settingsForm, ek_account_name: e.target.value });
                           }}
                           placeholder="اسم صاحب الحساب"
-                          className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                         />
                       </div>
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-[11px] font-bold text-[#1E293B]">تعليمات بوابة إيزي كاش</label>
+                      <label className="block text-[11px] font-bold text-[#3B242B]">تعليمات بوابة إيزي كاش</label>
                       <textarea
                         rows={2}
                         value={settingsForm.ek_instructions}
@@ -4459,13 +5037,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, ek_instructions: e.target.value });
                         }}
                         placeholder="تعليمات بوابة إيزي كاش..."
-                        className="w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                        className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
                       />
                     </div>
 
-                    <div className="space-y-2 rounded-xl border border-[#CBD5E1] bg-white p-3">
+                    <div className="space-y-2 rounded-xl border border-[#D6C7BE] bg-white p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A] cursor-pointer">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={settingsForm.ek_badge_enabled}
@@ -4473,16 +5051,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setSaveStatus(null);
                               setSettingsForm({ ...settingsForm, ek_badge_enabled: e.target.checked });
                             }}
-                            className="accent-[#2563EB]"
+                            className="accent-[#4A1525]"
                           />
                           <span>ظاهرة</span>
                         </label>
                         {settingsForm.ek_badge_enabled && settingsForm.ek_badge.trim() ? (
-                          <span className="rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                          <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                             {settingsForm.ek_badge}
                           </span>
                         ) : (
-                          <span className="text-[10px] font-semibold text-slate-500">
+                          <span className="text-[10px] font-semibold text-[#6E565E]">
                             مخفية حالياً في السلة
                           </span>
                         )}
@@ -4494,13 +5072,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, ek_badge: e.target.value });
                         }}
                         placeholder="نص الشارة"
-                        className="w-full rounded-lg border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-1.5 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                        className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                       />
                     </div>
 
-                    <div className="space-y-2 border-t border-[#CBD5E1] pt-2.5">
+                    <div className="space-y-2 border-t border-[#D6C7BE] pt-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <label className="text-[11px] font-bold text-[#1E293B]">
+                        <label className="text-[11px] font-bold text-[#3B242B]">
                           الحد الأدنى العام للتقسيط (ج.م)
                         </label>
                         <input
@@ -4513,17 +5091,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               ek_installment_min_amount: Number(e.target.value) || 0,
                             });
                           }}
-                          className="w-28 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-mono text-[#0F172A]"
+                          className="w-28 rounded-lg border border-[#D6C7BE] bg-white px-2.5 py-1 text-xs font-mono text-[#1F1216]"
                         />
                       </div>
-                      <p className="text-[11px] font-bold text-slate-600">القنوات وخطط التقسيط المفعّلة:</p>
+                      <p className="text-[11px] font-bold text-[#5C474E]">القنوات وخطط التقسيط المفعّلة:</p>
                       <div className="flex flex-wrap gap-1.5">
                         {EASYKASH_CHANNEL_TOGGLES.map((ch) => {
                           const enabled = settingsForm.ek_enabled_options[ch.id] !== false;
                           return (
                             <label
                               key={ch.id}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-[10px] font-semibold text-[#0F172A] cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#D6C7BE] bg-white px-2 py-1 text-[10px] font-semibold text-[#1F1216] cursor-pointer"
                             >
                               <input
                                 type="checkbox"
@@ -4538,7 +5116,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     },
                                   }));
                                 }}
-                                className="accent-[#2563EB]"
+                                className="accent-[#4A1525]"
                               />
                               <span>{ch.label}</span>
                             </label>
@@ -4549,8 +5127,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t border-[#CBD5E1] pt-4">
-                  <label className="mb-1 block text-xs font-bold text-[#0F172A]">
+                <div className="border-t border-[#D6C7BE] pt-4">
+                  <label className="mb-1 block text-xs font-bold text-[#1F1216]">
                     تغيير كلمة مرور المدير (اختياري)
                   </label>
                   <input
@@ -4561,16 +5139,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setNewAdminPassword(e.target.value);
                     }}
                     placeholder="اتركه فارغاً لعدم التغيير"
-                    className="w-full max-w-sm rounded-xl border border-[#CBD5E1] bg-[#F4F6FA] px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none"
+                    className="w-full max-w-sm rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs">
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
                 <button
                   type="submit"
                   disabled={busy}
-                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] px-6 py-3 text-sm font-bold text-white shadow-sm cursor-pointer hover:brightness-110 disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#6B1D34] px-6 py-3 text-sm font-bold text-white shadow-sm cursor-pointer hover:brightness-110 disabled:opacity-60"
                 >
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                   <span>حفظ الإعدادات وطرق الدفع</span>
@@ -4581,7 +5159,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     role="status"
                     className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold ${
                       saveStatus.type === 'success'
-                        ? 'bg-[#2563EB] text-white'
+                        ? 'bg-[#4A1525] text-white'
                         : 'bg-[#FFF1F2] border border-[#FECDD3] text-[#E11D48]'
                     }`}
                   >

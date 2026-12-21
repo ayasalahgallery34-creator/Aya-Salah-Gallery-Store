@@ -11,7 +11,12 @@ export const BRAND_WHATSAPP_NUMBER = '01555089792';
 export const BRAND_WHATSAPP_INTL = '201555089792';
 export const BRAND_ADDRESS = 'توصيل لجميع أنحاء جمهورية مصر العربية';
 export const BRAND_FACEBOOK_URL =
-  'https://www.facebook.com/profile.php?id=100084152984161&sk=directory_contact_info';
+  'https://www.facebook.com/share/1KN9T2yUkg/?mibextid=wwXIfr';
+export const BRAND_YOUTUBE_URL = 'https://www.youtube.com/@aya-salah-gallery';
+export const BRAND_TIKTOK_URL =
+  'https://www.tiktok.com/@aya.salah.alsayeh?_r=1&_t=ZS-9CQA65hguet';
+export const BRAND_INSTAGRAM_URL =
+  'https://www.instagram.com/ayasalahgallery?lqvp=a3kwaHp6Z2k5Y3J4&utm_source=qr';
 export const CACHE_NAMESPACE = 'aya-salah-gallery';
 
 const LEGACY_PATTERNS = [
@@ -134,7 +139,7 @@ export function getDefaultStoreSettings(): StoreSettings {
     whatsapp_number: BRAND_WHATSAPP_NUMBER,
     whatsapp_intl: BRAND_WHATSAPP_INTL,
     facebook_url: BRAND_FACEBOOK_URL,
-    instagram_url: '',
+    instagram_url: BRAND_INSTAGRAM_URL,
     free_shipping_enabled: false,
     free_shipping_threshold: 15000,
     payment_methods: getDefaultPaymentMethods(),
@@ -211,11 +216,8 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
     !raw.whatsapp_intl || containsLegacyToken(raw.whatsapp_intl)
       ? BRAND_WHATSAPP_INTL
       : raw.whatsapp_intl;
-  const facebookUrl =
-    !raw.facebook_url || containsLegacyToken(raw.facebook_url)
-      ? BRAND_FACEBOOK_URL
-      : raw.facebook_url;
-  const instagramUrl = containsLegacyToken(raw.instagram_url) ? '' : raw.instagram_url || '';
+  const facebookUrl = BRAND_FACEBOOK_URL;
+  const instagramUrl = BRAND_INSTAGRAM_URL;
 
   const rawPm = (raw.payment_methods || {}) as Record<string, Record<string, unknown>>;
   const defaultPm = getDefaultPaymentMethods();

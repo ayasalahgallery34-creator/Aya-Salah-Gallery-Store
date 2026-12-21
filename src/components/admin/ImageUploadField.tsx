@@ -37,9 +37,9 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   };
 
   return (
-    <div className="box-border min-w-0 space-y-2.5 rounded-xl border border-[#CBD5E1] bg-white p-3">
+    <div className="box-border min-w-0 space-y-2.5 rounded-xl border border-[#D6C7BE] bg-white p-3">
       <div className="flex min-w-0 items-center justify-between gap-2">
-        <label className="truncate text-xs font-extrabold text-[#0F172A]">{label}</label>
+        <label className="truncate text-xs font-extrabold text-[#1F1216]">{label}</label>
         {value && (
           <button
             type="button"
@@ -53,7 +53,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
       </div>
 
       <div className="flex min-w-0 flex-col gap-2.5">
-        <div className="relative flex aspect-[4/3] w-full max-w-full items-center justify-center overflow-hidden rounded-xl border border-[#CBD5E1] bg-[#F4F6FA]">
+        <div className="relative flex aspect-[4/3] w-full max-w-full items-center justify-center overflow-hidden rounded-xl border border-[#E7DED8] bg-[#FAF7F5]">
           {value ? (
             <img
               src={value}
@@ -62,7 +62,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
               className="h-full w-full object-contain p-1.5"
             />
           ) : (
-            <div className="flex flex-col items-center justify-center gap-1 text-slate-400">
+            <div className="flex flex-col items-center justify-center gap-1 text-[#A89298]">
               <ImageIcon className="h-6 w-6" />
               <span className="text-[10px] font-medium">معاينة الصورة</span>
             </div>
@@ -84,7 +84,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
               onChange(v);
             }}
             placeholder={placeholder}
-            className="box-border min-h-[44px] w-full min-w-0 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/35"
+            className="box-border min-h-[44px] w-full min-w-0 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
           />
 
           <div className="flex min-w-0 items-center gap-2">
@@ -99,7 +99,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
               type="button"
               disabled={uploading}
               onClick={() => fileRef.current?.click()}
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#1D4ED8] disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-3 py-2 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
             >
               {uploading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

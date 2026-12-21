@@ -52,12 +52,12 @@ export const HeaderBannerCarousel: React.FC<HeaderBannerCarouselProps> = ({ sett
   return (
     <section
       aria-label="بانر المتجر"
-      className="relative w-full overflow-hidden bg-[#F0F9FF]"
+      className="relative w-full overflow-hidden bg-[#FAF7F5]"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
       <div className="mx-auto max-w-7xl px-0 sm:px-6 sm:pt-4">
-        <div className="relative overflow-hidden bg-white shadow-sm sm:rounded-2xl sm:border sm:border-[#DBEAFE]">
+        <div className="relative overflow-hidden bg-white shadow-sm sm:rounded-2xl sm:border sm:border-[#E7DED8]">
           <div
             dir="ltr"
             className="flex transition-transform duration-500 ease-out"
@@ -92,7 +92,7 @@ export const HeaderBannerCarousel: React.FC<HeaderBannerCarouselProps> = ({ sett
                 type="button"
                 onClick={goNext}
                 aria-label="الشريحة التالية"
-                className="absolute right-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[#DBEAFE] bg-white/90 text-[#1D4ED8] shadow-md backdrop-blur-sm transition hover:bg-[#2563EB] hover:text-white cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[#D6C7BE] bg-white/90 text-[#4A1525] shadow-md backdrop-blur-sm transition hover:bg-[#4A1525] hover:text-white cursor-pointer"
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
@@ -100,12 +100,12 @@ export const HeaderBannerCarousel: React.FC<HeaderBannerCarouselProps> = ({ sett
                 type="button"
                 onClick={goPrev}
                 aria-label="الشريحة السابقة"
-                className="absolute left-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[#DBEAFE] bg-white/90 text-[#1D4ED8] shadow-md backdrop-blur-sm transition hover:bg-[#2563EB] hover:text-white cursor-pointer"
+                className="absolute left-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[#D6C7BE] bg-white/90 text-[#4A1525] shadow-md backdrop-blur-sm transition hover:bg-[#4A1525] hover:text-white cursor-pointer"
               >
                 <ChevronLeft className="h-5 w-5" />
               </button>
 
-              <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#DBEAFE] bg-white/85 px-3 py-1.5 backdrop-blur-sm">
+              <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#E7DED8] bg-white/85 px-3 py-1.5 backdrop-blur-sm">
                 {slides.map((slide, idx) => (
                   <button
                     key={`dot-${slide.slot}`}
@@ -113,7 +113,7 @@ export const HeaderBannerCarousel: React.FC<HeaderBannerCarouselProps> = ({ sett
                     onClick={() => setActiveIndex(idx)}
                     aria-label={`انتقال إلى البانر ${slide.slot}`}
                     className={`h-2 rounded-full transition-all cursor-pointer ${
-                      idx === activeIndex ? 'w-6 bg-[#2563EB]' : 'w-2 bg-slate-300 hover:bg-[#38BDF8]'
+                      idx === activeIndex ? 'w-6 bg-[#4A1525]' : 'w-2 bg-[#D6C7BE] hover:bg-[#D97706]'
                     }`}
                   />
                 ))}

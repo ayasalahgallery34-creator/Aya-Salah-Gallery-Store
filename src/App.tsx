@@ -29,7 +29,7 @@ import { PromoCountdownBanner } from './components/PromoCountdownBanner';
 import { PromoOffersStrip } from './components/PromoOffersStrip';
 import { CategoryCarousel } from './components/CategoryCarousel';
 import { StorefrontCatalog } from './components/StorefrontCatalog';
-import { ProductDetailModal } from './components/ProductDetailModal';
+import { ProductDetailPage } from './components/ProductDetailPage';
 import { CompareModal } from './components/CompareModal';
 import { CartDrawer } from './components/CartDrawer';
 import { EasyKashReturnBanner } from './components/EasyKashReturnBanner';
@@ -41,6 +41,7 @@ import { AdminDashboard } from './components/admin/AdminDashboard';
 import { ImageUploadField } from './components/admin/ImageUploadField';
 
 const CART_STORAGE_KEY = 'aya_salah_gallery_cart_v1';
+const WISHLIST_STORAGE_KEY = 'aya_salah_gallery_wishlist_v1';
 
 export default function App() {
   const [settings, setSettings] = useState<StoreSettings>(() => getDefaultStoreSettings());
@@ -79,6 +80,25 @@ export default function App() {
       return [];
     }
   });
+
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(WISHLIST_STORAGE_KEY);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
+    } catch {
+      // ignore quota errors
+    }
+  }, [wishlistIds]);
 
   useEffect(() => {
     try {
@@ -148,18 +168,52 @@ export default function App() {
   }, [loadCatalog]);
 
   useEffect(() => {
-    if (products.length === 0) return;
-    const params = new URLSearchParams(window.location.search);
-    const fromQuery = params.get('product');
-    const hashMatch = window.location.hash.match(/product=([^&]+)/);
-    const targetId = fromQuery || (hashMatch ? decodeURIComponent(hashMatch[1]) : '');
-    if (targetId) {
-      const match = products.find(
-        (p) => p.id === targetId || (p.product_code && p.product_code === targetId)
-      );
-      if (match) setActiveProduct(match);
-    }
+    const syncProductFromUrl = () => {
+      if (products.length === 0) return;
+      const params = new URLSearchParams(window.location.search);
+      const fromQuery = params.get('product');
+      const hashMatch = window.location.hash.match(/product=([^&]+)/);
+      const targetId = fromQuery || (hashMatch ? decodeURIComponent(hashMatch[1]) : '');
+      if (targetId) {
+        const match = products.find(
+          (p) => p.id === targetId || (p.product_code && p.product_code === targetId)
+        );
+        setActiveProduct(match || null);
+      } else {
+        setActiveProduct(null);
+      }
+    };
+    syncProductFromUrl();
+    window.addEventListener('popstate', syncProductFromUrl);
+    return () => window.removeEventListener('popstate', syncProductFromUrl);
   }, [products]);
+
+  const handleOpenProductPage = useCallback((product: Product) => {
+    setActiveProduct(product);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('product', product.product_code || product.id);
+      window.history.pushState({ productId: product.id }, '', url.toString());
+    }
+  }, []);
+
+  const handleCloseProductPage = useCallback(() => {
+    setActiveProduct(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('product');
+      window.history.pushState({}, '', url.toString());
+    }
+  }, []);
+
+  const handleToggleWishlist = useCallback((productId: string) => {
+    setWishlistIds((prev) => {
+      const exists = prev.includes(productId);
+      const next = exists ? prev.filter((id) => id !== productId) : [...prev, productId];
+      showToast(exists ? 'تمت الإزالة من المفضلة' : 'تمت الإضافة إلى المفضلة');
+      return next;
+    });
+  }, []);
 
   const categoryImageOverrides = useMemo(
     () => extractCategoryImageOverrides(settings),
@@ -193,16 +247,30 @@ export default function App() {
     [cartItems]
   );
 
-  const handleAddToCart = (product: Product, variant: ProductVariant | null = null) => {
+  const handleAddToCart = (
+    product: Product,
+    variant: ProductVariant | null = null,
+    qty = 1
+  ) => {
+    const safeQty = Math.max(1, Math.round(qty || 1));
     const key = `${product.id}::${variant?.id || 'default'}`;
     setCartItems((prev) => {
       const existing = prev.find((i) => i.key === key);
       if (existing) {
-        return prev.map((i) => (i.key === key ? { ...i, quantity: i.quantity + 1 } : i));
+        return prev.map((i) => (i.key === key ? { ...i, quantity: i.quantity + safeQty } : i));
       }
-      return [...prev, { key, product, variant, quantity: 1 }];
+      return [...prev, { key, product, variant, quantity: safeQty }];
     });
     showToast(`تمت إضافة "${product.name}" إلى السلة`);
+  };
+
+  const handleBuyNow = (
+    product: Product,
+    variant: ProductVariant | null = null,
+    qty = 1
+  ) => {
+    handleAddToCart(product, variant, qty);
+    setCartOpen(true);
   };
 
   const handleToggleCompare = (product: Product) => {
@@ -252,10 +320,9 @@ export default function App() {
       })
       .eq('id', 1);
     if (error) {
-      showToast(`تعذر حفظ صورة القسم: ${error.message}`);
+      showToast(`تعذر حفظ صورة القسم (تحقق من صلاحيات RLS أو الـ RPC): ${error.message}`);
       return;
     }
-    broadcastCatalogInvalidation();
     await loadCatalog(true);
     showToast('تم تحديث صورة القسم بنجاح.');
   };
@@ -305,59 +372,78 @@ export default function App() {
         }}
       />
 
-      <main>
-        <HeaderBannerCarousel settings={settings} />
+      {activeProduct ? (
+        <main>
+          <ProductDetailPage
+            product={activeProduct}
+            settings={settings}
+            categories={storeCategories}
+            branches={branches}
+            offers={offers}
+            isCompared={compareIds.includes(activeProduct.id)}
+            isWishlisted={wishlistIds.includes(activeProduct.id)}
+            onBack={handleCloseProductPage}
+            onAddToCart={handleAddToCart}
+            onBuyNow={handleBuyNow}
+            onToggleCompare={handleToggleCompare}
+            onToggleWishlist={handleToggleWishlist}
+          />
+        </main>
+      ) : (
+        <main>
+          <HeaderBannerCarousel settings={settings} />
 
-        <BridesShelfHero settings={settings} onScrollToCatalog={scrollToCatalog} />
+          <BridesShelfHero settings={settings} onScrollToCatalog={scrollToCatalog} />
 
-        <PromoOffersStrip
-          offers={offers}
-          onFilterDiscounted={() => {
-            setDiscountedOnly(true);
-            scrollToCatalog();
-          }}
-        />
+          <PromoOffersStrip
+            offers={offers}
+            onFilterDiscounted={() => {
+              setDiscountedOnly(true);
+              scrollToCatalog();
+            }}
+          />
 
-        <CategoryCarousel
-          categories={storeCategories}
-          products={products}
-          selectedCategoryId={selectedCategoryId}
-          discountedOnly={discountedOnly}
-          categoryImageOverrides={categoryImageOverrides}
-          isAdminLoggedIn={Boolean(adminSession)}
-          onSelectCategory={handleSelectCategoryAndScroll}
-          onEditCategoryImage={(cat) => setEditingCategoryImage(cat)}
-        />
+          <CategoryCarousel
+            categories={storeCategories}
+            products={products}
+            selectedCategoryId={selectedCategoryId}
+            discountedOnly={discountedOnly}
+            categoryImageOverrides={categoryImageOverrides}
+            isAdminLoggedIn={Boolean(adminSession)}
+            onSelectCategory={handleSelectCategoryAndScroll}
+            onEditCategoryImage={(cat) => setEditingCategoryImage(cat)}
+          />
 
-        <StorefrontCatalog
-          settings={settings}
-          products={filteredProducts}
-          allProductsCount={products.length}
-          categories={storeCategories}
-          branches={branches}
-          offers={offers}
-          selectedCategoryId={selectedCategoryId}
-          selectedBranchId={selectedBranchId}
-          sortBy={sortBy}
-          discountedOnly={discountedOnly}
-          compareIds={compareIds}
-          loading={loading}
-          onBranchChange={setSelectedBranchId}
-          onSortChange={setSortBy}
-          onToggleDiscountedOnly={() => setDiscountedOnly((v) => !v)}
-          onClearFilters={() => {
-            setSelectedCategoryId('all');
-            setSelectedBranchId('all');
-            setSearchQuery('');
-            setDiscountedOnly(false);
-            setSortBy('default');
-          }}
-          onOpenProduct={setActiveProduct}
-          onAddToCart={handleAddToCart}
-          onToggleCompare={handleToggleCompare}
-          onOpenAdmin={handleOpenAdmin}
-        />
-      </main>
+          <StorefrontCatalog
+            settings={settings}
+            products={filteredProducts}
+            allProductsCount={products.length}
+            categories={storeCategories}
+            branches={branches}
+            offers={offers}
+            selectedCategoryId={selectedCategoryId}
+            selectedBranchId={selectedBranchId}
+            sortBy={sortBy}
+            discountedOnly={discountedOnly}
+            compareIds={compareIds}
+            loading={loading}
+            onBranchChange={setSelectedBranchId}
+            onSortChange={setSortBy}
+            onToggleDiscountedOnly={() => setDiscountedOnly((v) => !v)}
+            onClearFilters={() => {
+              setSelectedCategoryId('all');
+              setSelectedBranchId('all');
+              setSearchQuery('');
+              setDiscountedOnly(false);
+              setSortBy('default');
+            }}
+            onOpenProduct={handleOpenProductPage}
+            onAddToCart={(p, v) => handleAddToCart(p, v, 1)}
+            onToggleCompare={handleToggleCompare}
+            onOpenAdmin={handleOpenAdmin}
+          />
+        </main>
+      )}
 
       <Footer settings={settings} onOpenAdmin={handleOpenAdmin} />
       <FloatingWhatsAppButton settings={settings} />
@@ -393,20 +479,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      <ProductDetailModal
-        product={activeProduct}
-        categories={categories}
-        branches={branches}
-        offers={offers}
-        isCompared={activeProduct ? compareIds.includes(activeProduct.id) : false}
-        onClose={() => setActiveProduct(null)}
-        onAddToCart={(p, v) => {
-          handleAddToCart(p, v);
-          setActiveProduct(null);
-        }}
-        onToggleCompare={handleToggleCompare}
-      />
 
       <CompareModal
         open={compareOpen}

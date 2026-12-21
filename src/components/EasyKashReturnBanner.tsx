@@ -75,47 +75,47 @@ export const EasyKashReturnBanner: React.FC = () => {
   const status = String(statusData?.paymentStatus || 'pending').toLowerCase();
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-center text-[#1E293B] shadow-2xl">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+      <div className="relative w-full max-w-md rounded-2xl border border-[#E7DED8] bg-white p-6 text-center text-[#1F1216] shadow-2xl">
         <button
           type="button"
           onClick={() => setVisible(false)}
           aria-label="إغلاق"
-          className="absolute left-3 top-3 rounded-lg p-1.5 text-slate-500 hover:bg-[#F0F9FF] cursor-pointer"
+          className="absolute left-3 top-3 rounded-lg p-1.5 text-[#5C474E] hover:bg-[#FAF7F5] cursor-pointer"
         >
           <X className="h-5 w-5" />
         </button>
 
         {status === 'paid' ? (
           <>
-            <CheckCircle2 className="mx-auto h-12 w-12 text-[#2563EB]" />
-            <h3 className="mt-3 font-display text-xl font-extrabold">تم تأكيد الدفع بنجاح</h3>
-            <p className="mt-2 text-sm text-slate-600">
+            <CheckCircle2 className="mx-auto h-12 w-12 text-[#D97706]" />
+            <h3 className="mt-3 font-display text-xl font-extrabold text-[#4A1525]">تم تأكيد الدفع بنجاح</h3>
+            <p className="mt-2 text-sm text-[#5C474E]">
               شكراً لتسوقك من AYA SALAH GALLERY. جاري تجهيز طلبك الآن.
             </p>
           </>
         ) : status === 'failed' ? (
           <>
             <XCircle className="mx-auto h-12 w-12 text-[#E11D48]" />
-            <h3 className="mt-3 font-display text-xl font-extrabold">لم تكتمل عملية الدفع</h3>
-            <p className="mt-2 text-sm text-slate-600">
+            <h3 className="mt-3 font-display text-xl font-extrabold text-[#4A1525]">لم تكتمل عملية الدفع</h3>
+            <p className="mt-2 text-sm text-[#5C474E]">
               يمكنك إعادة المحاولة أو التواصل معنا عبر واتساب لإتمام الطلب بطريقة دفع أخرى.
             </p>
           </>
         ) : (
           <>
-            <Clock className="mx-auto h-12 w-12 text-[#F59E0B]" />
-            <h3 className="mt-3 font-display text-xl font-extrabold">
+            <Clock className="mx-auto h-12 w-12 text-[#D97706]" />
+            <h3 className="mt-3 font-display text-xl font-extrabold text-[#4A1525]">
               {polling ? 'جاري التحقق من حالة الدفع...' : 'عملية الدفع قيد المراجعة'}
             </h3>
-            <p className="mt-2 text-sm text-slate-600">
+            <p className="mt-2 text-sm text-[#5C474E]">
               سنقوم بتحديث حالة طلبك فور وصول التأكيد من بوابة إيزي كاش.
             </p>
           </>
         )}
 
         {statusData && (
-          <div className="mt-4 space-y-1 rounded-xl border border-[#DBEAFE] bg-[#F0F9FF] p-3 text-xs text-right">
+          <div className="mt-4 space-y-1 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3 text-xs text-right">
             {statusData.orderNumber && (
               <p>
                 رقم الطلب: <strong className="font-mono">#{statusData.orderNumber}</strong>
@@ -142,7 +142,7 @@ export const EasyKashReturnBanner: React.FC = () => {
         <button
           type="button"
           onClick={() => setVisible(false)}
-          className="mt-5 w-full rounded-xl bg-[#2563EB] py-2.5 text-sm font-bold text-white cursor-pointer hover:bg-[#1D4ED8]"
+          className="mt-5 w-full rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] py-2.5 text-sm font-bold text-white cursor-pointer hover:brightness-110"
         >
           متابعة التسوق
         </button>
