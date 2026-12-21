@@ -70,6 +70,7 @@ export function getProductVariants(product: Product): ProductVariant[] {
         size_or_capacity: v.size_or_capacity ? String(v.size_or_capacity).trim() : undefined,
         dimensions: v.dimensions ? String(v.dimensions).trim() : undefined,
         color: v.color ? String(v.color).trim() : undefined,
+        material: v.material ? String(v.material).trim() : undefined,
         label: v.label ? String(v.label).trim() : undefined,
         sale_price: parseLocalizedNumber(v.sale_price) ?? undefined,
         before_discount_price: parseLocalizedNumber(v.before_discount_price) ?? undefined,
@@ -82,7 +83,12 @@ export function getProductVariants(product: Product): ProductVariant[] {
 export function formatVariantLabel(variant: ProductVariant | null | undefined): string {
   if (!variant) return '';
   if (variant.label) return variant.label;
-  const parts = [variant.size_or_capacity, variant.dimensions, variant.color].filter(Boolean);
+  const parts = [
+    variant.size_or_capacity,
+    variant.dimensions,
+    variant.color,
+    variant.material,
+  ].filter(Boolean);
   return parts.join(' — ');
 }
 

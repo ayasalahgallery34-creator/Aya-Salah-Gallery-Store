@@ -4,6 +4,7 @@ import type { Branch, Category, Offer, Product, ProductVariant, StoreSettings } 
 import {
   computeEffectivePrice,
   formatCurrency,
+  formatVariantLabel,
   getProductVariants,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
@@ -317,7 +318,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                                 : 'border-[#D6C7BE] text-[#3B242B] hover:border-[#D97706]'
                             }`}
                           >
-                            {v.label || v.size_or_capacity || v.color || 'خيار'}
+                            {formatVariantLabel(v) || 'خيار'}
                           </button>
                         );
                       })}

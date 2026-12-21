@@ -108,6 +108,7 @@ export interface ProductVariant {
   size_or_capacity?: string;
   dimensions?: string;
   color?: string;
+  material?: string;
   label?: string;
   sale_price?: number;
   before_discount_price?: number;

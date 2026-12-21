@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, ShoppingBag, Scale, ShieldCheck, Star, Share2, Check, Package } from 'lucide-react';
 import type { Branch, Category, Offer, Product, ProductVariant } from '../types';
 import {
@@ -36,6 +36,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [selectedVariantId, setSelectedVariantId] = useState<string>(variants[0]?.id || '');
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    setSelectedVariantId(variants[0]?.id || '');
+    setActiveImgIdx(0);
+  }, [product?.id, variants]);
 
   if (!product) return null;
 
@@ -197,7 +202,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
             {variants.length > 0 && (
               <div className="mt-4">
-                <p className="text-xs font-bold text-[#1F1216]">اختر المقاس / السعة / اللون:</p>
+                <p className="text-xs font-bold text-[#1F1216]">اختر المقاس / السعة / اللون / الخامة:</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {variants.map((v) => {
                     const isSelected = activeVariant?.id === v.id;

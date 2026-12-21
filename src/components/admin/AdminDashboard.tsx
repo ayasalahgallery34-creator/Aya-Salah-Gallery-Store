@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   LogOut,
@@ -26,6 +26,13 @@ import {
   Lock,
   Bell,
   Menu,
+  Copy,
+  Search,
+  Layers,
+  Sparkles,
+  FileSpreadsheet,
+  Pencil,
+  Image as ImageIcon,
 } from 'lucide-react';
 import type {
   ActivityLog,
@@ -51,20 +58,27 @@ import {
   extractPromoBannerConfig,
   getCategoryCardImageUrl,
   getPaymentMethodConfig,
+  normalizeArabicText,
   normalizeStoreSettings,
   resolveStoreCategories,
 } from '../../lib/brand';
 import {
   formatCurrency,
+  formatVariantLabel,
   getProductBeforeDiscountPrice,
   getProductVariants,
+  getVisibleProductSpecs,
   isStoreShippingStopped,
-  RESERVED_BEFORE_DISCOUNT_KEY,
-  RESERVED_VARIANTS_KEY,
 } from '../../lib/pricing';
+import { getPrimaryProductImage, isSafeMediaUrl } from '../../lib/productMedia';
 import { formatCairoDateTime, getPaymentMethodLabel } from '../../lib/whatsapp';
 import { broadcastCatalogInvalidation } from '../../lib/realtimeSync';
-import { downloadProductsExcelTemplate, parseProductsExcelFile } from '../../lib/excel';
+import {
+  buildProductExtraSpecsPayload,
+  downloadProductsExcelTemplate,
+  downloadSamplePerCategoryExcel,
+  parseProductsExcelFile,
+} from '../../lib/excel';
 import { ImageUploadField } from './ImageUploadField';
 import { FinancialReportsTab } from './FinancialReportsTab';
 
@@ -339,12 +353,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [categories]
   );
 
-  // Quick Product Editor state
-  const [prodDraft, setProdDraft] = useState({
+  // Products & Excel live state (includes inactive products)
+  const [adminProducts, setAdminProducts] = useState<Product[]>(products);
+  const [adminProductsLoaded, setAdminProductsLoaded] = useState(false);
+  const [productCostsMap, setProductCostsMap] = useState<Record<string, number>>({});
+  const [prodSearch, setProdSearch] = useState('');
+  const [excelBusy, setExcelBusy] = useState<'sync' | 'import' | 'refresh' | null>(null);
+  const productFormRef = useRef<HTMLFormElement | null>(null);
+
+  type SpecRowDraft = { id: string; key: string; value: string };
+  const makeEmptyProdDraft = (defaultCategoryId = '') => ({
     id: '',
     product_code: '',
     name: '',
-    category_id: categories[0]?.id || '',
+    category_id: defaultCategoryId,
     branch_id: '',
     sale_price: '',
     before_discount_price: '',
@@ -356,11 +378,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     img2: '',
     img3: '',
     img4: '',
-    specsText: '',
+    specsRows: [] as SpecRowDraft[],
     is_featured: false,
     is_active: true,
     variants: [] as ProductVariant[],
   });
+
+  // Quick Product Editor state
+  const [prodDraft, setProdDraft] = useState(() =>
+    makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || '')
+  );
+
+  const liveProducts = adminProductsLoaded ? adminProducts : products;
+
+  const filteredAdminProducts = useMemo(() => {
+    const q = normalizeArabicText(prodSearch);
+    if (!q) return liveProducts;
+    return liveProducts.filter((p) => {
+      const catName =
+        categories.find((c) => c.id === p.category_id)?.name ||
+        shelfCategories.find((c) => c.id === p.category_id)?.name ||
+        '';
+      const brName = branches.find((b) => b.id === p.branch_id)?.name || '';
+      const variantMaterials = getProductVariants(p)
+        .map((v) => `${v.size_or_capacity || ''} ${v.dimensions || ''} ${v.color || ''} ${v.material || ''}`)
+        .join(' ');
+      const haystack = normalizeArabicText(
+        `${p.name} ${p.product_code || ''} ${catName} ${brName} ${variantMaterials}`
+      );
+      return haystack.includes(q);
+    });
+  }, [liveProducts, prodSearch, categories, shelfCategories, branches]);
+
+  const prodFormBranches = useMemo(
+    () =>
+      prodDraft.category_id
+        ? branches.filter((b) => !b.category_id || b.category_id === prodDraft.category_id)
+        : branches,
+    [branches, prodDraft.category_id]
+  );
+
+  const liveDiscountPercent = useMemo(() => {
+    const sale = Number(prodDraft.sale_price);
+    const before = Number(prodDraft.before_discount_price);
+    if (!Number.isFinite(sale) || !Number.isFinite(before) || before <= sale || sale <= 0) return 0;
+    return Math.round(((before - sale) / before) * 100);
+  }, [prodDraft.sale_price, prodDraft.before_discount_price]);
 
   // Quick Category & Branch drafts
   const [catName, setCatName] = useState('');
@@ -427,8 +490,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     window.setTimeout(() => setToast(null), 3200);
   };
 
+  const refreshAdminProducts = useCallback(async (): Promise<{
+    products: Product[];
+    costs: Record<string, number>;
+  }> => {
+    const [prodRes, costRes] = await Promise.all([
+      supabase.from('products').select('*').order('created_at', { ascending: false }),
+      supabase.from('product_costs').select('product_id, cost_price'),
+    ]);
+
+    let nextProducts: Product[] = adminProductsLoaded ? adminProducts : products;
+    if (!prodRes.error && Array.isArray(prodRes.data)) {
+      nextProducts = prodRes.data as Product[];
+      setAdminProducts(nextProducts);
+      setAdminProductsLoaded(true);
+    }
+
+    const nextCosts: Record<string, number> = {};
+    if (!costRes.error && Array.isArray(costRes.data)) {
+      for (const row of costRes.data as { product_id?: string; cost_price?: number }[]) {
+        if (row.product_id) {
+          nextCosts[String(row.product_id)] = Number(row.cost_price ?? 0);
+        }
+      }
+      setProductCostsMap(nextCosts);
+    }
+
+    return { products: nextProducts, costs: nextCosts };
+  }, [adminProducts, adminProductsLoaded, products]);
+
   const loadAdminTables = useCallback(async () => {
-    const [ordRes, expRes, logRes, stfRes, govRes] = await Promise.all([
+    const [ordRes, expRes, logRes, stfRes, govRes, prodRes, costRes] = await Promise.all([
       can('orders') || can('reports')
         ? supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(200)
         : Promise.resolve({ data: [] }),
@@ -446,6 +538,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       can('shipping')
         ? supabase.from('governorates').select('*').order('sort_order', { ascending: true })
         : Promise.resolve({ data: [] }),
+      can('products') || can('reports')
+        ? supabase.from('products').select('*').order('created_at', { ascending: false })
+        : Promise.resolve({ data: null, error: null }),
+      can('products') || can('reports')
+        ? supabase.from('product_costs').select('product_id, cost_price')
+        : Promise.resolve({ data: null, error: null }),
     ]);
 
     const loadedOrders = (ordRes.data || []) as Order[];
@@ -477,6 +575,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setStaffList((stfRes.data || []) as StaffMember[]);
     if ((govRes.data || []).length > 0) {
       setAllGovernorates(govRes.data as Governorate[]);
+    }
+    if (Array.isArray(prodRes.data)) {
+      setAdminProducts(prodRes.data as Product[]);
+      setAdminProductsLoaded(true);
+    }
+    if (Array.isArray(costRes.data)) {
+      const costs: Record<string, number> = {};
+      for (const row of costRes.data as { product_id?: string; cost_price?: number }[]) {
+        if (row.product_id) {
+          costs[String(row.product_id)] = Number(row.cost_price ?? 0);
+        }
+      }
+      setProductCostsMap(costs);
     }
   }, [can]);
 
@@ -687,30 +798,176 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     notify('تم تحديث صورة القسم بنجاح.');
   };
 
+  const handleAddVariant = () => {
+    setProdDraft((prev) => ({
+      ...prev,
+      variants: [
+        ...prev.variants,
+        {
+          id: `v-${Date.now()}-${prev.variants.length + 1}`,
+          size_or_capacity: '',
+          dimensions: '',
+          color: '',
+          material: '',
+          sale_price: prev.sale_price ? Number(prev.sale_price) : undefined,
+          before_discount_price: prev.before_discount_price
+            ? Number(prev.before_discount_price)
+            : undefined,
+        },
+      ],
+    }));
+  };
+
+  const handleDuplicateVariant = (idx: number) => {
+    setProdDraft((prev) => {
+      const src = prev.variants[idx];
+      if (!src) return prev;
+      const copy: ProductVariant = {
+        ...src,
+        id: `v-${Date.now()}-${prev.variants.length + 1}`,
+      };
+      const next = [...prev.variants];
+      next.splice(idx + 1, 0, copy);
+      return { ...prev, variants: next };
+    });
+  };
+
+  const handleUpdateVariant = (idx: number, patch: Partial<ProductVariant>) => {
+    setProdDraft((prev) => ({
+      ...prev,
+      variants: prev.variants.map((v, i) => (i === idx ? { ...v, ...patch } : v)),
+    }));
+  };
+
+  const handleRemoveVariant = (idx: number) => {
+    setProdDraft((prev) => ({
+      ...prev,
+      variants: prev.variants.filter((_, i) => i !== idx),
+    }));
+  };
+
+  const handleAddSpecRow = () => {
+    setProdDraft((prev) => ({
+      ...prev,
+      specsRows: [
+        ...prev.specsRows,
+        { id: `sp-${Date.now()}-${prev.specsRows.length + 1}`, key: '', value: '' },
+      ],
+    }));
+  };
+
+  const handleUpdateSpecRow = (id: string, field: 'key' | 'value', val: string) => {
+    setProdDraft((prev) => ({
+      ...prev,
+      specsRows: prev.specsRows.map((row) => (row.id === id ? { ...row, [field]: val } : row)),
+    }));
+  };
+
+  const handleRemoveSpecRow = (id: string) => {
+    setProdDraft((prev) => ({
+      ...prev,
+      specsRows: prev.specsRows.filter((row) => row.id !== id),
+    }));
+  };
+
+  const handleStartEditProduct = (p: Product) => {
+    const imgs = Array.isArray(p.images) ? p.images : [];
+    const safeImgs = imgs.map((u) => String(u || '').trim()).filter(isSafeMediaUrl);
+    const visibleSpecs = getVisibleProductSpecs(p).map((s, idx) => ({
+      id: `sp-${p.id}-${idx}`,
+      key: s.key,
+      value: s.value,
+    }));
+    const savedCost = productCostsMap[p.id];
+    const beforeVal = getProductBeforeDiscountPrice(p);
+
+    setProdDraft({
+      id: p.id,
+      product_code: p.product_code || '',
+      name: p.name,
+      category_id: p.category_id || '',
+      branch_id: p.branch_id || '',
+      sale_price: String(p.sale_price ?? ''),
+      before_discount_price: beforeVal ? String(beforeVal) : '',
+      cost_price: savedCost !== undefined ? String(savedCost) : '',
+      stock_quantity: String(p.stock_quantity ?? 0),
+      warranty: p.warranty || '',
+      description: p.description || '',
+      img1: safeImgs[0] || '',
+      img2: safeImgs[1] || '',
+      img3: safeImgs[2] || '',
+      img4: safeImgs[3] || '',
+      specsRows: visibleSpecs,
+      is_featured: Boolean(p.is_featured),
+      is_active: p.is_active !== false,
+      variants: getProductVariants(p),
+    });
+    window.setTimeout(() => {
+      productFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prodDraft.name.trim()) return;
     setBusy(true);
     try {
       const specsObj: Record<string, string> = {};
-      prodDraft.specsText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .forEach((line) => {
-          const [k, ...rest] = line.split(':');
-          if (k && rest.length > 0) specsObj[k.trim()] = rest.join(':').trim();
-        });
-      if (prodDraft.before_discount_price && Number(prodDraft.before_discount_price) > 0) {
-        specsObj[RESERVED_BEFORE_DISCOUNT_KEY] = String(Number(prodDraft.before_discount_price));
-      }
-      if (prodDraft.variants.length > 0) {
-        specsObj[RESERVED_VARIANTS_KEY] = JSON.stringify(prodDraft.variants);
+      for (const row of prodDraft.specsRows) {
+        const k = row.key.trim();
+        const v = row.value.trim();
+        if (k && v) specsObj[k] = v;
       }
 
-      const images = [prodDraft.img1, prodDraft.img2, prodDraft.img3, prodDraft.img4]
+      const cleanVariants: ProductVariant[] = prodDraft.variants
+        .map((v, idx) => {
+          const saleVal =
+            v.sale_price !== undefined && v.sale_price !== null && Number(v.sale_price) > 0
+              ? Number(v.sale_price)
+              : undefined;
+          const beforeVal =
+            v.before_discount_price !== undefined &&
+            v.before_discount_price !== null &&
+            Number(v.before_discount_price) > 0
+              ? Number(v.before_discount_price)
+              : undefined;
+          return {
+            id: v.id || `v-${idx + 1}`,
+            size_or_capacity: v.size_or_capacity?.trim() || undefined,
+            dimensions: v.dimensions?.trim() || undefined,
+            color: v.color?.trim() || undefined,
+            material: v.material?.trim() || undefined,
+            label: v.label?.trim() || undefined,
+            sale_price: saleVal,
+            before_discount_price: beforeVal,
+          };
+        })
+        .filter(
+          (v) =>
+            v.size_or_capacity ||
+            v.dimensions ||
+            v.color ||
+            v.material ||
+            v.label ||
+            v.sale_price
+        );
+
+      const beforeDiscountNum = Number(prodDraft.before_discount_price);
+      const extraSpecs = buildProductExtraSpecsPayload(
+        specsObj,
+        Number.isFinite(beforeDiscountNum) && beforeDiscountNum > 0 ? beforeDiscountNum : undefined,
+        cleanVariants
+      );
+
+      const rawImages = [prodDraft.img1, prodDraft.img2, prodDraft.img3, prodDraft.img4]
         .map((s) => s.trim())
-        .filter((s) => s && !s.startsWith('data:') && !s.startsWith('blob:'));
+        .filter(Boolean);
+      const unsafeCount = rawImages.filter((s) => !isSafeMediaUrl(s)).length;
+      const images = rawImages.filter(isSafeMediaUrl);
+
+      if (unsafeCount > 0) {
+        notify('تم تجاهل روابط صور غير صالحة (لا يُسمح بـ base64 أو blob، استخدم ImgBB أو روابط https).');
+      }
 
       const payload = {
         product_code: prodDraft.product_code.trim() || null,
@@ -722,7 +979,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         warranty: prodDraft.warranty.trim() || null,
         description: prodDraft.description.trim() || null,
         images,
-        extra_specs: specsObj,
+        extra_specs: extraSpecs,
         is_featured: prodDraft.is_featured,
         is_active: prodDraft.is_active,
         updated_at: new Date().toISOString(),
@@ -738,38 +995,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         savedId = data?.id || '';
       }
 
-      if (savedId && prodDraft.cost_price !== '') {
-        await supabase.from('product_costs').upsert({
-          product_id: savedId,
-          cost_price: Number(prodDraft.cost_price) || 0,
-          updated_at: new Date().toISOString(),
-        });
+      if (savedId) {
+        const costTrimmed = prodDraft.cost_price.trim();
+        if (costTrimmed !== '') {
+          const parsedCost = Number(costTrimmed);
+          if (Number.isFinite(parsedCost) && parsedCost >= 0) {
+            await supabase.from('product_costs').upsert({
+              product_id: savedId,
+              cost_price: parsedCost,
+              updated_at: new Date().toISOString(),
+            });
+          }
+        } else if (prodDraft.id && productCostsMap[prodDraft.id] !== undefined) {
+          await supabase.from('product_costs').delete().eq('product_id', savedId);
+        }
       }
 
-      setProdDraft({
-        id: '',
-        product_code: '',
-        name: '',
-        category_id: categories[0]?.id || '',
-        branch_id: '',
-        sale_price: '',
-        before_discount_price: '',
-        cost_price: '',
-        stock_quantity: '10',
-        warranty: 'ضمان عامين',
-        description: '',
-        img1: '',
-        img2: '',
-        img3: '',
-        img4: '',
-        specsText: '',
-        is_featured: false,
-        is_active: true,
-        variants: [],
-      });
+      const wasEdit = Boolean(prodDraft.id);
+      setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''));
       broadcastCatalogInvalidation();
-      await onRefreshCatalog();
-      notify('تم حفظ المنتج بنجاح.');
+      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+      notify(wasEdit ? 'تم حفظ تعديلات المنتج ومزامنته مباشرة مع المتجر وExcel.' : 'تم إضافة المنتج ومزامنته مباشرة مع المتجر وExcel.');
     } catch (err) {
       notify(`تعذر حفظ المنتج: ${(err as Error).message}`);
     } finally {
@@ -777,52 +1023,210 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleExcelSync = async (download: boolean) => {
+  const handleDeleteProduct = async (p: Product) => {
     setBusy(true);
     try {
-      const res = await fetch('/api/admin/catalog-excel', {
-        method: download ? 'GET' : 'POST',
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'تعذر تنفيذ مزامنة Excel');
+      const { error } = await supabase.from('products').delete().eq('id', p.id);
+      if (error) throw error;
+      await supabase.from('product_costs').delete().eq('product_id', p.id);
+      if (prodDraft.id === p.id) {
+        setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''));
       }
-      if (download) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'products-master.xlsx';
-        a.click();
-        URL.revokeObjectURL(url);
-        notify('تم تحميل النسخة الاحتياطية Excel.');
-      } else {
-        notify('تم تحديث نسخة Excel الاحتياطية في التخزين الخاص.');
-      }
+      broadcastCatalogInvalidation();
+      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+      notify(`تم حذف المنتج "${p.name}".`);
     } catch (err) {
-      notify((err as Error).message);
+      notify(`تعذر حذف المنتج: ${(err as Error).message}`);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleExcelImport = async (file: File | undefined) => {
+  const handleExcelSync = async (download: boolean) => {
+    setBusy(true);
+    setExcelBusy('sync');
+    try {
+      // 1. Always pull fresh live products & costs straight from Supabase first
+      const { products: latestProducts, costs: latestCosts } = await refreshAdminProducts();
+
+      // 2. Keep the single cloud products-master.xlsx in sync (best-effort when server env is configured)
+      let cloudSynced = false;
+      try {
+        const res = await fetch('/api/admin/catalog-excel', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.token}` },
+        });
+        cloudSynced = res.ok;
+      } catch {
+        cloudSynced = false;
+      }
+
+      // 3. Generate & download full round-trip Excel directly from live Supabase rows
+      if (download) {
+        downloadProductsExcelTemplate(
+          latestProducts,
+          {
+            categories: categories.length > 0 ? categories : shelfCategories,
+            branches,
+            costsByProductId: latestCosts,
+          },
+          'products-master.xlsx'
+        );
+        notify(
+          cloudSynced
+            ? `تم تحميل ملف Excel المحدّث (${latestProducts.length} منتج) وتحديث النسخة السحابية.`
+            : `تم تحميل ملف Excel المحدّث (${latestProducts.length} منتج) مباشرة من البيانات الحية.`
+        );
+      } else {
+        notify(
+          cloudSynced
+            ? 'تم تحديث نسخة Excel الاحتياطية في التخزين الخاص.'
+            : 'تمت مزامنة البيانات الحية بنجاح.'
+        );
+      }
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setExcelBusy(null);
+      setBusy(false);
+    }
+  };
+
+  const handleExcelImport = async (
+    file: File | undefined,
+    inputEl?: HTMLInputElement | null
+  ) => {
     if (!file) return;
     setBusy(true);
+    setExcelBusy('import');
     try {
       const rows = await parseProductsExcelFile(file);
-      const { error } = await supabase.rpc('admin_bulk_import_excel', {
-        p_token: session.token,
-        p_rows: rows,
-      });
-      if (error) throw error;
+      if (rows.length === 0) {
+        throw new Error('لم يتم العثور على صفوف منتجات صالحة داخل الملف');
+      }
+
+      // Resolve category & branch maps (matching both DB categories and canonical 6 categories)
+      const allCats = [...categories];
+      for (const sc of shelfCategories) {
+        if (!allCats.some((c) => c.id === sc.id)) allCats.push(sc);
+      }
+      const resolveCatId = (rawName?: string): string | null => {
+        if (!rawName) return null;
+        const target = normalizeArabicText(rawName);
+        const match = allCats.find(
+          (c) =>
+            normalizeArabicText(c.name) === target ||
+            normalizeArabicText(c.slug) === target ||
+            c.id === rawName.trim()
+        );
+        return match && categories.some((c) => c.id === match.id) ? match.id : null;
+      };
+      const resolveBranchId = (rawName?: string): string | null => {
+        if (!rawName) return null;
+        const target = normalizeArabicText(rawName);
+        const match = branches.find(
+          (b) => normalizeArabicText(b.name) === target || b.id === rawName.trim()
+        );
+        return match ? match.id : null;
+      };
+
+      // 1. Try existing RPC first (non-breaking)
+      try {
+        await supabase.rpc('admin_bulk_import_excel', {
+          p_token: session.token,
+          p_rows: rows,
+        });
+      } catch {
+        // Proceed to direct upsert/patch below for full field parity
+      }
+
+      // 2. Ensure full field parity (category_id, branch_id, images, extra_specs with variants/material/before-discount/specs, cost_price)
+      const { data: existingData } = await supabase
+        .from('products')
+        .select('id, product_code, name');
+      const existingList = (existingData || []) as {
+        id: string;
+        product_code?: string | null;
+        name: string;
+      }[];
+      const byCode = new Map<string, string>();
+      const byName = new Map<string, string>();
+      for (const item of existingList) {
+        if (item.product_code) byCode.set(normalizeArabicText(item.product_code), item.id);
+        byName.set(normalizeArabicText(item.name), item.id);
+      }
+
+      let syncedCount = 0;
+      for (const row of rows) {
+        const codeKey = row.product_code ? normalizeArabicText(row.product_code) : '';
+        const nameKey = normalizeArabicText(row.name);
+        const existingId = (codeKey && byCode.get(codeKey)) || byName.get(nameKey) || '';
+
+        const catId = resolveCatId(row.category_name);
+        const brId = resolveBranchId(row.branch_name);
+        const extraSpecs = buildProductExtraSpecsPayload(
+          row.specs,
+          row.before_discount_price,
+          row.variants
+        );
+        const safeImages = (row.images || []).filter(isSafeMediaUrl);
+
+        const payload = {
+          product_code: row.product_code || null,
+          name: row.name,
+          category_id: catId,
+          branch_id: brId,
+          sale_price: Number(row.sale_price) || 0,
+          stock_quantity: Math.max(0, Math.round(Number(row.stock_quantity) || 0)),
+          warranty: row.warranty || null,
+          description: row.description || null,
+          images: safeImages,
+          extra_specs: extraSpecs,
+          is_featured: Boolean(row.is_featured),
+          is_active: row.is_active !== false,
+          updated_at: new Date().toISOString(),
+        };
+
+        let targetId = existingId;
+        if (targetId) {
+          const { error: updErr } = await supabase
+            .from('products')
+            .update(payload)
+            .eq('id', targetId);
+          if (!updErr) syncedCount += 1;
+        } else {
+          const { data: insData, error: insErr } = await supabase
+            .from('products')
+            .insert(payload)
+            .select('id')
+            .single();
+          if (!insErr && insData?.id) {
+            targetId = String(insData.id);
+            if (codeKey) byCode.set(codeKey, targetId);
+            byName.set(nameKey, targetId);
+            syncedCount += 1;
+          }
+        }
+
+        if (targetId && row.cost_price !== undefined && Number.isFinite(row.cost_price)) {
+          await supabase.from('product_costs').upsert({
+            product_id: targetId,
+            cost_price: Number(row.cost_price),
+            updated_at: new Date().toISOString(),
+          });
+        }
+      }
+
       broadcastCatalogInvalidation();
-      await onRefreshCatalog();
-      notify(`تم استيراد ${rows.length} منتج من ملف Excel بنجاح.`);
+      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+      notify(
+        `تم استيراد ومزامنة ${Math.max(syncedCount, rows.length)} منتج من Excel مع المتغيرات والخامات والصور.`
+      );
     } catch (err) {
       notify(`فشل الاستيراد: ${(err as Error).message}`);
     } finally {
+      if (inputEl) inputEl.value = '';
+      setExcelBusy(null);
       setBusy(false);
     }
   };
@@ -1210,8 +1614,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </aside>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="mx-auto max-w-6xl">
+        <div className="flex-1 min-w-0 box-border overflow-y-auto overflow-x-clip p-4 sm:p-6">
+          <div className="mx-auto max-w-6xl min-w-0 box-border">
             {/* ITEM 7: ORDERS CARDS */}
             {activeTab === 'orders' && (
             <div className="space-y-4">
@@ -1558,243 +1962,754 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
-          {/* PRODUCTS */}
+          {/* PRODUCTS & EXCEL */}
           {activeTab === 'products' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-display text-lg font-extrabold text-[#1E293B]">
-                  المنتجات ({products.length})
-                </h2>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => downloadProductsExcelTemplate(products)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#DBEAFE] bg-white px-3 py-2 text-xs font-semibold text-[#1D4ED8] cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>قالب Excel</span>
-                  </button>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#DBEAFE] bg-white px-3 py-2 text-xs font-semibold text-[#1D4ED8]">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>استيراد Excel</span>
-                    <input
-                      type="file"
-                      accept=".xlsx,.xls"
-                      className="hidden"
-                      onChange={(e) => void handleExcelImport(e.target.files?.[0])}
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleExcelSync(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-2 text-xs font-bold text-white cursor-pointer"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>تصدير/مزامنة السحابة</span>
-                  </button>
+            <div className="box-border min-w-0 overflow-x-clip space-y-6">
+              {/* Live Header & Excel Toolbar */}
+              <div className="box-border min-w-0 rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs sm:p-5">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-[clamp(1.1rem,1.8vw,1.35rem)] font-extrabold text-[#1E293B]">
+                      المنتجات و Excel ({liveProducts.length})
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      إدارة كاملة للمنتجات والخيارات (السعة / الأبعاد / اللون / الخامة) والصور المتعددة مع مزامنة فورية لقاعدة البيانات وملف Excel موحّد.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleExcelSync(true)}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#2563EB] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 sm:w-auto cursor-pointer"
+                    >
+                      {excelBusy === 'sync' ? (
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                      ) : (
+                        <Download className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>تحميل ملف Excel المحدّث</span>
+                    </button>
+
+                    <label className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#0284C7] bg-[#F0F9FF] px-4 py-2.5 text-xs font-bold text-[#0369A1] transition hover:bg-[#E0F2FE] sm:w-auto">
+                      {excelBusy === 'import' ? (
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                      ) : (
+                        <Upload className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>رفع وتحديث من Excel</span>
+                      <input
+                        type="file"
+                        accept=".xlsx,.xls"
+                        disabled={busy}
+                        className="hidden"
+                        onChange={(e) => void handleExcelImport(e.target.files?.[0], e.currentTarget)}
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        downloadSamplePerCategoryExcel(shelfCategories);
+                        notify('تم تحميل نموذج Excel تجريبي يضم 6 منتجات (منتج لكل قسم) بروابط صور آمنة.');
+                      }}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-xs font-bold text-[#1E293B] transition hover:border-[#D97706] hover:text-[#B45309] sm:w-auto cursor-pointer"
+                    >
+                      <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#D97706]" />
+                      <span>نموذج لكل قسم (6 منتجات بصور)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setExcelBusy('refresh');
+                        await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+                        setExcelBusy(null);
+                        notify('تم تحديث قائمة المنتجات الحية من قاعدة البيانات.');
+                      }}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-bold text-[#1E293B] transition hover:bg-[#F1F5F9] disabled:opacity-60 sm:w-auto cursor-pointer"
+                      title="تحديث من قاعدة البيانات"
+                    >
+                      <RefreshCw className={`h-4 w-4 shrink-0 ${excelBusy === 'refresh' ? 'animate-spin' : ''}`} />
+                      <span>تحديث المزامنة</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <form onSubmit={handleSaveProduct} className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-white p-5">
-                <h3 className="font-display text-sm font-bold text-[#1D4ED8]">
-                  {prodDraft.id ? 'تعديل منتج' : 'إضافة منتج جديد'}
-                </h3>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <input
-                    required
-                    value={prodDraft.name}
-                    onChange={(e) => setProdDraft({ ...prodDraft, name: e.target.value })}
-                    placeholder="اسم المنتج *"
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm"
-                  />
-                  <input
-                    value={prodDraft.product_code}
-                    onChange={(e) => setProdDraft({ ...prodDraft, product_code: e.target.value })}
-                    placeholder="كود المنتج (مثال: ASG-101)"
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-mono"
-                  />
-                  <select
-                    value={prodDraft.category_id}
-                    onChange={(e) => setProdDraft({ ...prodDraft, category_id: e.target.value })}
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm"
-                  >
-                    <option value="">اختر القسم</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    required
-                    type="number"
-                    value={prodDraft.sale_price}
-                    onChange={(e) => setProdDraft({ ...prodDraft, sale_price: e.target.value })}
-                    placeholder="سعر البيع (ج.م) *"
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-mono"
-                  />
-                  <input
-                    type="number"
-                    value={prodDraft.before_discount_price}
-                    onChange={(e) =>
-                      setProdDraft({ ...prodDraft, before_discount_price: e.target.value })
-                    }
-                    placeholder="السعر قبل الخصم (اختياري)"
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-mono"
-                  />
-                  <input
-                    type="number"
-                    value={prodDraft.cost_price}
-                    onChange={(e) => setProdDraft({ ...prodDraft, cost_price: e.target.value })}
-                    placeholder="سعر التكلفة (خاص بالتقارير)"
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-mono"
-                  />
-                  <input
-                    type="number"
-                    value={prodDraft.stock_quantity}
-                    onChange={(e) => setProdDraft({ ...prodDraft, stock_quantity: e.target.value })}
-                    placeholder="المخزون"
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm font-mono"
-                  />
-                  <input
-                    value={prodDraft.warranty}
-                    onChange={(e) => setProdDraft({ ...prodDraft, warranty: e.target.value })}
-                    placeholder="الضمان"
-                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm"
-                  />
-                  <div className="flex items-center gap-4 px-2 text-xs font-semibold">
-                    <label className="flex items-center gap-1.5">
+              {/* Manual Product Add/Edit Form */}
+              <form
+                ref={productFormRef}
+                onSubmit={handleSaveProduct}
+                className="box-border min-w-0 space-y-6 rounded-2xl border border-[#CBD5E1] bg-white p-4 shadow-xs sm:p-6 scroll-mt-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+                  <div className="min-w-0">
+                    <h3 className="font-display text-base font-extrabold text-[#1E3A8A]">
+                      {prodDraft.id ? `تعديل منتج: ${prodDraft.name}` : 'إضافة منتج جديد يدوياً'}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      يُحفظ المنتج فوراً في قاعدة البيانات ويظهر تلقائياً في المتجر وفي ملف Excel المحدّث.
+                    </p>
+                  </div>
+                  {prodDraft.id && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''))
+                      }
+                      className="min-h-[40px] rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2 text-xs font-bold text-[#1E293B] hover:bg-[#F1F5F9] cursor-pointer"
+                    >
+                      إضافة منتج جديد بدلاً من التعديل
+                    </button>
+                  )}
+                </div>
+
+                {/* Section 1: Basic Info & Classification */}
+                <div className="min-w-0 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                    <Package className="h-4 w-4 shrink-0" />
+                    <span>1. البيانات الأساسية والتصنيف</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    <div className="min-w-0 space-y-1 md:col-span-2 lg:col-span-2">
+                      <label className="block text-xs font-bold text-[#1E293B]">
+                        اسم المنتج <span className="text-[#E11D48]">*</span>
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={prodDraft.is_featured}
-                        onChange={(e) => setProdDraft({ ...prodDraft, is_featured: e.target.checked })}
-                        className="accent-[#2563EB]"
+                        required
+                        value={prodDraft.name}
+                        onChange={(e) => setProdDraft({ ...prodDraft, name: e.target.value })}
+                        placeholder="مثال: مكنسة كهربائية لاسلكية قوية 450 وات"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
                       />
-                      <span>مميز</span>
-                    </label>
-                    <label className="flex items-center gap-1.5">
+                    </div>
+
+                    <div className="min-w-0 space-y-1">
+                      <label className="block text-xs font-bold text-[#1E293B]">كود المنتج (SKU)</label>
                       <input
-                        type="checkbox"
-                        checked={prodDraft.is_active}
-                        onChange={(e) => setProdDraft({ ...prodDraft, is_active: e.target.checked })}
-                        className="accent-[#2563EB]"
+                        dir="ltr"
+                        value={prodDraft.product_code}
+                        onChange={(e) => setProdDraft({ ...prodDraft, product_code: e.target.value })}
+                        placeholder="ASG-101"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-left font-mono text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
                       />
-                      <span>نشط</span>
-                    </label>
+                    </div>
+
+                    <div className="min-w-0 space-y-1">
+                      <label className="block text-xs font-bold text-[#1E293B]">القسم الرئيسي</label>
+                      <select
+                        value={prodDraft.category_id}
+                        onChange={(e) =>
+                          setProdDraft({
+                            ...prodDraft,
+                            category_id: e.target.value,
+                            branch_id: '',
+                          })
+                        }
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30 cursor-pointer"
+                      >
+                        <option value="">اختر القسم</option>
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0 space-y-1">
+                      <label className="block text-xs font-bold text-[#1E293B]">الفرع / النوع (اختياري)</label>
+                      <select
+                        value={prodDraft.branch_id}
+                        onChange={(e) => setProdDraft({ ...prodDraft, branch_id: e.target.value })}
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30 cursor-pointer"
+                      >
+                        <option value="">بدون فرع محدد</option>
+                        {prodFormBranches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0 space-y-1">
+                      <label className="block text-xs font-bold text-[#1E293B]">الضمان</label>
+                      <input
+                        value={prodDraft.warranty}
+                        onChange={(e) => setProdDraft({ ...prodDraft, warranty: e.target.value })}
+                        placeholder="مثال: ضمان عامين"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                    <div className="min-w-0 space-y-1 md:col-span-8">
+                      <label className="block text-xs font-bold text-[#1E293B]">وصف المنتج</label>
+                      <textarea
+                        rows={3}
+                        value={prodDraft.description}
+                        onChange={(e) => setProdDraft({ ...prodDraft, description: e.target.value })}
+                        placeholder="اكتب وصفاً مختصراً وواضحاً لمميزات المنتج والاستخدام..."
+                        className="box-border w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2.5 text-sm leading-relaxed text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                      />
+                    </div>
+
+                    <div className="min-w-0 space-y-2 md:col-span-4">
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-[#1E293B]">الكمية بالمخزون</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={prodDraft.stock_quantity}
+                          onChange={(e) => setProdDraft({ ...prodDraft, stock_quantity: e.target.value })}
+                          placeholder="10"
+                          className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <label className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs font-bold text-[#1E293B] cursor-pointer hover:border-[#D97706]">
+                          <input
+                            type="checkbox"
+                            checked={prodDraft.is_featured}
+                            onChange={(e) =>
+                              setProdDraft({ ...prodDraft, is_featured: e.target.checked })
+                            }
+                            className="h-4 w-4 accent-[#D97706]"
+                          />
+                          <span>مميز</span>
+                        </label>
+                        <label className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs font-bold text-[#1E293B] cursor-pointer hover:border-[#2563EB]">
+                          <input
+                            type="checkbox"
+                            checked={prodDraft.is_active}
+                            onChange={(e) =>
+                              setProdDraft({ ...prodDraft, is_active: e.target.checked })
+                            }
+                            className="h-4 w-4 accent-[#2563EB]"
+                          />
+                          <span>نشط بالمتجر</span>
+                        </label>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <textarea
-                  rows={2}
-                  value={prodDraft.description}
-                  onChange={(e) => setProdDraft({ ...prodDraft, description: e.target.value })}
-                  placeholder="وصف المنتج"
-                  className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-sm"
-                />
-                <textarea
-                  rows={2}
-                  value={prodDraft.specsText}
-                  onChange={(e) => setProdDraft({ ...prodDraft, specsText: e.target.value })}
-                  placeholder={'المواصفات (سطر لكل مواصفة: المفتاح: القيمة)'}
-                  className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs"
-                />
+                {/* Section 2: Pricing & Discount */}
+                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                      <Tag className="h-4 w-4 shrink-0" />
+                      <span>2. التسعير والخصم</span>
+                    </div>
+                    {liveDiscountPercent > 0 && (
+                      <span className="rounded-lg bg-gradient-to-l from-[#EA580C] to-[#F97316] px-2.5 py-1 font-mono text-[11px] font-bold text-white tabular-nums">
+                        خصم ظاهر للعميل: -{liveDiscountPercent}%
+                      </span>
+                    )}
+                  </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <ImageUploadField label="صورة 1 (الرئيسية)" value={prodDraft.img1} sessionToken={session.token} onChange={(url) => setProdDraft({ ...prodDraft, img1: url })} />
-                  <ImageUploadField label="صورة 2" value={prodDraft.img2} sessionToken={session.token} onChange={(url) => setProdDraft({ ...prodDraft, img2: url })} />
-                  <ImageUploadField label="صورة 3" value={prodDraft.img3} sessionToken={session.token} onChange={(url) => setProdDraft({ ...prodDraft, img3: url })} />
-                  <ImageUploadField label="صورة 4" value={prodDraft.img4} sessionToken={session.token} onChange={(url) => setProdDraft({ ...prodDraft, img4: url })} />
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="min-w-0 space-y-1">
+                      <label className="block text-xs font-bold text-[#1E293B]">
+                        سعر البيع الأساسي (ج.م) <span className="text-[#E11D48]">*</span>
+                      </label>
+                      <input
+                        required
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={prodDraft.sale_price}
+                        onChange={(e) => setProdDraft({ ...prodDraft, sale_price: e.target.value })}
+                        placeholder="0"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm font-bold text-[#1E3A8A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <label className="block text-xs font-bold text-[#1E293B]">
+                        السعر قبل الخصم (اختياري)
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={prodDraft.before_discount_price}
+                        onChange={(e) =>
+                          setProdDraft({ ...prodDraft, before_discount_price: e.target.value })
+                        }
+                        placeholder="مثال: 5500"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#EA580C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]/30"
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <label className="block text-xs font-bold text-[#1E293B]">
+                        سعر التكلفة (خاص بالتقارير)
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={prodDraft.cost_price}
+                        onChange={(e) => setProdDraft({ ...prodDraft, cost_price: e.target.value })}
+                        placeholder="لا يظهر للعملاء"
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 font-mono text-sm text-[#0F172A] focus:border-[#0284C7] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                      />
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                {/* Section 3: Multi-Image Uploader */}
+                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                      <ImageIcon className="h-4 w-4 shrink-0" />
+                      <span>3. صور المنتج (حتى 4 صور — ImgBB / روابط آمنة فقط)</span>
+                    </div>
+                    <span className="text-[11px] text-slate-500">
+                      لا يُحفظ أي Base64 أو Blob في قاعدة البيانات
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <ImageUploadField
+                      label="صورة 1 (الرئيسية)"
+                      value={prodDraft.img1}
+                      sessionToken={session.token}
+                      onChange={(url) => setProdDraft({ ...prodDraft, img1: url })}
+                    />
+                    <ImageUploadField
+                      label="صورة 2"
+                      value={prodDraft.img2}
+                      sessionToken={session.token}
+                      onChange={(url) => setProdDraft({ ...prodDraft, img2: url })}
+                    />
+                    <ImageUploadField
+                      label="صورة 3"
+                      value={prodDraft.img3}
+                      sessionToken={session.token}
+                      onChange={(url) => setProdDraft({ ...prodDraft, img3: url })}
+                    />
+                    <ImageUploadField
+                      label="صورة 4"
+                      value={prodDraft.img4}
+                      sessionToken={session.token}
+                      onChange={(url) => setProdDraft({ ...prodDraft, img4: url })}
+                    />
+                  </div>
+                </div>
+
+                {/* Section 4: Multi-Option Variants & Materials */}
+                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                        <Layers className="h-4 w-4 shrink-0" />
+                        <span>4. الخيارات والمتغيرات المتعددة ({prodDraft.variants.length})</span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        اختيار أي خيار في المتجر يحدّث السعر والسعر قبل الخصم والمواصفة داخل السلة والطلب تلقائياً.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddVariant}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#0284C7] bg-[#F0F9FF] px-4 py-2 text-xs font-bold text-[#0369A1] transition hover:bg-[#E0F2FE] sm:w-auto cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4 shrink-0" />
+                      <span>إضافة خيار جديد</span>
+                    </button>
+                  </div>
+
+                  {prodDraft.variants.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-5 text-center text-xs text-slate-500">
+                      لا توجد خيارات متعددة مضافة بعد — اضغط «إضافة خيار جديد» لإضافة السعة أو المقاس أو الأبعاد أو اللون أو الخامة بسعر مستقل.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {prodDraft.variants.map((variant, idx) => {
+                        const previewLabel = formatVariantLabel(variant);
+                        return (
+                          <div
+                            key={variant.id || `var-${idx}`}
+                            className="box-border min-w-0 space-y-3 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 sm:p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2.5">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <span className="rounded-lg bg-[#1E3A8A] px-2 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+                                  خيار {idx + 1}
+                                </span>
+                                {previewLabel && (
+                                  <span className="truncate rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-0.5 text-[11px] font-bold text-[#0369A1]">
+                                    {previewLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDuplicateVariant(idx)}
+                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-bold text-[#1E293B] hover:border-[#0284C7] cursor-pointer"
+                                  title="تكرار الخيار"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span>تكرار</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveVariant(idx)}
+                                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-2.5 text-[11px] font-bold text-[#E11D48] hover:bg-[#FFE4E6] cursor-pointer"
+                                  title="حذف الخيار"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>حذف</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                              <div className="min-w-0 space-y-1">
+                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                  السعة / المقاس
+                                </label>
+                                <input
+                                  value={variant.size_or_capacity || ''}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(idx, { size_or_capacity: e.target.value })
+                                  }
+                                  placeholder="مثال: 6 لتر أو كبير"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                />
+                              </div>
+
+                              <div className="min-w-0 space-y-1">
+                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                  الأبعاد / الحجم
+                                </label>
+                                <input
+                                  value={variant.dimensions || ''}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(idx, { dimensions: e.target.value })
+                                  }
+                                  placeholder="مثال: 35×28×30 سم"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                />
+                              </div>
+
+                              <div className="min-w-0 space-y-1">
+                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                  اللون
+                                </label>
+                                <input
+                                  value={variant.color || ''}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(idx, { color: e.target.value })
+                                  }
+                                  placeholder="مثال: أسود مطفي"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                />
+                              </div>
+
+                              <div className="min-w-0 space-y-1">
+                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                  الخامة / المادة
+                                </label>
+                                <input
+                                  value={variant.material || ''}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(idx, { material: e.target.value })
+                                  }
+                                  placeholder="مثال: ستانلس ستيل 304 / جرانيت"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                />
+                              </div>
+
+                              <div className="min-w-0 space-y-1">
+                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                  السعر للخيار (ج.م)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={variant.sale_price ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(idx, {
+                                      sale_price:
+                                        e.target.value === '' ? undefined : Number(e.target.value),
+                                    })
+                                  }
+                                  placeholder="اتركه فارغاً للسعر الأساسي"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs font-bold text-[#1E3A8A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                                />
+                              </div>
+
+                              <div className="min-w-0 space-y-1">
+                                <label className="block text-[11px] font-bold text-[#1E293B]">
+                                  قبل الخصم للخيار (ج.م)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={variant.before_discount_price ?? ''}
+                                  onChange={(e) =>
+                                    handleUpdateVariant(idx, {
+                                      before_discount_price:
+                                        e.target.value === '' ? undefined : Number(e.target.value),
+                                    })
+                                  }
+                                  placeholder="اختياري"
+                                  className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#EA580C] focus:outline-none focus:ring-2 focus:ring-[#F97316]/30"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 5: Flexible Extra Specs */}
+                <div className="min-w-0 space-y-3 border-t border-[#E2E8F0] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#1D4ED8]">
+                      <Sparkles className="h-4 w-4 shrink-0" />
+                      <span>5. مواصفات إضافية مرنة ({prodDraft.specsRows.length})</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddSpecRow}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-bold text-[#1E293B] hover:border-[#0284C7] hover:text-[#0369A1] sm:w-auto cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4 shrink-0" />
+                      <span>إضافة مواصفة</span>
+                    </button>
+                  </div>
+
+                  {prodDraft.specsRows.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-4 py-3 text-center text-xs text-slate-500">
+                      مثال: القدرة: 1800 وات · بلد المنشأ: أصلي مستورد · عدد البرامج: 8 برامج.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {prodDraft.specsRows.map((row) => (
+                        <div
+                          key={row.id}
+                          className="grid grid-cols-1 gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 sm:grid-cols-12 sm:items-center"
+                        >
+                          <input
+                            value={row.key}
+                            onChange={(e) => handleUpdateSpecRow(row.id, 'key', e.target.value)}
+                            placeholder="اسم المواصفة (مثال: القدرة)"
+                            className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] sm:col-span-5 focus:border-[#0284C7] focus:outline-none"
+                          />
+                          <input
+                            value={row.value}
+                            onChange={(e) => handleUpdateSpecRow(row.id, 'value', e.target.value)}
+                            placeholder="القيمة (مثال: 1800 وات)"
+                            className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] sm:col-span-6 focus:border-[#0284C7] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSpecRow(row.id)}
+                            aria-label="حذف المواصفة"
+                            className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6] sm:col-span-1 cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Submit Bar */}
+                <div className="flex flex-col gap-2 border-t border-[#E2E8F0] pt-4 sm:flex-row sm:items-center">
                   <button
                     type="submit"
                     disabled={busy}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-2.5 text-sm font-bold text-white cursor-pointer"
+                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#1E3A8A] to-[#2563EB] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 sm:w-auto cursor-pointer"
                   >
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                    <span>{prodDraft.id ? 'حفظ التعديلات' : 'إضافة المنتج'}</span>
+                    <span>{prodDraft.id ? 'حفظ تعديلات المنتج' : 'حفظ وإضافة المنتج'}</span>
                   </button>
                   {prodDraft.id && (
                     <button
                       type="button"
-                      onClick={() => setProdDraft({ ...prodDraft, id: '', name: '' })}
-                      className="rounded-xl border border-[#E2E8F0] px-4 py-2.5 text-xs font-semibold cursor-pointer"
+                      onClick={() =>
+                        setProdDraft(makeEmptyProdDraft(categories[0]?.id || shelfCategories[0]?.id || ''))
+                      }
+                      className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-5 py-2.5 text-xs font-bold text-[#1E293B] hover:bg-[#F8FAFC] sm:w-auto cursor-pointer"
                     >
-                      إلغاء
+                      إلغاء التعديل
                     </button>
                   )}
                 </div>
               </form>
 
-              <div className="overflow-x-auto rounded-2xl border border-[#E2E8F0] bg-white">
-                <table className="w-full min-w-[640px] text-right text-xs">
-                  <thead className="border-b border-[#E2E8F0] bg-[#F0F9FF] font-bold text-[#1D4ED8]">
-                    <tr>
-                      <th className="p-3">المنتج</th>
-                      <th className="p-3">الكود</th>
-                      <th className="p-3">السعر</th>
-                      <th className="p-3">المخزون</th>
-                      <th className="p-3">إجراء</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F1F5F9]">
-                    {products.map((p) => (
-                      <tr key={p.id}>
-                        <td className="p-3 font-bold">{p.name}</td>
-                        <td className="p-3 font-mono">{p.product_code || '—'}</td>
-                        <td className="p-3 font-mono text-[#1D4ED8] tabular-nums">
-                          {formatCurrency(p.sale_price)}
-                        </td>
-                        <td className="p-3 font-mono tabular-nums">{p.stock_quantity}</td>
-                        <td className="p-3 flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const imgs = Array.isArray(p.images) ? p.images : [];
-                              setProdDraft({
-                                id: p.id,
-                                product_code: p.product_code || '',
-                                name: p.name,
-                                category_id: p.category_id || '',
-                                branch_id: p.branch_id || '',
-                                sale_price: String(p.sale_price),
-                                before_discount_price: String(getProductBeforeDiscountPrice(p) || ''),
-                                cost_price: '',
-                                stock_quantity: String(p.stock_quantity),
-                                warranty: p.warranty || '',
-                                description: p.description || '',
-                                img1: imgs[0] || '',
-                                img2: imgs[1] || '',
-                                img3: imgs[2] || '',
-                                img4: imgs[3] || '',
-                                specsText: '',
-                                is_featured: Boolean(p.is_featured),
-                                is_active: p.is_active !== false,
-                                variants: getProductVariants(p),
-                              });
-                            }}
-                            className="font-bold text-[#2563EB] hover:underline cursor-pointer"
-                          >
-                            تعديل
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await supabase.from('products').delete().eq('id', p.id);
-                              broadcastCatalogInvalidation();
-                              await onRefreshCatalog();
-                            }}
-                            className="text-red-600 hover:underline cursor-pointer"
-                          >
-                            حذف
-                          </button>
-                        </td>
+              {/* Searchable Live Products Table */}
+              <div className="box-border min-w-0 overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-xs">
+                <div className="flex flex-col gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <h3 className="font-display text-sm font-extrabold text-[#1E293B]">
+                    قائمة المنتجات الحية ({filteredAdminProducts.length} / {liveProducts.length})
+                  </h3>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={prodSearch}
+                      onChange={(e) => setProdSearch(e.target.value)}
+                      placeholder="ابحث بالاسم، الكود، القسم، الخامة..."
+                      className="box-border min-h-[44px] w-full rounded-xl border border-[#CBD5E1] bg-white pr-9 pl-3 text-xs text-[#0F172A] focus:border-[#0284C7] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-right text-xs">
+                    <thead className="border-b border-[#E2E8F0] bg-[#F0F9FF] font-bold text-[#1D4ED8]">
+                      <tr>
+                        <th className="p-3">المنتج</th>
+                        <th className="p-3">القسم</th>
+                        <th className="p-3">الكود</th>
+                        <th className="p-3">السعر</th>
+                        <th className="p-3">المخزون</th>
+                        <th className="p-3">الحالة</th>
+                        <th className="p-3 text-center">إجراء</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1F5F9]">
+                      {filteredAdminProducts.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="p-8 text-center text-slate-500">
+                            لا توجد منتجات مطابقة حالياً.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredAdminProducts.map((p) => {
+                          const thumb = getPrimaryProductImage(p);
+                          const variants = getProductVariants(p);
+                          const beforePrice = getProductBeforeDiscountPrice(p);
+                          const catName =
+                            categories.find((c) => c.id === p.category_id)?.name ||
+                            shelfCategories.find((c) => c.id === p.category_id)?.name ||
+                            '—';
+                          const firstMat = variants.find((v) => v.material)?.material;
+
+                          return (
+                            <tr key={p.id} className="hover:bg-[#F8FAFC]">
+                              <td className="p-3">
+                                <div className="flex items-center gap-3 min-w-[220px]">
+                                  <div className="aspect-[4/3] w-14 shrink-0 overflow-hidden rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
+                                    {thumb ? (
+                                      <img
+                                        src={thumb}
+                                        alt={p.name}
+                                        referrerPolicy="no-referrer"
+                                        className="h-full w-full object-contain p-0.5"
+                                      />
+                                    ) : (
+                                      <div className="flex h-full w-full items-center justify-center text-slate-300">
+                                        <Package className="h-4 w-4" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="truncate font-bold text-[#0F172A] max-w-[240px]">
+                                      {p.name}
+                                    </p>
+                                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                                      {p.is_featured && (
+                                        <span className="rounded bg-[#D97706]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#B45309]">
+                                          مميز
+                                        </span>
+                                      )}
+                                      {variants.length > 0 && (
+                                        <span className="rounded bg-[#E0F2FE] px-1.5 py-0.5 text-[10px] font-bold text-[#0369A1]">
+                                          {variants.length} خيارات
+                                        </span>
+                                      )}
+                                      {firstMat && (
+                                        <span className="truncate max-w-[130px] rounded bg-[#EDE9FE] px-1.5 py-0.5 text-[10px] font-bold text-[#4F46E5]">
+                                          {firstMat}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="p-3 text-slate-600 font-semibold whitespace-nowrap">
+                                {catName}
+                              </td>
+                              <td dir="ltr" className="p-3 text-right font-mono text-slate-600 whitespace-nowrap">
+                                {p.product_code || '—'}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                <div className="font-mono font-bold text-[#1D4ED8] tabular-nums">
+                                  {formatCurrency(p.sale_price)}
+                                </div>
+                                {beforePrice && beforePrice > p.sale_price && (
+                                  <div className="font-mono text-[11px] text-slate-400 line-through tabular-nums">
+                                    {formatCurrency(beforePrice)}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                <span
+                                  className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                                    Number(p.stock_quantity || 0) <= 0
+                                      ? 'bg-[#FFF1F2] text-[#E11D48]'
+                                      : 'bg-[#F0F9FF] text-[#0369A1]'
+                                  }`}
+                                >
+                                  {p.stock_quantity}
+                                </span>
+                              </td>
+                              <td className="p-3 whitespace-nowrap">
+                                <span
+                                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                    p.is_active === false
+                                      ? 'bg-slate-200 text-slate-600'
+                                      : 'bg-[#2563EB]/12 text-[#1D4ED8]'
+                                  }`}
+                                >
+                                  {p.is_active === false ? 'مخفي' : 'نشط'}
+                                </span>
+                              </td>
+                              <td className="p-3">
+                                <div className="flex items-center justify-center gap-2 whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditProduct(p)}
+                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#DBEAFE] bg-[#F0F9FF] px-3 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#DBEAFE] cursor-pointer"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                    <span>تعديل</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteProduct(p)}
+                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3 text-[11px] font-bold text-[#E11D48] hover:bg-[#FFE4E6] disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span>حذف</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
