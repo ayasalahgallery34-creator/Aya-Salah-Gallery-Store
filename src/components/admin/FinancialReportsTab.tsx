@@ -3,6 +3,13 @@ import { Printer, TrendingUp, Wallet, ShoppingBag, Truck } from 'lucide-react';
 import type { Expense, Order, StoreSettings } from '../../types';
 import { formatCurrency } from '../../lib/pricing';
 import { BRAND_NAME } from '../../lib/brand';
+import {
+  PRINT_PRESET_OPTIONS,
+  resolvePrintPageConfig,
+  triggerChromePrint,
+  type PrintOrientation,
+  type PrintPaperPreset,
+} from '../../lib/print';
 
 interface FinancialReportsTabProps {
   orders: Order[];
@@ -11,7 +18,6 @@ interface FinancialReportsTabProps {
 }
 
 type RangePreset = 'today' | 'month' | 'year' | 'custom';
-type PaperPreset = '57mm' | '80mm' | '110mm' | 'a5' | 'a4' | 'custom';
 
 export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
   orders,
@@ -22,8 +28,10 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
   const [range, setRange] = useState<RangePreset>('month');
   const [fromDate, setFromDate] = useState(todayStr.slice(0, 8) + '01');
   const [toDate, setToDate] = useState(todayStr);
-  const [paperPreset, setPaperPreset] = useState<PaperPreset>('a4');
+  const [paperPreset, setPaperPreset] = useState<PrintPaperPreset>('a4');
   const [customWidthMm, setCustomWidthMm] = useState(80);
+  const [customHeightMm, setCustomHeightMm] = useState(0);
+  const [orientation, setOrientation] = useState<PrintOrientation>('portrait');
   const [includeSizesSummary, setIncludeSizesSummary] = useState(true);
 
   const bounds = useMemo(() => {
@@ -90,18 +98,15 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
     };
   }, [orders, expenses, bounds]);
 
-  const paperWidthStyle =
-    paperPreset === '57mm'
-      ? '57mm'
-      : paperPreset === '80mm'
-      ? '80mm'
-      : paperPreset === '110mm'
-      ? '110mm'
-      : paperPreset === 'custom'
-      ? `${Math.max(57, Math.min(210, customWidthMm))}mm`
-      : paperPreset === 'a5'
-      ? '148mm'
-      : '210mm';
+  const pageConfig = useMemo(
+    () => resolvePrintPageConfig(paperPreset, customWidthMm, customHeightMm, orientation),
+    [paperPreset, customWidthMm, customHeightMm, orientation]
+  );
+
+  const canChooseOrientation =
+    paperPreset === 'a5' ||
+    paperPreset === 'a4' ||
+    (paperPreset === 'custom' && customHeightMm > 0);
 
   return (
     <div className="space-y-6">
@@ -147,27 +152,61 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           <select
+            aria-label="مقاس ورق الطباعة"
             value={paperPreset}
-            onChange={(e) => setPaperPreset(e.target.value as PaperPreset)}
+            onChange={(e) => setPaperPreset(e.target.value as PrintPaperPreset)}
             className="rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-2.5 py-1.5 text-xs font-semibold"
           >
-            <option value="57mm">إيصال حراري 57mm</option>
-            <option value="80mm">إيصال حراري 80mm</option>
-            <option value="110mm">إيصال حراري 110mm</option>
-            <option value="a5">ورق A5</option>
-            <option value="a4">ورق A4</option>
-            <option value="custom">عرض مخصص</option>
+            {PRINT_PRESET_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
+
           {paperPreset === 'custom' && (
-            <input
-              type="number"
-              min={57}
-              max={210}
-              value={customWidthMm}
-              onChange={(e) => setCustomWidthMm(Number(e.target.value) || 80)}
-              className="w-20 rounded-lg border border-[#E7DED8] px-2 py-1.5 text-xs font-mono"
-            />
+            <>
+              <label className="flex items-center gap-1 text-[11px] font-semibold text-[#5C474E]">
+                <span>العرض (mm)</span>
+                <input
+                  type="number"
+                  min={40}
+                  max={350}
+                  value={customWidthMm}
+                  onChange={(e) => setCustomWidthMm(Number(e.target.value) || 80)}
+                  className="w-16 rounded-lg border border-[#E7DED8] px-2 py-1.5 text-xs font-mono"
+                />
+              </label>
+              <label
+                className="flex items-center gap-1 text-[11px] font-semibold text-[#5C474E]"
+                title="0 = رول حراري متصل بارتفاع تلقائي"
+              >
+                <span>الطول (mm)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  value={customHeightMm}
+                  onChange={(e) => setCustomHeightMm(Math.max(0, Number(e.target.value) || 0))}
+                  placeholder="0"
+                  className="w-16 rounded-lg border border-[#E7DED8] px-2 py-1.5 text-xs font-mono"
+                />
+              </label>
+            </>
           )}
+
+          {canChooseOrientation && (
+            <select
+              aria-label="اتجاه الطباعة"
+              value={orientation}
+              onChange={(e) => setOrientation(e.target.value as PrintOrientation)}
+              className="rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-2.5 py-1.5 text-xs font-semibold"
+            >
+              <option value="portrait">طولي (Portrait)</option>
+              <option value="landscape">عرضي (Landscape)</option>
+            </select>
+          )}
+
           <label className="flex items-center gap-1.5 text-xs text-[#5C474E]">
             <input
               type="checkbox"
@@ -179,16 +218,27 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
           </label>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => triggerChromePrint(pageConfig)}
             className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer hover:brightness-110"
           >
             <Printer className="h-3.5 w-3.5" />
             <span>طباعة التقرير</span>
           </button>
         </div>
+
+        <p className="w-full text-[11px] text-[#5C474E]">
+          مقاس الطباعة الفعّال:{' '}
+          <strong className="font-mono text-[#4A1525]">
+            {pageConfig.widthMm}mm × {pageConfig.heightMm > 0 ? `${pageConfig.heightMm}mm` : 'تلقائي (رول حراري)'}
+          </strong>
+          {!pageConfig.isThermalRoll && (
+            <span> · {pageConfig.orientation === 'landscape' ? 'عرضي' : 'طولي'}</span>
+          )}
+          {paperPreset === 'custom' && ' · اترك الطول 0 للرول الحراري المتصل.'}
+        </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="no-print grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
           <div className="flex items-center justify-between text-xs text-[#5C474E]">
             <span>صافي المبيعات (دون الشحن)</span>
@@ -238,7 +288,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
 
       <div
         className="print-area mx-auto rounded-2xl border border-[#E7DED8] bg-white p-6 text-[#1F1216]"
-        style={{ maxWidth: paperWidthStyle }}
+        style={{ maxWidth: `${pageConfig.widthMm}mm` }}
       >
         <div className="border-b border-[#E7DED8] pb-3 text-center">
           <h3 className="font-display text-lg font-extrabold text-[#4A1525]">
@@ -248,27 +298,27 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
         </div>
 
         <dl className="mt-4 divide-y divide-[#F0E9E4] text-xs">
-          <div className="flex justify-between py-2">
+          <div className="print-break-avoid flex justify-between py-2">
             <dt>عدد الطلبات غير الملغاة</dt>
             <dd className="font-mono font-bold tabular-nums">{stats.ordersCount}</dd>
           </div>
-          <div className="flex justify-between py-2">
+          <div className="print-break-avoid flex justify-between py-2">
             <dt>إجمالي المبيعات (بدون شحن)</dt>
             <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.sales)}</dd>
           </div>
-          <div className="flex justify-between py-2">
+          <div className="print-break-avoid flex justify-between py-2">
             <dt>تكلفة البضاعة المباعة</dt>
             <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.costTotal)}</dd>
           </div>
-          <div className="flex justify-between py-2">
+          <div className="print-break-avoid flex justify-between py-2">
             <dt>المصروفات التشغيلية</dt>
             <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.expensesTotal)}</dd>
           </div>
-          <div className="flex justify-between py-2 text-sm font-extrabold text-[#4A1525]">
+          <div className="print-break-avoid flex justify-between py-2 text-sm font-extrabold text-[#4A1525]">
             <dt>صافي الربح</dt>
             <dd className="font-mono tabular-nums">{formatCurrency(stats.netProfit)}</dd>
           </div>
-          <div className="flex justify-between py-2 text-[#5C474E]">
+          <div className="print-break-avoid flex justify-between py-2 text-[#5C474E]">
             <dt>إجمالي الشحن (محصّل منفصل)</dt>
             <dd className="font-mono tabular-nums">{formatCurrency(stats.shipping)}</dd>
           </div>
@@ -279,7 +329,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
             <h4 className="mb-2 font-display text-xs font-bold">ملخص المقاسات والأصناف المباعة</h4>
             <ul className="space-y-1 text-[11px]">
               {stats.sizeEntries.map(([label, qty]) => (
-                <li key={label} className="flex justify-between">
+                <li key={label} className="print-break-avoid flex justify-between">
                   <span>{label}</span>
                   <span className="font-mono font-bold tabular-nums">×{qty}</span>
                 </li>

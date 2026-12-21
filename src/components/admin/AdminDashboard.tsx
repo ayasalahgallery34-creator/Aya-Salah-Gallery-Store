@@ -33,6 +33,7 @@ import {
   FileSpreadsheet,
   Pencil,
   Image as ImageIcon,
+  Printer,
 } from 'lucide-react';
 import type {
   ActivityLog,
@@ -58,6 +59,7 @@ import {
   extractPromoBannerConfig,
   getCategoryCardImageUrl,
   getPaymentMethodConfig,
+  isValidHttpsImageUrl,
   normalizeArabicText,
   normalizeStoreSettings,
   resolveStoreCategories,
@@ -81,6 +83,13 @@ import {
 import { ImageUploadField } from './ImageUploadField';
 import { FinancialReportsTab } from './FinancialReportsTab';
 import { uploadImageViaProxy } from '../../lib/imgbb';
+import {
+  PRINT_PRESET_OPTIONS,
+  resolvePrintPageConfig,
+  triggerChromePrint,
+  type PrintOrientation,
+  type PrintPaperPreset,
+} from '../../lib/print';
 
 interface AdminDashboardProps {
   session: AuthSession;
@@ -282,6 +291,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [adminLoadErrors, setAdminLoadErrors] = useState<string[]>([]);
+  const [printOrder, setPrintOrder] = useState<Order | null>(null);
+  const [orderPrintPreset, setOrderPrintPreset] = useState<PrintPaperPreset>('80mm');
+  const [orderPrintCustomW, setOrderPrintCustomW] = useState(80);
+  const [orderPrintCustomH, setOrderPrintCustomH] = useState(0);
+  const [orderPrintOrientation, setOrderPrintOrientation] = useState<PrintOrientation>('portrait');
 
   const buildSettingsForm = useCallback((src: StoreSettings) => {
     const banners = extractHeaderBanners(src);
@@ -1085,10 +1099,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       notify('لا يُسمح بحفظ صور base64 أو blob في قاعدة البيانات، استخدم رفع ImgBB فقط.');
       return;
     }
+    if (cleanUrl && !isValidHttpsImageUrl(cleanUrl)) {
+      notify('يجب أن يكون رابط الصورة رابط HTTPS صالحاً (مثال: https://i.ibb.co/...).');
+      return;
+    }
+
+    const dbCat = categories.find((c) => c.id === catId || c.slug === catId);
+    const currentSaved = (dbCat?.image_url || categoryImages[catId] || '').trim();
+    if (currentSaved === cleanUrl) {
+      return; // No-op guard: do not write to DB or bump store_pulse when unchanged
+    }
+
+    if (dbCat) {
+      const { error: catErr } = await supabase
+        .from('categories')
+        .update({ image_url: cleanUrl || null })
+        .eq('id', dbCat.id);
+      if (catErr) {
+        notify(formatDbError(catErr, 'تعذر حفظ صورة القسم في جدول categories'));
+        return;
+      }
+    }
+
     const nextMap = { ...categoryImages };
-    if (cleanUrl) nextMap[catId] = cleanUrl;
-    else delete nextMap[catId];
-    setCategoryImages(nextMap);
+    if (cleanUrl) {
+      nextMap[catId] = cleanUrl;
+      if (dbCat) nextMap[dbCat.id] = cleanUrl;
+    } else {
+      delete nextMap[catId];
+      if (dbCat) delete nextMap[dbCat.id];
+    }
 
     const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
     const { error } = await supabase
@@ -1103,9 +1143,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .eq('id', 1);
 
     if (error) {
-      notify(formatDbError(error, 'تعذر حفظ صورة القسم'));
+      notify(formatDbError(error, 'تعذر مزامنة صورة القسم مع إعدادات المتجر'));
       return;
     }
+
+    setCategoryImages(nextMap);
     await onRefreshCatalog();
     notify('تم تحديث صورة القسم بنجاح.');
   };
@@ -2436,34 +2478,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </tbody>
                           </table>
 
-                          {/* Totals */}
-                          <div className="mt-3 flex flex-wrap items-center justify-end gap-6 border-t border-[#E7DED8] pt-3 text-xs">
-                            <span className="text-[#5C474E]">
-                              المجموع الفرعي:{' '}
-                              <strong className="font-mono text-[#3B242B] tabular-nums">
-                                {formatCurrency(ord.subtotal)}
-                              </strong>
-                            </span>
-                            {Number(ord.discount_total || 0) > 0 && (
-                              <span className="font-semibold text-[#F97316]">
-                                الخصم:{' '}
-                                <strong className="font-mono tabular-nums">
-                                  -{formatCurrency(Number(ord.discount_total || 0))}
+                          {/* Totals & Print */}
+                          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[#E7DED8] pt-3 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => setPrintOrder(ord)}
+                              className="no-print inline-flex items-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs font-bold text-[#4A1525] cursor-pointer hover:border-[#D97706] hover:bg-white"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              <span>طباعة فاتورة</span>
+                            </button>
+                            <div className="flex flex-wrap items-center justify-end gap-6">
+                              <span className="text-[#5C474E]">
+                                المجموع الفرعي:{' '}
+                                <strong className="font-mono text-[#3B242B] tabular-nums">
+                                  {formatCurrency(ord.subtotal)}
                                 </strong>
                               </span>
-                            )}
-                            <span className="text-[#5C474E]">
-                              الشحن:{' '}
-                              <strong className="font-mono text-[#3B242B] tabular-nums">
-                                {ord.shipping_fee > 0 ? formatCurrency(ord.shipping_fee) : 'مجاني'}
-                              </strong>
-                            </span>
-                            <span className="text-sm font-extrabold text-[#6B1D34]">
-                              الإجمالي:{' '}
-                              <span className="font-mono tabular-nums">
-                                {formatCurrency(ord.total_amount)}
+                              {Number(ord.discount_total || 0) > 0 && (
+                                <span className="font-semibold text-[#F97316]">
+                                  الخصم:{' '}
+                                  <strong className="font-mono tabular-nums">
+                                    -{formatCurrency(Number(ord.discount_total || 0))}
+                                  </strong>
+                                </span>
+                              )}
+                              {!shippingStopped && (
+                                <span className="text-[#5C474E]">
+                                  الشحن:{' '}
+                                  <strong className="font-mono text-[#3B242B] tabular-nums">
+                                    {ord.shipping_fee > 0 ? formatCurrency(ord.shipping_fee) : 'مجاني'}
+                                  </strong>
+                                </span>
+                              )}
+                              <span className="text-sm font-extrabold text-[#6B1D34]">
+                                الإجمالي:{' '}
+                                <span className="font-mono tabular-nums">
+                                  {formatCurrency(
+                                    shippingStopped
+                                      ? Math.max(0, Number(ord.subtotal || 0))
+                                      : ord.total_amount
+                                  )}
+                                </span>
                               </span>
-                            </span>
+                            </div>
                           </div>
                         </div>
                       </article>
@@ -5183,6 +5241,284 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Printable Order Invoice Modal (Thermal 57/58/80/110mm, A5, A4, Custom mm) */}
+      {printOrder && (() => {
+        const pageConfig = resolvePrintPageConfig(
+          orderPrintPreset,
+          orderPrintCustomW,
+          orderPrintCustomH,
+          orderPrintOrientation
+        );
+        const canChooseOrientation =
+          orderPrintPreset === 'a5' ||
+          orderPrintPreset === 'a4' ||
+          (orderPrintPreset === 'custom' && orderPrintCustomH > 0);
+        const rawSubtotal = Math.max(0, Number(printOrder.subtotal || 0));
+        const discountTotal = Math.max(0, Number(printOrder.discount_total || 0));
+        const originalSubtotal = rawSubtotal + discountTotal;
+        const effectiveShipping = shippingStopped
+          ? 0
+          : Math.max(0, Number(printOrder.shipping_fee || 0));
+        const effectiveTotal = shippingStopped
+          ? rawSubtotal
+          : Math.max(0, Number(printOrder.total_amount ?? rawSubtotal + effectiveShipping));
+        const invoicePaymentLabel = getPaymentMethodLabel(
+          printOrder.payment_method,
+          printOrder.payment_channel,
+          settings
+        );
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="طباعة فاتورة الطلب"
+            className="fixed inset-0 z-[70] flex flex-col bg-[#1F1216]/60 backdrop-blur-[2px] p-3 sm:p-6 overflow-y-auto"
+          >
+            <div className="mx-auto w-full max-w-3xl rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] shadow-2xl overflow-hidden">
+              {/* Controls */}
+              <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-[#E7DED8] bg-white px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="مقاس ورق الفاتورة"
+                    value={orderPrintPreset}
+                    onChange={(e) => setOrderPrintPreset(e.target.value as PrintPaperPreset)}
+                    className="rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    {PRINT_PRESET_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {orderPrintPreset === 'custom' && (
+                    <>
+                      <label className="flex items-center gap-1 text-[11px] font-semibold text-[#5C474E]">
+                        <span>العرض (mm)</span>
+                        <input
+                          type="number"
+                          min={40}
+                          max={350}
+                          value={orderPrintCustomW}
+                          onChange={(e) => setOrderPrintCustomW(Number(e.target.value) || 80)}
+                          className="w-16 rounded-lg border border-[#E7DED8] px-2 py-1 text-xs font-mono"
+                        />
+                      </label>
+                      <label
+                        className="flex items-center gap-1 text-[11px] font-semibold text-[#5C474E]"
+                        title="0 = رول حراري متصل بارتفاع تلقائي"
+                      >
+                        <span>الطول (mm)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={500}
+                          value={orderPrintCustomH}
+                          onChange={(e) =>
+                            setOrderPrintCustomH(Math.max(0, Number(e.target.value) || 0))
+                          }
+                          className="w-16 rounded-lg border border-[#E7DED8] px-2 py-1 text-xs font-mono"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {canChooseOrientation && (
+                    <select
+                      aria-label="اتجاه طباعة الفاتورة"
+                      value={orderPrintOrientation}
+                      onChange={(e) =>
+                        setOrderPrintOrientation(e.target.value as PrintOrientation)
+                      }
+                      className="rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      <option value="portrait">طولي (Portrait)</option>
+                      <option value="landscape">عرضي (Landscape)</option>
+                    </select>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => triggerChromePrint(pageConfig, '#order-invoice-print-area')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2 text-xs font-bold text-white cursor-pointer hover:brightness-110"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>طباعة الفاتورة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintOrder(null)}
+                    aria-label="إغلاق نافذة الطباعة"
+                    className="rounded-xl border border-[#D6C7BE] bg-white p-2 text-[#5C474E] cursor-pointer hover:bg-[#FAF7F5]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <p className="w-full text-[11px] text-[#5C474E]">
+                  المقاس الفعّال:{' '}
+                  <strong className="font-mono text-[#4A1525]">
+                    {pageConfig.widthMm}mm ×{' '}
+                    {pageConfig.heightMm > 0 ? `${pageConfig.heightMm}mm` : 'تلقائي (رول حراري)'}
+                  </strong>
+                  {!pageConfig.isThermalRoll && (
+                    <span> · {pageConfig.orientation === 'landscape' ? 'عرضي' : 'طولي'}</span>
+                  )}
+                </p>
+              </div>
+
+              {/* Preview / Printable Sheet */}
+              <div className="p-4 sm:p-6 overflow-x-auto">
+                <div
+                  id="order-invoice-print-area"
+                  dir="rtl"
+                  className="print-area mx-auto rounded-xl border border-[#E7DED8] bg-white p-4 text-[#1F1216] shadow-xs"
+                  style={{ maxWidth: `${pageConfig.widthMm}mm` }}
+                >
+                  <div className="border-b border-dashed border-[#D6C7BE] pb-2.5 text-center">
+                    <h3 className="font-display text-base font-extrabold text-[#4A1525]">
+                      {normalizeStoreSettings(settings).store_name}
+                    </h3>
+                    {settings.whatsapp_number && (
+                      <p dir="ltr" className="font-mono text-[11px] text-[#5C474E]">
+                        {settings.whatsapp_number}
+                      </p>
+                    )}
+                    <p className="mt-1 text-[11px] font-bold text-[#1F1216]">
+                      فاتورة طلب #{printOrder.order_number || printOrder.id.slice(0, 8)}
+                    </p>
+                    {printOrder.invoice_code && (
+                      <p dir="ltr" className="font-mono text-[10px] text-[#5C474E]">
+                        {printOrder.invoice_code}
+                      </p>
+                    )}
+                    <p className="text-[10px] text-[#5C474E]">
+                      {formatCairoDateTime(printOrder.created_at)}
+                    </p>
+                  </div>
+
+                  <div className="mt-2.5 space-y-1 border-b border-dashed border-[#D6C7BE] pb-2.5 text-[11px]">
+                    <p>
+                      <strong>العميل:</strong> {printOrder.customer_name}
+                    </p>
+                    <p>
+                      <strong>الموبايل:</strong>{' '}
+                      <span dir="ltr" className="font-mono">
+                        {printOrder.customer_phone}
+                      </span>
+                    </p>
+                    {printOrder.governorate_name && (
+                      <p>
+                        <strong>المحافظة:</strong> {printOrder.governorate_name}
+                      </p>
+                    )}
+                    {printOrder.address && (
+                      <p>
+                        <strong>العنوان:</strong> {printOrder.address}
+                      </p>
+                    )}
+                    <p>
+                      <strong>طريقة الدفع:</strong> {invoicePaymentLabel}
+                    </p>
+                    {printOrder.payment_reference && (
+                      <p>
+                        <strong>مرجع الدفع:</strong>{' '}
+                        <span dir="ltr" className="font-mono">
+                          {printOrder.payment_reference}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
+                  <table className="mt-2.5 w-full border-collapse text-[11px]">
+                    <thead>
+                      <tr className="border-b border-[#D6C7BE] text-right text-[#5C474E]">
+                        <th className="py-1 font-bold">الصنف</th>
+                        <th className="py-1 text-center font-bold">ك</th>
+                        <th className="py-1 text-left font-bold">السعر</th>
+                        <th className="py-1 text-left font-bold">الإجمالي</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F0E9E4]">
+                      {(printOrder.items || []).map((item, idx) => (
+                        <tr key={item.id || `p-item-${idx}`} className="print-break-avoid">
+                          <td className="py-1.5 pl-1 align-top">
+                            <span className="font-semibold">{item.product_name}</span>
+                            {item.variant_label && (
+                              <span className="block text-[10px] text-[#5C474E]">
+                                {item.variant_label}
+                              </span>
+                            )}
+                            {item.product_code && (
+                              <span className="block font-mono text-[9px] text-[#5C474E]">
+                                {item.product_code}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-1.5 text-center align-top font-mono tabular-nums">
+                            {item.quantity}
+                          </td>
+                          <td className="py-1.5 text-left align-top font-mono tabular-nums">
+                            {formatCurrency(item.unit_price)}
+                          </td>
+                          <td className="py-1.5 text-left align-top font-mono font-bold tabular-nums">
+                            {formatCurrency(item.line_total || item.unit_price * item.quantity)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <dl className="mt-2.5 space-y-1 border-t border-dashed border-[#D6C7BE] pt-2.5 text-[11px]">
+                    {discountTotal > 0 && (
+                      <>
+                        <div className="flex justify-between">
+                          <dt>الإجمالي قبل الخصم</dt>
+                          <dd className="font-mono tabular-nums">
+                            {formatCurrency(originalSubtotal)}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between font-semibold text-[#B45309]">
+                          <dt>إجمالي الخصم</dt>
+                          <dd className="font-mono tabular-nums">
+                            -{formatCurrency(discountTotal)}
+                          </dd>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between">
+                      <dt>المجموع الفرعي</dt>
+                      <dd className="font-mono tabular-nums">{formatCurrency(rawSubtotal)}</dd>
+                    </div>
+                    {!shippingStopped && (
+                      <div className="flex justify-between">
+                        <dt>الشحن</dt>
+                        <dd className="font-mono tabular-nums">
+                          {effectiveShipping > 0 ? formatCurrency(effectiveShipping) : 'مجاني'}
+                        </dd>
+                      </div>
+                    )}
+                    <div className="flex justify-between border-t border-[#D6C7BE] pt-1.5 text-xs font-extrabold text-[#4A1525]">
+                      <dt>الإجمالي المستحق</dt>
+                      <dd className="font-mono tabular-nums">{formatCurrency(effectiveTotal)}</dd>
+                    </div>
+                  </dl>
+
+                  {printOrder.notes && (
+                    <p className="mt-2.5 border-t border-dashed border-[#D6C7BE] pt-2 text-[10px] text-[#5C474E]">
+                      <strong>ملاحظات:</strong> {printOrder.notes}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -90,26 +90,84 @@
   animation: wa-pulse-ring 2.2s ease-out infinite;
 }
 
-/* Print helpers for thermal receipts, A5, and A4 invoices */
+/* Print helpers for thermal rolls (57/58/80/110mm), A5, A4, and custom mm sizes */
+#aya-print-portal {
+  display: none;
+}
+
 @media print {
-  body * {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  body.aya-printing-portal > :not(#aya-print-portal) {
+    display: none !important;
+  }
+
+  body.aya-printing-portal #aya-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body:not(.aya-printing-portal) * {
     visibility: hidden;
   }
-  .print-area, .print-area * {
+
+  body:not(.aya-printing-portal) .print-area,
+  body:not(.aya-printing-portal) .print-area * {
     visibility: visible;
   }
+
   .print-area {
-    position: fixed;
-    inset: 0;
+    position: static !important;
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #000000 !important;
     box-shadow: none !important;
     border: none !important;
-    overflow: visible !important;
-    padding: 0 !important;
-    margin: 0 !important;
+    border-radius: 0 !important;
+    margin: 0 auto !important;
   }
-  .no-print {
-    display: none !important;
+
+  .print-area table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  .print-area thead {
+    display: table-header-group;
+  }
+
+  .print-area tr,
+  .print-area li,
+  .print-area .print-break-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

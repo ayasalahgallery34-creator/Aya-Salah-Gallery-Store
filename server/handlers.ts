@@ -565,14 +565,29 @@ export async function handleUploadImage(
       data?: { url?: string; display_url?: string };
       error?: { message?: string };
     };
-    const url = json.data?.display_url || json.data?.url;
-    if (!res.ok || !json.success || !url) {
+    const rawUrl = String(json.data?.display_url || json.data?.url || '').trim();
+    if (!res.ok || !json.success || !rawUrl) {
       return {
         status: 502,
         body: { error: json.error?.message || 'فشل رفع الصورة إلى ImgBB' },
       };
     }
-    return { status: 200, body: { url } };
+    const normalizedUrl = rawUrl.replace(/^http:\/\//i, 'https://');
+    let validHost = false;
+    try {
+      const parsed = new URL(normalizedUrl);
+      const host = parsed.hostname.toLowerCase();
+      validHost = parsed.protocol === 'https:' && (host === 'i.ibb.co' || host.endsWith('.ibb.co'));
+    } catch {
+      validHost = false;
+    }
+    if (!validHost) {
+      return {
+        status: 502,
+        body: { error: 'الرابط العائد من ImgBB غير صالح (يجب أن يكون https://i.ibb.co/...)' },
+      };
+    }
+    return { status: 200, body: { url: normalizedUrl } };
   } catch (err) {
     console.error('[upload-image] error:', (err as Error).message);
     return { status: 502, body: { error: 'تعذر الاتصال بخدمة ImgBB' } };

@@ -65,5 +65,19 @@ export async function uploadImageViaProxy(
   if (!res.ok || !payload?.url) {
     throw new Error(payload?.error || 'تعذر رفع الصورة عبر الخادم');
   }
-  return String(payload.url);
+  const returnedUrl = String(payload.url || '').trim();
+  if (returnedUrl.startsWith('data:') || returnedUrl.startsWith('blob:')) {
+    throw new Error('تم رفض رابط الصورة (لا يُسمح بـ data أو base64)');
+  }
+  try {
+    const parsed = new URL(returnedUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:' || !(host === 'i.ibb.co' || host.endsWith('.ibb.co'))) {
+      throw new Error('الرابط العائد من ImgBB غير صالح (يجب أن يكون https://i.ibb.co/...)');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('ImgBB')) throw err;
+    throw new Error('الرابط العائد من خدمة رفع الصور غير صالح');
+  }
+  return returnedUrl;
 }

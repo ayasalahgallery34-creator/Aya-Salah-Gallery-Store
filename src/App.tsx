@@ -15,6 +15,7 @@ import {
   extractCategoryImageOverrides,
   getCategoryCardImageUrl,
   getDefaultStoreSettings,
+  isValidHttpsImageUrl,
   resolveStoreCategories,
 } from './lib/brand';
 import { readCatalogCache, writeCatalogCache } from './lib/catalogCache';
@@ -75,8 +76,15 @@ export default function App() {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
       if (!saved) return [];
       const parsed = JSON.parse(saved);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((i): i is CartItem => Boolean(i && i.key && i.product && i.product.id))
+        .map((i) => ({
+          ...i,
+          quantity: Math.max(1, Math.round(Number(i.quantity) || 1)),
+        }));
+    } catch (err) {
+      console.error('[cart] failed to restore cart:', (err as Error).message);
       return [];
     }
   });
@@ -150,8 +158,10 @@ export default function App() {
           applySnapshot(fresh);
           await writeCatalogCache(fresh);
         }
-      } catch {
-        // Keep cached or default UI if offline
+      } catch (err) {
+        const msg = (err as Error).message || 'تعذر تحميل بيانات المتجر';
+        console.error('[catalog] loadCatalog error:', msg);
+        if (force) showToast(msg);
       } finally {
         setLoading(false);
       }
@@ -186,6 +196,41 @@ export default function App() {
     syncProductFromUrl();
     window.addEventListener('popstate', syncProductFromUrl);
     return () => window.removeEventListener('popstate', syncProductFromUrl);
+  }, [products]);
+
+  // Keep persisted cart product snapshots synced with live Supabase catalog & stock
+  useEffect(() => {
+    if (products.length === 0) return;
+    setCartItems((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((item) => {
+        const live = products.find((p) => p.id === item.product.id);
+        if (!live) {
+          if (item.product.is_active !== false) {
+            changed = true;
+            return { ...item, product: { ...item.product, is_active: false } };
+          }
+          return item;
+        }
+        const stockNum = Number(live.stock_quantity ?? 0);
+        const clampedQty =
+          Number.isFinite(stockNum) && stockNum > 0
+            ? Math.min(item.quantity, stockNum)
+            : item.quantity;
+        if (
+          clampedQty !== item.quantity ||
+          live.sale_price !== item.product.sale_price ||
+          live.stock_quantity !== item.product.stock_quantity ||
+          live.updated_at !== item.product.updated_at
+        ) {
+          changed = true;
+          return { ...item, product: live, quantity: clampedQty };
+        }
+        return item;
+      });
+      return changed ? next : prev;
+    });
   }, [products]);
 
   const handleOpenProductPage = useCallback((product: Product) => {
@@ -252,16 +297,33 @@ export default function App() {
     variant: ProductVariant | null = null,
     qty = 1
   ) => {
+    const stockNum = Number(product.stock_quantity ?? 0);
+    if (Number.isFinite(stockNum) && stockNum <= 0) {
+      showToast(`عذراً، "${product.name}" نفدت كميته حالياً`);
+      return;
+    }
     const safeQty = Math.max(1, Math.round(qty || 1));
     const key = `${product.id}::${variant?.id || 'default'}`;
+    let clampedWarning = false;
     setCartItems((prev) => {
       const existing = prev.find((i) => i.key === key);
       if (existing) {
-        return prev.map((i) => (i.key === key ? { ...i, quantity: i.quantity + safeQty } : i));
+        const desired = existing.quantity + safeQty;
+        const finalQty =
+          Number.isFinite(stockNum) && stockNum > 0 ? Math.min(desired, stockNum) : desired;
+        if (finalQty < desired) clampedWarning = true;
+        return prev.map((i) => (i.key === key ? { ...i, product, quantity: finalQty } : i));
       }
-      return [...prev, { key, product, variant, quantity: safeQty }];
+      const finalQty =
+        Number.isFinite(stockNum) && stockNum > 0 ? Math.min(safeQty, stockNum) : safeQty;
+      if (finalQty < safeQty) clampedWarning = true;
+      return [...prev, { key, product, variant, quantity: finalQty }];
     });
-    showToast(`تمت إضافة "${product.name}" إلى السلة`);
+    showToast(
+      clampedWarning
+        ? `تمت إضافة الحد المتاح بالمخزون (${stockNum}) من "${product.name}"`
+        : `تمت إضافة "${product.name}" إلى السلة`
+    );
   };
 
   const handleBuyNow = (
@@ -302,14 +364,41 @@ export default function App() {
   const handleSaveCategoryCardImage = async (catId: string, url: string) => {
     const cleanUrl = url.trim();
     if (cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:')) {
-      showToast('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع ImgBB أو رابط صورة خارجي.');
+      showToast('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع ImgBB أو رابط HTTPS.');
       return;
     }
+    if (cleanUrl && !isValidHttpsImageUrl(cleanUrl)) {
+      showToast('يجب أن يكون رابط الصورة رابط HTTPS صالحاً (مثال: https://i.ibb.co/...).');
+      return;
+    }
+
+    const dbCat = categories.find((c) => c.id === catId || c.slug === catId);
+    const currentSaved = (dbCat?.image_url || categoryImageOverrides[catId] || '').trim();
+    if (currentSaved === cleanUrl) {
+      return; // No-op guard: never write or bump store_pulse when unchanged
+    }
+
+    if (dbCat) {
+      const { error: catErr } = await supabase
+        .from('categories')
+        .update({ image_url: cleanUrl || null })
+        .eq('id', dbCat.id);
+      if (catErr) {
+        showToast(`تعذر حفظ صورة القسم في جدول categories: ${catErr.message}`);
+        return;
+      }
+    }
+
     const nextMap = { ...categoryImageOverrides };
-    if (cleanUrl) nextMap[catId] = cleanUrl;
-    else delete nextMap[catId];
+    if (cleanUrl) {
+      nextMap[catId] = cleanUrl;
+      if (dbCat) nextMap[dbCat.id] = cleanUrl;
+    } else {
+      delete nextMap[catId];
+      if (dbCat) delete nextMap[dbCat.id];
+    }
     const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
-    const { error } = await supabase
+    const { error: settingsErr } = await supabase
       .from('store_settings')
       .update({
         payment_methods: {
@@ -319,12 +408,16 @@ export default function App() {
         updated_at: new Date().toISOString(),
       })
       .eq('id', 1);
-    if (error) {
-      showToast(`تعذر حفظ صورة القسم (تحقق من صلاحيات RLS أو الـ RPC): ${error.message}`);
+    if (settingsErr) {
+      showToast(
+        dbCat
+          ? `تم تحديث صورة القسم لكن تعذر مزامنة store_settings: ${settingsErr.message}`
+          : `تعذر حفظ صورة القسم (تحقق من صلاحيات RLS أو الـ RPC): ${settingsErr.message}`
+      );
       return;
     }
     await loadCatalog(true);
-    showToast('تم تحديث صورة القسم بنجاح.');
+    showToast('تم حفظ صورة القسم في قاعدة البيانات بنجاح.');
   };
 
   const handleSelectCategoryAndScroll = (catId: string) => {
@@ -501,7 +594,19 @@ export default function App() {
         governorates={governorates}
         onClose={() => setCartOpen(false)}
         onUpdateQty={(key, qty) =>
-          setCartItems((prev) => prev.map((i) => (i.key === key ? { ...i, quantity: qty } : i)))
+          setCartItems((prev) =>
+            prev.map((i) => {
+              if (i.key !== key) return i;
+              const stockNum = Number(i.product.stock_quantity ?? 0);
+              const safeQty = Math.max(1, Math.round(Number(qty) || 1));
+              const clamped =
+                Number.isFinite(stockNum) && stockNum > 0 ? Math.min(safeQty, stockNum) : safeQty;
+              if (clamped < safeQty) {
+                showToast(`المتوفر بالمخزون ${stockNum} قطعة فقط`);
+              }
+              return { ...i, quantity: clamped };
+            })
+          )
         }
         onRemoveItem={(key) => setCartItems((prev) => prev.filter((i) => i.key !== key))}
         onClearCart={() => setCartItems([])}

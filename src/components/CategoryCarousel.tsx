@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { Category, Product } from '../types';
 import { getCategoryCardImageUrl } from '../lib/brand';
+import { getBundledShelfFallback } from '../assets/shelves';
 
 interface CategoryCarouselProps {
   categories: Category[];
@@ -201,8 +202,12 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
             const absOffset = Math.abs(offset);
             const isCenter = offset === 0;
             const isFiltered = selectedCategoryId === cat.id && !discountedOnly;
-            const imgUrl = getCategoryCardImageUrl(cat, categoryImageOverrides);
-            const showImage = Boolean(imgUrl && failedImages[cat.id] !== imgUrl);
+            const remoteImgUrl = getCategoryCardImageUrl(cat, categoryImageOverrides);
+            const fallbackImgUrl =
+              getBundledShelfFallback(cat.slug) || getBundledShelfFallback(cat.id);
+            const useRemote = Boolean(remoteImgUrl && failedImages[cat.id] !== remoteImgUrl);
+            const activeImgUrl = useRemote ? remoteImgUrl : fallbackImgUrl;
+            const showImage = Boolean(activeImgUrl);
             const count = countByCategory[cat.id] ?? 0;
             const badgeTone = BADGE_PALETTE[idx % BADGE_PALETTE.length];
 
@@ -298,21 +303,25 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                   }}
                   className="flex flex-1 flex-col items-center justify-between pt-3 cursor-pointer"
                 >
-                  {/* Image or clean fallback icon */}
-                  <div className="flex h-36 w-full items-center justify-center overflow-hidden rounded-2xl bg-[#FAF7F5] border border-[#E7DED8] p-3">
+                  {/* Saved Supabase/ImgBB image first, bundled studio shelf image strictly as fallback */}
+                  <div className="flex h-36 w-full items-center justify-center overflow-hidden rounded-2xl bg-[#FAF7F5] border border-[#E7DED8]">
                     {showImage ? (
                       <img
-                        src={imgUrl}
+                        src={activeImgUrl}
                         alt={cat.name}
                         draggable={false}
                         referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedImages((prev) => ({
-                            ...prev,
-                            [cat.id]: imgUrl,
-                          }))
-                        }
-                        className="h-full w-full object-contain transition duration-300"
+                        onError={() => {
+                          if (useRemote) {
+                            setFailedImages((prev) => ({
+                              ...prev,
+                              [cat.id]: remoteImgUrl,
+                            }));
+                          }
+                        }}
+                        className={`h-full w-full transition duration-300 ${
+                          useRemote ? 'object-contain p-2' : 'object-cover'
+                        }`}
                       />
                     ) : (
                       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white border border-[#E7DED8] text-[#D97706] shadow-xs">

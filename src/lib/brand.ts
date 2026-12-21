@@ -404,20 +404,44 @@ export function resolveStoreCategories(dbCategories: Category[]): Category[] {
   });
 }
 
+export function isValidHttpsImageUrl(raw: string | null | undefined): boolean {
+  const url = (raw || '').trim();
+  if (!url) return false;
+  if (url.startsWith('data:') || url.startsWith('blob:')) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isImgbbHttpsUrl(raw: string | null | undefined): boolean {
+  if (!isValidHttpsImageUrl(raw)) return false;
+  try {
+    const host = new URL((raw || '').trim()).hostname.toLowerCase();
+    return host === 'i.ibb.co' || host.endsWith('.ibb.co');
+  } catch {
+    return false;
+  }
+}
+
 export function getCategoryCardImageUrl(
   category: Category,
   overrides: Record<string, string>
 ): string {
+  // Strict priority: Supabase categories.image_url first, then store_settings overrides.
+  // Reject data:/blob:/http:// to avoid mixed-content or broken base64 images.
   const candidates = [
-    overrides[category.id],
-    overrides[category.slug],
     category.image_url || '',
+    overrides[category.id] || '',
+    overrides[category.slug] || '',
   ];
   for (const raw of candidates) {
-    const url = (raw || '').trim();
+    const url = raw.trim();
     if (!url) continue;
     if (url.startsWith('data:') || url.startsWith('blob:')) continue;
-    if (url.startsWith('/') || url.startsWith('https://') || url.startsWith('http://')) {
+    if (isValidHttpsImageUrl(url) || url.startsWith('/')) {
       return url;
     }
   }

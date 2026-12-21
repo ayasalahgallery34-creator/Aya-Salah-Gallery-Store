@@ -76,8 +76,13 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
             value={value}
             onChange={(e) => {
               const v = e.target.value;
-              if (v.startsWith('data:') || v.startsWith('blob:')) {
-                setError('لا يُسمح بحفظ صور base64 أو blob مباشرة، استخدم الرفع أو رابط خارجي.');
+              const trimmed = v.trim().toLowerCase();
+              if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+                setError('لا يُسمح بحفظ صور base64 أو blob مباشرة، استخدم الرفع عبر ImgBB أو رابط HTTPS.');
+                return;
+              }
+              if (trimmed.startsWith('http://')) {
+                setError('يجب استخدام رابط HTTPS آمن فقط (يُمنع http:// لتفادي أخطاء المحتوى المختلط).');
                 return;
               }
               setError(null);

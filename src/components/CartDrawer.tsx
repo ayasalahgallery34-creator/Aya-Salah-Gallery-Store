@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Plus,
@@ -112,10 +112,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const ekCfg = getPaymentMethodConfig(settings, 'easycash');
   const shippingStopped = isStoreShippingStopped(settings);
 
+  // Keep payment method synced to an enabled method if store settings disable the default
+  useEffect(() => {
+    const enabledMap: Record<PaymentMethodKey, boolean> = {
+      cod: codCfg.enabled,
+      instapay: instapayCfg.enabled,
+      vodafone_cash: vfCfg.enabled,
+      easycash: ekCfg.enabled,
+    };
+    if (!enabledMap[paymentMethod]) {
+      const firstEnabled = (['cod', 'instapay', 'vodafone_cash', 'easycash'] as PaymentMethodKey[]).find(
+        (k) => enabledMap[k]
+      );
+      if (firstEnabled) setPaymentMethod(firstEnabled);
+    }
+  }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, ekCfg.enabled, paymentMethod]);
+
   const summary = useMemo(() => {
     let subtotal = 0;
     let discountTotal = 0;
+    const stockIssues: string[] = [];
     const computedItems = items.map((item) => {
+      const safeQty = Math.max(1, Math.round(Number(item.quantity || 1)));
       const price = computeEffectivePrice(
         item.product,
         offers,
@@ -123,22 +141,44 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         categories,
         branches
       );
-      const lineTotal = price.finalPrice * item.quantity;
+      const stockNum = Number(item.product.stock_quantity ?? 0);
+      const isOutOfStock = Number.isFinite(stockNum) && stockNum <= 0;
+      const exceedsStock = Number.isFinite(stockNum) && stockNum > 0 && safeQty > stockNum;
+      if (item.product.is_active === false) {
+        stockIssues.push(`المنتج "${item.product.name}" لم يعد متاحاً للطلب.`);
+      } else if (isOutOfStock) {
+        stockIssues.push(`المنتج "${item.product.name}" نفدت كميته من المخزون.`);
+      } else if (exceedsStock) {
+        stockIssues.push(
+          `الكمية المطلوبة من "${item.product.name}" (${safeQty}) أكبر من المتوفر بالمخزون (${stockNum}).`
+        );
+      }
+      const lineTotal = price.finalPrice * safeQty;
       subtotal += lineTotal;
-      discountTotal += price.discountAmount * item.quantity;
-      return { item, price, lineTotal };
+      discountTotal += price.discountAmount * safeQty;
+      return { item: { ...item, quantity: safeQty }, price, lineTotal, stockNum, isOutOfStock, exceedsStock };
     });
 
-    const selectedGov = governorates.find((g) => g.id === governorateId);
+    const originalSubtotal = subtotal + discountTotal;
+    const selectedGov = shippingStopped ? undefined : governorates.find((g) => g.id === governorateId);
     const shipping = computeShippingFee(
       subtotal,
       selectedGov ? Number(selectedGov.shipping_fee || 0) : 0,
       settings
     );
-    const total = subtotal + shipping.fee;
+    const total = shippingStopped ? subtotal : subtotal + shipping.fee;
 
-    return { computedItems, subtotal, discountTotal, selectedGov, shipping, total };
-  }, [items, offers, categories, branches, governorates, governorateId, settings]);
+    return {
+      computedItems,
+      originalSubtotal,
+      subtotal,
+      discountTotal,
+      selectedGov,
+      shipping,
+      total,
+      stockIssues,
+    };
+  }, [items, offers, categories, branches, governorates, governorateId, settings, shippingStopped]);
 
   if (!open) return null;
 
@@ -148,7 +188,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setCopiedAccount(true);
       window.setTimeout(() => setCopiedAccount(false), 1800);
     } catch {
-      // ignore
+      setErrorMsg('تعذر النسخ التلقائي — يرجى نسخ الرقم يدوياً.');
     }
   };
 
@@ -157,6 +197,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setErrorMsg(null);
 
     if (items.length === 0) return;
+    if (summary.stockIssues.length > 0) {
+      setErrorMsg(summary.stockIssues[0]);
+      return;
+    }
     if (!customerName.trim()) {
       setErrorMsg('يرجى إدخال الاسم بالكامل.');
       return;
@@ -205,7 +249,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         p_customer_name: customerName.trim(),
         p_customer_phone: cleanPhone,
         p_customer_phone_2: normalizeDigits(customerPhone2).replace(/[^\d+]/g, '') || null,
-        p_governorate_id: governorateId || null,
+        p_governorate_id: shippingStopped ? null : governorateId || null,
         p_address: address.trim(),
         p_notes: notes.trim() || null,
         p_payment_method: paymentMethod,
@@ -214,11 +258,23 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       });
 
       if (rpcError || !orderData) {
+        const msg = rpcError?.message || '';
+        if (rpcError?.code === '42501' || msg.toLowerCase().includes('row-level security')) {
+          throw new Error('تعذر تسجيل الطلب بسبب صلاحيات قاعدة البيانات (create_order_secure).');
+        }
         throw new Error(
-          rpcError?.message ||
-            'تعذر تسجيل الطلب على الخادم. يرجى المحاولة مرة أخرى أو التواصل عبر واتساب.'
+          msg || 'تعذر تسجيل الطلب على الخادم. يرجى المحاولة مرة أخرى أو التواصل عبر واتساب.'
         );
       }
+
+      const persistedSubtotal = Number(orderData.subtotal ?? summary.subtotal);
+      const persistedDiscount = Number(orderData.discount_total ?? summary.discountTotal);
+      const persistedShipping = shippingStopped
+        ? 0
+        : Number(orderData.shipping_fee ?? summary.shipping.fee);
+      const persistedTotal = shippingStopped
+        ? persistedSubtotal
+        : Number(orderData.total_amount ?? persistedSubtotal + persistedShipping);
 
       const createdOrder: Order = {
         id: String(orderData.id || orderData.order_id || ''),
@@ -233,10 +289,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         payment_method: paymentMethod,
         payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
         payment_status: paymentMethod === 'easycash' ? 'pending' : null,
-        subtotal: Number(orderData.subtotal ?? summary.subtotal),
-        discount_total: Number(orderData.discount_total ?? summary.discountTotal),
-        shipping_fee: Number(orderData.shipping_fee ?? summary.shipping.fee),
-        total_amount: Number(orderData.total_amount ?? summary.total),
+        subtotal: persistedSubtotal,
+        discount_total: persistedDiscount,
+        shipping_fee: persistedShipping,
+        total_amount: persistedTotal,
         status: 'new',
         created_at: orderData.created_at || new Date().toISOString(),
       };
@@ -350,12 +406,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <form id="checkout-form" onSubmit={handleSubmit} className="space-y-5">
               {/* Items */}
               <div className="space-y-3">
-                {summary.computedItems.map(({ item, price, lineTotal }) => {
+                {summary.computedItems.map(({ item, price, lineTotal, stockNum, isOutOfStock, exceedsStock }) => {
                   const img = getPrimaryProductImage(item.product);
+                  const atMaxStock = Number.isFinite(stockNum) && stockNum > 0 && item.quantity >= stockNum;
                   return (
                     <div
                       key={item.key}
-                      className="flex gap-3 rounded-xl border border-[#E7DED8] bg-white p-3"
+                      className={`flex gap-3 rounded-xl border bg-white p-3 ${
+                        isOutOfStock || exceedsStock ? 'border-red-300 bg-red-50/30' : 'border-[#E7DED8]'
+                      }`}
                     >
                       <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[#E7DED8] bg-[#FAF7F5]">
                         {img ? (
@@ -398,8 +457,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             </span>
                             <button
                               type="button"
+                              disabled={atMaxStock || isOutOfStock}
                               onClick={() => onUpdateQty(item.key, item.quantity + 1)}
-                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D6C7BE] hover:bg-[#FAF7F5] cursor-pointer"
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D6C7BE] hover:bg-[#FAF7F5] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                               aria-label="زيادة الكمية"
                             >
                               <Plus className="h-3 w-3" />
@@ -417,6 +477,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         {price.hasDiscount && (
                           <p className="mt-0.5 text-[10px] font-bold text-[#F97316]">
                             خصم مطبّق: {formatCurrency(price.discountAmount * item.quantity)}
+                          </p>
+                        )}
+                        {(isOutOfStock || exceedsStock) && (
+                          <p className="mt-0.5 text-[10px] font-bold text-red-600">
+                            {isOutOfStock
+                              ? 'نفدت الكمية — يرجى حذف المنتج لإتمام الطلب'
+                              : `المتوفر بالمخزون ${stockNum} قطعة فقط`}
                           </p>
                         )}
                       </div>
@@ -707,20 +774,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         {!submittedResult && items.length > 0 && (
           <div className="border-t border-[#D6C7BE] bg-white px-5 py-4 shadow-[0_-4px_12px_rgba(74,21,37,0.06)]">
             <div className="space-y-1 text-xs">
+              {summary.discountTotal > 0 && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-[#5C474E]">الإجمالي قبل الخصم</span>
+                    <span className="font-mono font-semibold text-[#5C474E] tabular-nums line-through">
+                      {formatCurrency(summary.originalSubtotal)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[#EA580C]">
+                    <span>إجمالي الخصم</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      -{formatCurrency(summary.discountTotal)}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between">
-                <span className="text-[#5C474E]">المجموع الفرعي</span>
+                <span className="text-[#5C474E]">
+                  {summary.discountTotal > 0 ? 'المجموع بعد الخصم' : 'المجموع الفرعي'}
+                </span>
                 <span className="font-mono font-semibold text-[#1F1216] tabular-nums">
                   {formatCurrency(summary.subtotal)}
                 </span>
               </div>
-              {summary.discountTotal > 0 && (
-                <div className="flex justify-between font-bold text-[#EA580C]">
-                  <span>إجمالي الخصم</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    -{formatCurrency(summary.discountTotal)}
-                  </span>
-                </div>
-              )}
               {!shippingStopped && (
                 <div className="flex justify-between">
                   <span className="text-[#5C474E]">الشحن</span>

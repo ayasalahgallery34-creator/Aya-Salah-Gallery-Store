@@ -35,9 +35,14 @@ export async function fetchStorePulse(): Promise<StorePulse | null> {
       .select('key, seq, updated_at')
       .eq('key', 'global')
       .maybeSingle();
-    if (error || !data) return null;
+    if (error) {
+      console.error('[supabase] fetchStorePulse error:', error.message);
+      return null;
+    }
+    if (!data) return null;
     return data as StorePulse;
-  } catch {
+  } catch (err) {
+    console.error('[supabase] fetchStorePulse failed:', (err as Error).message);
     return null;
   }
 }
@@ -54,7 +59,9 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
         supabase.from('store_settings').select('*').eq('id', 1).maybeSingle(),
         supabase
           .from('categories')
-          .select('id, name, slug, icon_name, accent_color, show_in_hero, sort_order, is_active, created_at')
+          .select(
+            'id, name, slug, image_url, icon_name, accent_color, show_in_hero, sort_order, is_active, created_at'
+          )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
         supabase
@@ -82,6 +89,26 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
       ]);
+
+    if (categoriesRes.error) {
+      console.error('[supabase] categories load error:', categoriesRes.error.message);
+      throw new Error(`تعذر تحميل الأقسام من قاعدة البيانات: ${categoriesRes.error.message}`);
+    }
+    if (settingsRes.error) {
+      console.error('[supabase] store_settings load error:', settingsRes.error.message);
+    }
+    if (branchesRes.error) {
+      console.error('[supabase] branches load error:', branchesRes.error.message);
+    }
+    if (productsRes.error) {
+      console.error('[supabase] products load error:', productsRes.error.message);
+    }
+    if (offersRes.error) {
+      console.error('[supabase] offers load error:', offersRes.error.message);
+    }
+    if (govsRes.error) {
+      console.error('[supabase] governorates load error:', govsRes.error.message);
+    }
 
     const settings = settingsRes.data
       ? normalizeStoreSettings(settingsRes.data)

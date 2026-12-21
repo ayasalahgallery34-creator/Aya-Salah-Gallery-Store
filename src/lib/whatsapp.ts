@@ -58,6 +58,14 @@ export function buildWhatsAppInvoiceMessage(
 ): string {
   const storeName = settings?.store_name || BRAND_NAME;
   const shippingStopped = isStoreShippingStopped(settings);
+  const rawSubtotal = Math.max(0, Number(order.subtotal || 0));
+  const discountTotal = Math.max(0, Number(order.discount_total || 0));
+  const preDiscountSubtotal = rawSubtotal + discountTotal;
+  const effectiveShipping = shippingStopped ? 0 : Math.max(0, Number(order.shipping_fee || 0));
+  const effectiveTotal = shippingStopped
+    ? rawSubtotal
+    : Math.max(0, Number(order.total_amount ?? rawSubtotal + effectiveShipping));
+
   const lines: string[] = [];
 
   lines.push(`*فاتورة طلب جديدة — ${storeName}*`);
@@ -65,6 +73,9 @@ export function buildWhatsAppInvoiceMessage(
   lines.push('━━━━━━━━━━━━━━━━━━');
   if (order.order_number) lines.push(`رقم الطلب: #${order.order_number}`);
   if (order.invoice_code) lines.push(`كود الفاتورة: ${order.invoice_code}`);
+  if (!order.order_number && !order.invoice_code && order.id) {
+    lines.push(`الرقم المرجعي للطلب: ${order.id}`);
+  }
   lines.push(`التاريخ (بتوقيت القاهرة): ${formatCairoDateTime(order.created_at)}`);
   lines.push('━━━━━━━━━━━━━━━━━━');
   lines.push(`العميل: ${order.customer_name}`);
@@ -79,31 +90,35 @@ export function buildWhatsAppInvoiceMessage(
   items.forEach((item, idx) => {
     const codePart = item.product_code ? ` [${item.product_code}]` : '';
     const variantPart = item.variant_label ? ` (${item.variant_label})` : '';
+    const qty = Math.max(1, Math.round(Number(item.quantity || 1)));
+    const unitPrice = Math.max(0, Number(item.unit_price || 0));
+    const lineTotal = Math.max(0, Number(item.line_total ?? unitPrice * qty));
     lines.push(`${idx + 1}. ${item.product_name}${variantPart}${codePart}`);
     const origPart =
-      item.original_price && item.original_price > item.unit_price
-        ? ` (بدلاً من ${Math.round(item.original_price)} ج.م)`
+      item.original_price && Number(item.original_price) > unitPrice
+        ? ` (بدلاً من ${Math.round(Number(item.original_price))} ج.م)`
         : '';
     lines.push(
-      `   الكمية: ${item.quantity} × ${Math.round(item.unit_price)} ج.م${origPart} = ${Math.round(
-        item.line_total
-      )} ج.م`
+      `   الكمية: ${qty} × ${Math.round(unitPrice)} ج.م${origPart} = ${Math.round(lineTotal)} ج.م`
     );
   });
 
   lines.push('━━━━━━━━━━━━━━━━━━');
-  lines.push(`المجموع الفرعي: ${Math.round(order.subtotal)} ج.م`);
-  if (order.discount_total && order.discount_total > 0) {
-    lines.push(`إجمالي الخصم: -${Math.round(order.discount_total)} ج.م`);
+  if (discountTotal > 0) {
+    lines.push(`الإجمالي قبل الخصم: ${Math.round(preDiscountSubtotal)} ج.م`);
+    lines.push(`إجمالي الخصم: -${Math.round(discountTotal)} ج.م`);
+    lines.push(`المجموع بعد الخصم: ${Math.round(rawSubtotal)} ج.م`);
+  } else {
+    lines.push(`المجموع الفرعي: ${Math.round(rawSubtotal)} ج.م`);
   }
   if (!shippingStopped) {
     lines.push(
-      order.shipping_fee > 0
-        ? `الشحن: ${Math.round(order.shipping_fee)} ج.م`
+      effectiveShipping > 0
+        ? `الشحن: ${Math.round(effectiveShipping)} ج.م`
         : 'الشحن: مجاني'
     );
   }
-  lines.push(`*الإجمالي النهائي: ${Math.round(order.total_amount)} ج.م*`);
+  lines.push(`*الإجمالي النهائي: ${Math.round(effectiveTotal)} ج.م*`);
   lines.push('━━━━━━━━━━━━━━━━━━');
 
   const pmLabel = getPaymentMethodLabel(order.payment_method, order.payment_channel, settings);
