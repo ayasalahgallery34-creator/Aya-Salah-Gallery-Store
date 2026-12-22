@@ -59,6 +59,19 @@ export interface PromoBannerConfig {
   ends_at: string;
 }
 
+export interface PromoMarqueeConfig {
+  enabled: boolean;
+  phrases: string[];
+  speed_seconds?: number;
+}
+
+export type ProductPromoMarqueeMode = 'global' | 'custom' | 'hidden';
+
+export interface ProductPromoMarqueeConfig {
+  mode: ProductPromoMarqueeMode;
+  text: string;
+}
+
 export interface StoreSettings {
   id: number;
   store_name: string;

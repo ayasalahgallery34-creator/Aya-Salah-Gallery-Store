@@ -20,9 +20,9 @@ export const TopCategoryBar: React.FC<TopCategoryBarProps> = ({
   return (
     <nav
       aria-label="شريط الأقسام"
-      className="relative z-30 border-b border-[#E7DED8] bg-white text-[#1F1216] shadow-xs"
+      className="relative z-30 w-full max-w-full min-w-0 border-y border-[#E2D5C8] bg-[#F4EDE6] text-[#350D19] shadow-xs"
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 overflow-x-auto px-4 py-2 sm:px-6 no-scrollbar">
+      <div className="mx-auto flex w-full max-w-7xl min-w-0 items-center justify-between gap-2 overflow-x-auto px-4 py-2 sm:px-6 no-scrollbar">
         <div className="flex items-center gap-1.5 shrink-0">
           {categories.map((cat) => {
             const active = selectedCategoryId === cat.id && !discountedOnly;
@@ -35,7 +35,7 @@ export const TopCategoryBar: React.FC<TopCategoryBarProps> = ({
                 className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] ${
                   active
                     ? 'bg-[#4A1525] text-white shadow-sm ring-1 ring-[#D97706]/60'
-                    : 'text-[#3B242B] hover:bg-[#FAF7F5] hover:text-[#4A1525]'
+                    : 'text-[#350D19] hover:bg-[#EAE0D5] hover:text-[#4A1525]'
                 }`}
               >
                 {cat.name}

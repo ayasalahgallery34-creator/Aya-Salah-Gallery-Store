@@ -13,6 +13,7 @@ import type {
 } from './types';
 import {
   extractCategoryImageOverrides,
+  extractPromoMarqueeConfig,
   getCategoryCardImageUrl,
   getDefaultStoreSettings,
   isValidHttpsImageUrl,
@@ -36,6 +37,7 @@ import { StoreHeader } from './components/StoreHeader';
 import { HeaderBannerCarousel } from './components/HeaderBannerCarousel';
 import { BridesShelfHero, StoreTrustStrip, BottomTrustCards } from './components/BridesShelfHero';
 import { PromoCountdownBanner } from './components/PromoCountdownBanner';
+import { PromoMarqueeStrip } from './components/PromoMarqueeStrip';
 import { PromoOffersStrip } from './components/PromoOffersStrip';
 import { CategoryCarousel } from './components/CategoryCarousel';
 import { StorefrontCatalog } from './components/StorefrontCatalog';
@@ -738,19 +740,6 @@ export default function App() {
         isAdminLoggedIn={Boolean(adminSession)}
       />
 
-      <TopCategoryBar
-        categories={storeCategories}
-        selectedCategoryId={selectedCategoryId}
-        discountedOnly={discountedOnly}
-        onSelectCategory={handleSelectCategoryAndScroll}
-        onSelectOffers={() => {
-          setSelectedCategoryId('all');
-          setSelectedBranchId('all');
-          setDiscountedOnly(true);
-          scrollToCatalog();
-        }}
-      />
-
       {catalogError && !loading && (
         <div
           role="alert"
@@ -793,6 +782,31 @@ export default function App() {
       ) : (
         <main className="w-full max-w-full min-w-0">
           <HeaderBannerCarousel settings={settings} />
+
+          <TopCategoryBar
+            categories={storeCategories}
+            selectedCategoryId={selectedCategoryId}
+            discountedOnly={discountedOnly}
+            onSelectCategory={handleSelectCategoryAndScroll}
+            onSelectOffers={() => {
+              setSelectedCategoryId('all');
+              setSelectedBranchId('all');
+              setDiscountedOnly(true);
+              scrollToCatalog();
+            }}
+          />
+
+          {(() => {
+            const marquee = extractPromoMarqueeConfig(settings);
+            if (!marquee.enabled || marquee.phrases.length === 0) return null;
+            return (
+              <PromoMarqueeStrip
+                phrases={marquee.phrases}
+                speedSeconds={marquee.speed_seconds}
+                variant="global"
+              />
+            );
+          })()}
 
           <BridesShelfHero
             settings={settings}

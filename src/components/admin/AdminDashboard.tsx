@@ -48,6 +48,7 @@ import type {
   OrderStatus,
   PermissionKey,
   Product,
+  ProductPromoMarqueeMode,
   ProductVariant,
   StaffMember,
   StoreSettings,
@@ -60,15 +61,20 @@ import {
 } from '../../lib/supabase';
 import { broadcastCatalogInvalidation } from '../../lib/realtimeSync';
 import {
+  PROMO_MARQUEE_MODE_SPEC_KEY,
+  PROMO_MARQUEE_TEXT_SPEC_KEY,
   extractCategoryImageOverrides,
   extractHeaderBanners,
+  extractProductPromoMarquee,
   extractPromoBannerConfig,
+  extractPromoMarqueeConfig,
   getCategoryCardImageUrl,
   getPaymentMethodConfig,
   isValidHttpsImageUrl,
   normalizeArabicText,
   normalizeDigits,
   normalizeStoreSettings,
+  parsePromoMarqueeLines,
   resolveStoreCategories,
 } from '../../lib/brand';
 import {
@@ -501,6 +507,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     is_featured: false,
     is_active: true,
     variants: [] as ProductVariant[],
+    promo_marquee_mode: 'global' as ProductPromoMarqueeMode,
+    promo_marquee_text: '',
   });
 
   // Quick Product Editor state (default category only from real DB categories)
@@ -671,6 +679,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         : '',
     });
   }, [settings]);
+
+  // Global Promo Marquee Strip draft (stored in existing store_settings.payment_methods.__promo_marquee__)
+  const [promoMarqueeDraft, setPromoMarqueeDraft] = useState(() => {
+    const initial = extractPromoMarqueeConfig(settings);
+    return {
+      enabled: initial.enabled,
+      text: initial.phrases.join('\n'),
+      speed_seconds: initial.speed_seconds || 28,
+    };
+  });
+  const [promoMarqueeSaving, setPromoMarqueeSaving] = useState(false);
+
+  useEffect(() => {
+    const synced = extractPromoMarqueeConfig(settings);
+    setPromoMarqueeDraft({
+      enabled: synced.enabled,
+      text: synced.phrases.join('\n'),
+      speed_seconds: synced.speed_seconds || 28,
+    });
+  }, [settings]);
+
+  // Activity Logs search, staff filter & delete modal state (Items 3 & 4)
+  const [logSearch, setLogSearch] = useState('');
+  const [logActorFilter, setLogActorFilter] = useState<'all' | 'staff' | 'admin' | 'system'>('all');
+  const [logClearConfirmStep, setLogClearConfirmStep] = useState<0 | 1 | 2>(0);
+  const [logPendingDelete, setLogPendingDelete] = useState<ActivityLog | null>(null);
+  const [logDeleteBusy, setLogDeleteBusy] = useState(false);
+
+  // Orders history deletion modal state (Item 6)
+  const [ordersDeleteModalOpen, setOrdersDeleteModalOpen] = useState(false);
+  const [ordersDeleteMode, setOrdersDeleteMode] = useState<'menu' | 'confirm_all_1' | 'confirm_all_2' | 'specific'>('menu');
+  const [ordersDeleteSearch, setOrdersDeleteSearch] = useState('');
+  const [orderPendingDelete, setOrderPendingDelete] = useState<Order | null>(null);
+  const [ordersDeleteBusy, setOrdersDeleteBusy] = useState(false);
 
   // Quick Expense draft
   const [expDraft, setExpDraft] = useState({
@@ -1399,6 +1441,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
     setWarrantyCustomMode(isCustomWarranty);
 
+    const existingMarquee = extractProductPromoMarquee(p);
+
     setProdDraft({
       id: p.id,
       product_code: p.product_code || '',
@@ -1419,6 +1463,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       is_featured: Boolean(p.is_featured),
       is_active: p.is_active !== false,
       variants: getProductVariants(p),
+      promo_marquee_mode: existingMarquee.mode,
+      promo_marquee_text: existingMarquee.text,
     });
     window.setTimeout(() => {
       productFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1522,6 +1568,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         beforeDiscountVal,
         cleanVariants
       );
+      if (prodDraft.promo_marquee_mode === 'custom' && prodDraft.promo_marquee_text.trim()) {
+        extraSpecs[PROMO_MARQUEE_MODE_SPEC_KEY] = 'custom';
+        extraSpecs[PROMO_MARQUEE_TEXT_SPEC_KEY] = prodDraft.promo_marquee_text.trim();
+      } else if (prodDraft.promo_marquee_mode === 'hidden') {
+        extraSpecs[PROMO_MARQUEE_MODE_SPEC_KEY] = 'hidden';
+      }
 
       const rawImages = [prodDraft.img1, prodDraft.img2, prodDraft.img3, prodDraft.img4]
         .map((s) => s.trim())
@@ -2886,6 +2938,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleSavePromoMarquee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPromoMarqueeSaving(true);
+    try {
+      const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const livePm = await loadLatestPaymentMethodsMap();
+      const phrases = parsePromoMarqueeLines(promoMarqueeDraft.text);
+      const speedSeconds = Math.max(
+        12,
+        Math.min(90, Math.round(Number(promoMarqueeDraft.speed_seconds) || 28))
+      );
+      const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+        __promo_marquee__: {
+          enabled: promoMarqueeDraft.enabled,
+          phrases,
+          speed_seconds: speedSeconds,
+        },
+      });
+      const { data: marqueeData, error } = await supabase.rpc('admin_update_settings', {
+        p_token: session.token,
+        p_data: {
+          payment_methods: updatedPaymentMethods,
+          updated_at: new Date().toISOString(),
+        },
+      });
+      const marqueeLogicErr = extractRpcError(marqueeData);
+      if (error || marqueeLogicErr) {
+        notify(
+          formatDbError(
+            error || new Error(marqueeLogicErr || 'تعذر حفظ الشريط الترويجي المتحرك'),
+            'تعذر حفظ الشريط الترويجي المتحرك (admin_update_settings)'
+          )
+        );
+        return;
+      }
+      await syncCatalogAfterMutation();
+      notify('تم حفظ إعدادات الشريط الترويجي المتحرك بنجاح.');
+    } finally {
+      setPromoMarqueeSaving(false);
+    }
+  };
+
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!expDraft.title.trim()) return;
@@ -3031,6 +3125,144 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       notify(formatDbError(err, 'تعذر تحديث السجلات'));
     }
   };
+
+  const handleClearAllLogs = async () => {
+    setLogDeleteBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('admin_clear_activity_logs', {
+        p_token: session.token,
+      });
+      const logicErr = extractRpcError(data);
+      if (error || logicErr) {
+        notify(
+          formatDbError(
+            error || new Error(logicErr || 'تعذر حذف سجل الإشعارات'),
+            'تعذر حذف سجل الإشعارات (admin_clear_activity_logs)'
+          )
+        );
+        return;
+      }
+      setLogClearConfirmStep(0);
+      await loadAdminTables('logs');
+      notify('تم حذف سجل الإشعارات بالكامل من قاعدة البيانات.');
+    } catch (err) {
+      notify(formatDbError(err, 'تعذر حذف سجل الإشعارات (admin_clear_activity_logs)'));
+    } finally {
+      setLogDeleteBusy(false);
+    }
+  };
+
+  const handleDeleteSingleLog = async (target: ActivityLog) => {
+    setLogDeleteBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('admin_delete_activity_log', {
+        p_token: session.token,
+        p_log_id: target.id,
+      });
+      const logicErr = extractRpcError(data);
+      if (error || logicErr) {
+        notify(
+          formatDbError(
+            error || new Error(logicErr || 'تعذر حذف السجل'),
+            'تعذر حذف السجل (admin_delete_activity_log)'
+          )
+        );
+        return;
+      }
+      setLogPendingDelete(null);
+      await loadAdminTables('logs');
+      notify('تم حذف السجل المحدد من قاعدة البيانات.');
+    } catch (err) {
+      notify(formatDbError(err, 'تعذر حذف السجل (admin_delete_activity_log)'));
+    } finally {
+      setLogDeleteBusy(false);
+    }
+  };
+
+  const handleClearAllOrders = async () => {
+    setOrdersDeleteBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('admin_clear_orders', {
+        p_token: session.token,
+      });
+      const logicErr = extractRpcError(data);
+      if (error || logicErr) {
+        notify(
+          formatDbError(
+            error || new Error(logicErr || 'تعذر مسح سجل الأوردرات'),
+            'تعذر مسح سجل الأوردرات (admin_clear_orders)'
+          )
+        );
+        return;
+      }
+      setOrdersDeleteModalOpen(false);
+      setOrdersDeleteMode('menu');
+      setOrderPendingDelete(null);
+      await loadAdminTables('orders');
+      notify('تم مسح سجل الأوردرات بالكامل من قاعدة البيانات.');
+    } catch (err) {
+      notify(formatDbError(err, 'تعذر مسح سجل الأوردرات (admin_clear_orders)'));
+    } finally {
+      setOrdersDeleteBusy(false);
+    }
+  };
+
+  const handleDeleteSingleOrder = async (target: Order) => {
+    setOrdersDeleteBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('admin_delete_order', {
+        p_token: session.token,
+        p_order_id: target.id,
+      });
+      const logicErr = extractRpcError(data);
+      if (error || logicErr) {
+        notify(
+          formatDbError(
+            error || new Error(logicErr || 'تعذر حذف الطلب'),
+            'تعذر حذف الطلب (admin_delete_order)'
+          )
+        );
+        return;
+      }
+      setOrderPendingDelete(null);
+      await loadAdminTables('orders');
+      notify(`تم حذف الطلب #${target.order_number || target.invoice_code || target.id} بنجاح.`);
+    } catch (err) {
+      notify(formatDbError(err, 'تعذر حذف الطلب (admin_delete_order)'));
+    } finally {
+      setOrdersDeleteBusy(false);
+    }
+  };
+
+  const filteredLogs = useMemo(() => {
+    const q = normalizeArabicText(logSearch);
+    return logs.filter((lg) => {
+      const rawActorType = String(lg.actor_type || '').trim().toLowerCase();
+      const bucket =
+        rawActorType === 'staff'
+          ? 'staff'
+          : rawActorType === 'admin'
+            ? 'admin'
+            : 'system';
+      if (logActorFilter !== 'all' && bucket !== logActorFilter) return false;
+      if (!q) return true;
+      const summary = String((lg as ActivityLog & { summary?: string | null }).summary || '');
+      const haystack = normalizeArabicText(
+        `${lg.id} ${lg.action} ${summary} ${lg.entity_type || ''} ${lg.entity_id || ''} ${lg.actor_name || ''} ${lg.actor_type || ''}`
+      );
+      return haystack.includes(q);
+    });
+  }, [logs, logSearch, logActorFilter]);
+
+  const filteredOrdersForDelete = useMemo(() => {
+    const q = normalizeArabicText(ordersDeleteSearch);
+    if (!q) return orders;
+    return orders.filter((o) =>
+      normalizeArabicText(
+        `${o.order_number || ''} ${o.invoice_code || ''} ${o.customer_name || ''} ${o.customer_phone || ''} ${o.id}`
+      ).includes(q)
+    );
+  }, [orders, ordersDeleteSearch]);
 
   const shippingStopped = isStoreShippingStopped(settings);
   const unreadLogsCount = logs.filter((lg) => !lg.is_read).length;
@@ -3252,13 +3484,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {/* ITEM 7: ORDERS CARDS */}
             {activeTab === 'orders' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-extrabold text-[#3B242B]">
-                  الأوردرات ({orders.length})
-                </h2>
-                <p className="text-xs text-[#6E565E]">
-                  التحويل إلى «قيد التجهيز / تم الشحن / تم التسليم» يخصم المخزون تلقائياً، و«ملغي» يسترجع الكميات.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div>
+                  <h2 className="font-display text-lg font-extrabold text-[#3B242B]">
+                    الأوردرات ({orders.length})
+                  </h2>
+                  <p className="text-xs text-[#6E565E]">
+                    التحويل إلى «قيد التجهيز / تم الشحن / تم التسليم» يخصم المخزون تلقائياً، و«ملغي» يسترجع الكميات.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrdersDeleteMode('menu');
+                    setOrdersDeleteSearch('');
+                    setOrderPendingDelete(null);
+                    setOrdersDeleteModalOpen(true);
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2 text-xs font-bold text-[#BE123C] transition hover:bg-[#FFE4E6] cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>مسح سجل الأوردرات</span>
+                </button>
               </div>
 
               {orders.length === 0 ? (
@@ -4612,6 +4859,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   )}
                 </div>
 
+                {/* Optional Per-Product Promo Marquee Strip (Item 7) */}
+                <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
+                      <Sparkles className="h-4 w-4 shrink-0 text-[#D97706]" />
+                      <span>6. الشريط الترويجي المتحرك لهذا المنتج (اختياري)</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <label className="space-y-1 text-xs font-semibold text-[#5C474E]">
+                      <span>سلوك الشريط في صفحة المنتج</span>
+                      <select
+                        value={prodDraft.promo_marquee_mode}
+                        onChange={(e) =>
+                          setProdDraft({
+                            ...prodDraft,
+                            promo_marquee_mode: e.target.value as ProductPromoMarqueeMode,
+                          })
+                        }
+                        className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 text-xs font-bold text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                      >
+                        <option value="global">استخدام الشريط العام للمتجر</option>
+                        <option value="custom">شريط مخصص لهذا المنتج</option>
+                        <option value="hidden">إخفاء الشريط لهذا المنتج</option>
+                      </select>
+                    </label>
+                    {prodDraft.promo_marquee_mode === 'custom' && (
+                      <label className="space-y-1 text-xs font-semibold text-[#5C474E] sm:col-span-2">
+                        <span>عبارات الشريط المخصص (سطر لكل عبارة أو افصل بـ |)</span>
+                        <textarea
+                          rows={2}
+                          value={prodDraft.promo_marquee_text}
+                          onChange={(e) =>
+                            setProdDraft({
+                              ...prodDraft,
+                              promo_marquee_text: e.target.value,
+                            })
+                          }
+                          placeholder={'ضمان استبدال خلال 14 يوماً\nشحن مجاني لهذا العرض'}
+                          className="box-border w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+
                 {/* Submit Bar */}
                 <div className="flex flex-col gap-2 border-t border-[#E7DED8] pt-4 sm:flex-row sm:items-center">
                   <button
@@ -4654,17 +4947,146 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-right text-xs">
+                {/* Mobile Cards (< md): zero horizontal scroll */}
+                <div className="divide-y divide-[#F0E9E4] md:hidden">
+                  {filteredAdminProducts.length === 0 ? (
+                    <p className="p-8 text-center text-xs text-[#6E565E]">
+                      لا توجد منتجات مطابقة حالياً.
+                    </p>
+                  ) : (
+                    filteredAdminProducts.map((p) => {
+                      const thumb = getPrimaryProductImage(p);
+                      const variants = getProductVariants(p);
+                      const beforePrice = getProductBeforeDiscountPrice(p);
+                      const catName =
+                        categories.find((c) => c.id === p.category_id)?.name ||
+                        shelfCategories.find((c) => c.id === p.category_id)?.name ||
+                        '—';
+                      const firstMat = variants.find((v) => v.material)?.material;
+
+                      return (
+                        <article key={`mob-${p.id}`} className="space-y-3 p-3.5">
+                          <div className="flex items-start gap-3">
+                            <div className="aspect-square w-16 shrink-0 overflow-hidden rounded-xl border border-[#E7DED8] bg-[#FAF7F5]">
+                              {thumb ? (
+                                <img
+                                  src={thumb}
+                                  alt={p.name}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-contain p-1"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-slate-300">
+                                  <Package className="h-5 w-5" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="line-clamp-2 text-xs font-extrabold text-[#1F1216]">
+                                {p.name}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                    p.is_active === false
+                                      ? 'bg-slate-200 text-[#5C474E]'
+                                      : 'bg-[#4A1525]/12 text-[#6B1D34]'
+                                  }`}
+                                >
+                                  {p.is_active === false ? 'مخفي' : 'نشط'}
+                                </span>
+                                {p.is_featured && (
+                                  <span className="rounded bg-[#D97706]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#B45309]">
+                                    مميز
+                                  </span>
+                                )}
+                                {variants.length > 0 && (
+                                  <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-bold text-[#B45309]">
+                                    {variants.length} خيارات
+                                  </span>
+                                )}
+                                {firstMat && (
+                                  <span className="max-w-[140px] truncate rounded border border-[#E7DED8] bg-[#FAF7F5] px-1.5 py-0.5 text-[10px] font-bold text-[#5C474E]">
+                                    {firstMat}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#F0E9E4] bg-[#FAF7F5] p-2.5 text-[11px]">
+                            <div className="min-w-0">
+                              <span className="text-[#8C737B]">القسم: </span>
+                              <span className="font-bold text-[#3B242B] break-words">{catName}</span>
+                            </div>
+                            <div className="min-w-0">
+                              <span className="text-[#8C737B]">الكود: </span>
+                              <span dir="ltr" className="font-mono font-bold text-[#5C474E]">
+                                {resolveDisplayProductCode(p) || '—'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[#8C737B]">السعر: </span>
+                              <span className="font-mono font-extrabold text-[#6B1D34] tabular-nums">
+                                {formatCurrency(p.sale_price)}
+                              </span>
+                              {beforePrice && beforePrice > p.sale_price && (
+                                <span className="mr-1 font-mono text-[10px] text-[#8C737B] line-through tabular-nums">
+                                  {formatCurrency(beforePrice)}
+                                </span>
+                              )}
+                            </div>
+                            <div>
+                              <span className="text-[#8C737B]">المخزون: </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono font-bold tabular-nums ${
+                                  Number(p.stock_quantity || 0) <= 0
+                                    ? 'bg-[#FFF1F2] text-[#E11D48]'
+                                    : 'bg-white text-[#B45309]'
+                                }`}
+                              >
+                                {p.stock_quantity}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditProduct(p)}
+                              className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 text-xs font-bold text-[#6B1D34] hover:bg-[#E7DED8] cursor-pointer"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              <span>تعديل</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleDeleteProduct(p)}
+                              className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3 text-xs font-bold text-[#E11D48] hover:bg-[#FFE4E6] disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>حذف</span>
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Laptop / Desktop Table (md+): balanced widths, zero horizontal clipping */}
+                <div className="hidden md:block">
+                  <table className="w-full table-fixed text-right text-xs">
                     <thead className="border-b border-[#E7DED8] bg-[#FAF7F5] font-bold text-[#6B1D34]">
                       <tr>
-                        <th className="p-3">المنتج</th>
-                        <th className="p-3">القسم</th>
-                        <th className="p-3">الكود</th>
-                        <th className="p-3">السعر</th>
-                        <th className="p-3">المخزون</th>
-                        <th className="p-3">الحالة</th>
-                        <th className="p-3 text-center">إجراء</th>
+                        <th className="w-[34%] px-2.5 py-2.5 xl:px-3 xl:py-3">المنتج</th>
+                        <th className="w-[14%] px-2 py-2.5 xl:px-3 xl:py-3">القسم</th>
+                        <th className="w-[11%] px-2 py-2.5 xl:px-3 xl:py-3">الكود</th>
+                        <th className="w-[12%] px-2 py-2.5 xl:px-3 xl:py-3">السعر</th>
+                        <th className="w-[8%] px-1.5 py-2.5 text-center xl:px-2 xl:py-3">المخزون</th>
+                        <th className="w-[8%] px-1.5 py-2.5 text-center xl:px-2 xl:py-3">الحالة</th>
+                        <th className="w-[13%] px-2 py-2.5 text-center xl:px-3 xl:py-3">إجراء</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#F0E9E4]">
@@ -4687,9 +5109,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                           return (
                             <tr key={p.id} className="hover:bg-[#FAF7F5]">
-                              <td className="p-3">
-                                <div className="flex items-center gap-3 min-w-[220px]">
-                                  <div className="aspect-[4/3] w-14 shrink-0 overflow-hidden rounded-lg border border-[#E7DED8] bg-[#FAF7F5]">
+                              <td className="px-2.5 py-2.5 align-middle xl:px-3 xl:py-3">
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <div className="aspect-[4/3] w-12 shrink-0 overflow-hidden rounded-lg border border-[#E7DED8] bg-[#FAF7F5] xl:w-14">
                                     {thumb ? (
                                       <img
                                         src={thumb}
@@ -4703,8 +5125,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       </div>
                                     )}
                                   </div>
-                                  <div className="min-w-0">
-                                    <p className="truncate font-bold text-[#1F1216] max-w-[240px]">
+                                  <div className="min-w-0 flex-1">
+                                    <p className="line-clamp-2 font-bold leading-snug text-[#1F1216] break-words">
                                       {p.name}
                                     </p>
                                     <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -4719,7 +5141,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         </span>
                                       )}
                                       {firstMat && (
-                                        <span className="truncate max-w-[130px] rounded bg-[#EDE9FE] px-1.5 py-0.5 text-[10px] font-bold text-[#4F46E5]">
+                                        <span className="max-w-full truncate rounded border border-[#E7DED8] bg-[#FAF7F5] px-1.5 py-0.5 text-[10px] font-bold text-[#5C474E]">
                                           {firstMat}
                                         </span>
                                       )}
@@ -4727,25 +5149,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </div>
                                 </div>
                               </td>
-                              <td className="p-3 text-[#5C474E] font-semibold whitespace-nowrap">
+                              <td className="px-2 py-2.5 align-middle font-semibold text-[#5C474E] break-words xl:px-3 xl:py-3">
                                 {catName}
                               </td>
-                              <td dir="ltr" className="p-3 text-right font-mono text-[#5C474E] whitespace-nowrap">
+                              <td
+                                dir="ltr"
+                                className="px-2 py-2.5 text-right align-middle font-mono text-[11px] text-[#5C474E] break-all xl:px-3 xl:py-3"
+                              >
                                 {resolveDisplayProductCode(p) || '—'}
                               </td>
-                              <td className="p-3 whitespace-nowrap">
+                              <td className="px-2 py-2.5 align-middle xl:px-3 xl:py-3">
                                 <div className="font-mono font-bold text-[#6B1D34] tabular-nums">
                                   {formatCurrency(p.sale_price)}
                                 </div>
                                 {beforePrice && beforePrice > p.sale_price && (
-                                  <div className="font-mono text-[11px] text-[#8C737B] line-through tabular-nums">
+                                  <div className="font-mono text-[10px] text-[#8C737B] line-through tabular-nums">
                                     {formatCurrency(beforePrice)}
                                   </div>
                                 )}
                               </td>
-                              <td className="p-3 whitespace-nowrap">
+                              <td className="px-1.5 py-2.5 text-center align-middle xl:px-2 xl:py-3">
                                 <span
-                                  className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                                  className={`inline-block rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
                                     Number(p.stock_quantity || 0) <= 0
                                       ? 'bg-[#FFF1F2] text-[#E11D48]'
                                       : 'bg-[#FAF7F5] text-[#B45309]'
@@ -4754,9 +5179,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   {p.stock_quantity}
                                 </span>
                               </td>
-                              <td className="p-3 whitespace-nowrap">
+                              <td className="px-1.5 py-2.5 text-center align-middle xl:px-2 xl:py-3">
                                 <span
-                                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                  className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                                     p.is_active === false
                                       ? 'bg-slate-200 text-[#5C474E]'
                                       : 'bg-[#4A1525]/12 text-[#6B1D34]'
@@ -4765,23 +5190,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   {p.is_active === false ? 'مخفي' : 'نشط'}
                                 </span>
                               </td>
-                              <td className="p-3">
-                                <div className="flex items-center justify-center gap-2 whitespace-nowrap">
+                              <td className="px-2 py-2.5 align-middle xl:px-3 xl:py-3">
+                                <div className="flex flex-col items-stretch justify-center gap-1.5 xl:flex-row xl:items-center">
                                   <button
                                     type="button"
                                     onClick={() => handleStartEditProduct(p)}
-                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-3 text-[11px] font-bold text-[#6B1D34] hover:bg-[#E7DED8] cursor-pointer"
+                                    title="تعديل المنتج"
+                                    className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-[#E7DED8] bg-[#FAF7F5] px-2 text-[11px] font-bold text-[#6B1D34] hover:bg-[#E7DED8] cursor-pointer"
                                   >
-                                    <Pencil className="h-3.5 w-3.5" />
+                                    <Pencil className="h-3.5 w-3.5 shrink-0" />
                                     <span>تعديل</span>
                                   </button>
                                   <button
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void handleDeleteProduct(p)}
-                                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3 text-[11px] font-bold text-[#E11D48] hover:bg-[#FFE4E6] disabled:opacity-50 cursor-pointer"
+                                    title="حذف المنتج"
+                                    className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-2 text-[11px] font-bold text-[#E11D48] hover:bg-[#FFE4E6] disabled:opacity-50 cursor-pointer"
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
                                     <span>حذف</span>
                                   </button>
                                 </div>
@@ -4882,6 +5309,85 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       مسح التاريخ (استخدام أقرب عرض نشط)
                     </button>
                   )}
+                </div>
+              </form>
+
+              {/* Global Promo Marquee Strip Settings (Item 7) */}
+              <form
+                onSubmit={handleSavePromoMarquee}
+                className="space-y-3 rounded-2xl border border-[#E2D5C8] bg-white p-5 shadow-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-base font-extrabold text-[#4A1525]">
+                      الشريط الترويجي المتحرك (Marquee)
+                    </h2>
+                    <p className="text-xs text-[#5C474E]">
+                      يتحكم في شريط العبارات المتحرك أسفل شريط الأقسام وفي صفحات المنتجات التي تعتمد الشريط العام.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={promoMarqueeDraft.enabled}
+                      onChange={(e) =>
+                        setPromoMarqueeDraft({
+                          ...promoMarqueeDraft,
+                          enabled: e.target.checked,
+                        })
+                      }
+                      className="h-4 w-4 accent-[#4A1525]"
+                    />
+                    <span>{promoMarqueeDraft.enabled ? 'مفعّل وظاهر' : 'مخفي حالياً'}</span>
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <label className="space-y-1 text-xs font-semibold text-[#5C474E] sm:col-span-3">
+                    <span>العبارات المتحركة (سطر لكل عبارة أو افصل بينها بـ |)</span>
+                    <textarea
+                      rows={3}
+                      value={promoMarqueeDraft.text}
+                      onChange={(e) =>
+                        setPromoMarqueeDraft({
+                          ...promoMarqueeDraft,
+                          text: e.target.value,
+                        })
+                      }
+                      placeholder={'شحن سريع لجميع محافظات مصر\nمنتجات أصلية بضمان معتمد\nعروض حصرية لفترة محدودة'}
+                      className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold text-[#5C474E]">
+                    <span>مدة الدورة (بالثانية)</span>
+                    <input
+                      type="number"
+                      min={12}
+                      max={90}
+                      value={promoMarqueeDraft.speed_seconds}
+                      onChange={(e) =>
+                        setPromoMarqueeDraft({
+                          ...promoMarqueeDraft,
+                          speed_seconds: Number(e.target.value) || 28,
+                        })
+                      }
+                      className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 font-mono text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                    />
+                    <span className="block text-[10px] text-[#8C737B]">
+                      أقل = أسرع (12–90 ثانية)
+                    </span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={promoMarqueeSaving}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>{promoMarqueeSaving ? 'جاري الحفظ...' : 'حفظ الشريط المتحرك'}</span>
+                  </button>
                 </div>
               </form>
 
@@ -6014,36 +6520,93 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* LOGS */}
           {activeTab === 'logs' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <h2 className="font-display text-lg font-extrabold text-[#3B242B]">
-                  سجل النشاط والويب هوك ({logs.length})
+                  سجل النشاط والويب هوك ({filteredLogs.length} / {logs.length})
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => void handleMarkAllLogsRead()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E7DED8] bg-white px-3 py-1.5 text-xs font-semibold text-[#6B1D34] cursor-pointer"
-                >
-                  <CheckCheck className="h-4 w-4 text-[#D97706]" />
-                  <span>تحديد الكل كمقروء</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkAllLogsRead()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E7DED8] bg-white px-3 py-1.5 text-xs font-semibold text-[#6B1D34] hover:bg-[#FAF7F5] cursor-pointer"
+                  >
+                    <CheckCheck className="h-4 w-4 text-[#D97706]" />
+                    <span>تحديد الكل كمقروء</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogClearConfirmStep(1)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3 py-1.5 text-xs font-bold text-[#BE123C] hover:bg-[#FFE4E6] cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>حذف سجل الإشعارات بالكامل</span>
+                  </button>
+                </div>
               </div>
+
+              {/* Search & Staff Actor Filter (Items 3 & 4) */}
+              <div className="flex flex-col gap-2.5 rounded-2xl border border-[#E7DED8] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative flex-1 sm:max-w-md">
+                  <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8C737B]" />
+                  <input
+                    type="search"
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    placeholder="ابحث في السجلات (الموظف، الإجراء، الكود، المعرّف)..."
+                    className="box-border min-h-[40px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] pr-9 pl-3 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ['all', 'الكل'],
+                      ['staff', 'الموظفين'],
+                      ['admin', 'المدير العام'],
+                      ['system', 'النظام'],
+                    ] as ['all' | 'staff' | 'admin' | 'system', string][]
+                  ).map(([key, label]) => (
+                    <button
+                      key={`log-filter-${key}`}
+                      type="button"
+                      onClick={() => setLogActorFilter(key)}
+                      className={`min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                        logActorFilter === key
+                          ? 'bg-[#4A1525] text-white'
+                          : 'bg-[#FAF7F5] text-[#5C474E] hover:bg-[#EAE0D5]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="divide-y divide-[#F0E9E4] rounded-2xl border border-[#E7DED8] bg-white">
-                {logs.length === 0 ? (
-                  <p className="p-8 text-center text-xs text-[#6E565E]">لا توجد سجلات.</p>
+                {filteredLogs.length === 0 ? (
+                  <p className="p-8 text-center text-xs text-[#6E565E]">لا توجد سجلات مطابقة.</p>
                 ) : (
-                  logs.map((lg) => {
+                  filteredLogs.map((lg) => {
                     const isUnread = lg.is_read === false;
                     const summary = (lg as ActivityLog & { summary?: string | null }).summary;
+                    const rawActorType = String(lg.actor_type || '').trim().toLowerCase();
+                    const isStaff = rawActorType === 'staff';
+                    const isAdmin = rawActorType === 'admin';
+                    const actorLabel = isStaff
+                      ? `موظف: ${lg.actor_name || 'غير محدد'}`
+                      : isAdmin
+                        ? `مدير عام: ${lg.actor_name || 'الإدارة'}`
+                        : `نظام${lg.actor_name ? `: ${lg.actor_name}` : ''}`;
+
                     return (
                       <div
                         key={lg.id}
-                        className={`flex flex-wrap items-start justify-between gap-2 px-4 py-3 text-xs transition-colors ${
+                        className={`flex flex-col gap-2 px-4 py-3 text-xs transition-colors sm:flex-row sm:items-start sm:justify-between ${
                           isUnread
                             ? 'border-r-4 border-r-[#D97706] bg-[#FFFBEB]'
-                            : 'bg-white opacity-85'
+                            : 'bg-white opacity-90'
                         }`}
                       >
-                        <div className="min-w-0 space-y-0.5">
+                        <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             {isUnread && (
                               <span
@@ -6059,15 +6622,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 جديد
                               </span>
                             )}
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                isStaff
+                                  ? 'border border-[#D97706]/40 bg-[#FEF3C7] text-[#92400E]'
+                                  : isAdmin
+                                    ? 'bg-[#4A1525]/12 text-[#4A1525]'
+                                    : 'bg-slate-100 text-[#5C474E]'
+                              }`}
+                            >
+                              {actorLabel}
+                            </span>
                           </div>
                           <p className={isUnread ? 'text-[#5C474E] font-medium' : 'text-[#8C737B]'}>
-                            {lg.actor_name || lg.actor_type || 'نظام'} · {lg.entity_type || ''}
+                            {lg.entity_type || 'عام'}
+                            {lg.entity_id ? ` (#${lg.entity_id})` : ''}
                             {summary ? ` · ${lg.action}` : ''}
                           </p>
                         </div>
-                        <span dir="ltr" className={`font-mono text-[10px] shrink-0 ${isUnread ? 'font-bold text-[#4A1525]' : 'text-[#8C737B]'}`}>
-                          {new Date(lg.created_at).toLocaleString('ar-EG')}
-                        </span>
+
+                        <div className="flex items-center justify-between gap-2 sm:justify-end shrink-0">
+                          <span dir="ltr" className={`font-mono text-[10px] ${isUnread ? 'font-bold text-[#4A1525]' : 'text-[#8C737B]'}`}>
+                            {new Date(lg.created_at).toLocaleString('ar-EG')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setLogPendingDelete(lg)}
+                            title="حذف هذا السجل"
+                            aria-label="حذف هذا السجل"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6] cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })
@@ -6781,6 +7368,325 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         );
       })()}
+
+      {/* In-app confirmation modal: Clear ALL activity logs (double confirmation, Item 3) */}
+      {logClearConfirmStep > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-[#FECDD3] bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#BE123C]">
+                <AlertCircle className="h-5 w-5 shrink-0" />
+                <h3 className="font-display text-base font-extrabold">
+                  {logClearConfirmStep === 1
+                    ? 'حذف سجل الإشعارات بالكامل'
+                    : 'تأكيد نهائي لا يمكن التراجع عنه'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={logDeleteBusy}
+                onClick={() => setLogClearConfirmStep(0)}
+                className="rounded-lg p-1 text-[#5C474E] hover:bg-[#FAF7F5] cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-[#5C474E]">
+              {logClearConfirmStep === 1
+                ? `سيتم حذف جميع السجلات والإشعارات المسجّلة (${logs.length} سجل) من قاعدة البيانات عبر admin_clear_activity_logs.`
+                : 'هل أنت متأكد تماماً من مسح سجل الإشعارات بالكامل نهائياً؟ لا يمكن استرجاع البيانات بعد الحذف.'}
+            </p>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={logDeleteBusy}
+                onClick={() => setLogClearConfirmStep(0)}
+                className="min-h-[40px] rounded-xl border border-[#E7DED8] bg-white px-4 text-xs font-bold text-[#3B242B] hover:bg-[#FAF7F5] cursor-pointer"
+              >
+                إلغاء
+              </button>
+              {logClearConfirmStep === 1 ? (
+                <button
+                  type="button"
+                  onClick={() => setLogClearConfirmStep(2)}
+                  className="min-h-[40px] rounded-xl bg-[#E11D48] px-4 text-xs font-bold text-white hover:bg-[#BE123C] cursor-pointer"
+                >
+                  متابعة للتأكيد النهائي
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={logDeleteBusy}
+                  onClick={() => void handleClearAllLogs()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#9F1239] px-4 text-xs font-bold text-white hover:bg-[#881337] disabled:opacity-60 cursor-pointer"
+                >
+                  {logDeleteBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>نعم، احذف السجل بالكامل</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-app confirmation modal: Delete a specific activity log (Item 3) */}
+      {logPendingDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-[#FECDD3] bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="font-display text-base font-extrabold text-[#BE123C]">
+                حذف سجل محدد
+              </h3>
+              <button
+                type="button"
+                disabled={logDeleteBusy}
+                onClick={() => setLogPendingDelete(null)}
+                className="rounded-lg p-1 text-[#5C474E] hover:bg-[#FAF7F5] cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3 text-xs space-y-1">
+              <p className="font-bold text-[#1F1216]">
+                {(logPendingDelete as ActivityLog & { summary?: string | null }).summary ||
+                  logPendingDelete.action}
+              </p>
+              <p className="text-[#5C474E]">
+                {logPendingDelete.actor_name || logPendingDelete.actor_type || 'نظام'} ·{' '}
+                {new Date(logPendingDelete.created_at).toLocaleString('ar-EG')}
+              </p>
+            </div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={logDeleteBusy}
+                onClick={() => setLogPendingDelete(null)}
+                className="min-h-[40px] rounded-xl border border-[#E7DED8] bg-white px-4 text-xs font-bold text-[#3B242B] hover:bg-[#FAF7F5] cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={logDeleteBusy}
+                onClick={() => void handleDeleteSingleLog(logPendingDelete)}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#E11D48] px-4 text-xs font-bold text-white hover:bg-[#BE123C] disabled:opacity-60 cursor-pointer"
+              >
+                {logDeleteBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>تأكيد حذف السجل</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-app modal: Clear ALL orders (double confirmation) OR delete SPECIFIC order (Item 6) */}
+      {ordersDeleteModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden rounded-2xl border border-[#FECDD3] bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#F0E9E4] bg-[#FFF1F2] px-5 py-3.5">
+              <div className="flex items-center gap-2 text-[#BE123C]">
+                <Trash2 className="h-4 w-4 shrink-0" />
+                <h3 className="font-display text-base font-extrabold">مسح سجل الأوردرات</h3>
+              </div>
+              <button
+                type="button"
+                disabled={ordersDeleteBusy}
+                onClick={() => {
+                  setOrdersDeleteModalOpen(false);
+                  setOrdersDeleteMode('menu');
+                  setOrderPendingDelete(null);
+                }}
+                className="rounded-lg p-1 text-[#5C474E] hover:bg-white/70 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-4 text-xs">
+              {ordersDeleteMode === 'menu' && (
+                <div className="space-y-3">
+                  <p className="text-[#5C474E] leading-relaxed">
+                    اختر نوع الحذف المطلوب. <strong>تنبيه:</strong> حذف الطلبات لا يسترجع كميات المخزون تلقائياً.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setOrdersDeleteMode('specific')}
+                    className="flex w-full items-center justify-between rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] p-3.5 text-right transition hover:border-[#D97706] cursor-pointer"
+                  >
+                    <div>
+                      <p className="font-bold text-[#350D19]">حذف طلب محدد</p>
+                      <p className="mt-0.5 text-[11px] text-[#5C474E]">
+                        ابحث برقم الطلب أو الفاتورة أو اسم العميل أو الهاتف
+                      </p>
+                    </div>
+                    <Search className="h-4 w-4 shrink-0 text-[#B45309]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrdersDeleteMode('confirm_all_1')}
+                    className="flex w-full items-center justify-between rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5 text-right transition hover:bg-[#FFE4E6] cursor-pointer"
+                  >
+                    <div>
+                      <p className="font-bold text-[#BE123C]">
+                        حذف جميع الأوردرات بالكامل ({orders.length})
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#9F1239]">
+                        يتطلب تأكيدين متتاليين — لا يمكن التراجع بعد التنفيذ
+                      </p>
+                    </div>
+                    <AlertCircle className="h-4 w-4 shrink-0 text-[#BE123C]" />
+                  </button>
+                </div>
+              )}
+
+              {(ordersDeleteMode === 'confirm_all_1' || ordersDeleteMode === 'confirm_all_2') && (
+                <div className="space-y-4">
+                  <p className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3 leading-relaxed text-[#9F1239]">
+                    {ordersDeleteMode === 'confirm_all_1'
+                      ? `التأكيد الأول: سيتم حذف جميع الطلبات (${orders.length} طلب) مع بنودها نهائياً عبر admin_clear_orders دون تعديل كميات المخزون.`
+                      : 'التأكيد الثاني والنهائي: هل أنت متأكد تماماً من مسح سجل الأوردرات بالكامل من قاعدة البيانات؟'}
+                  </p>
+                  <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    <button
+                      type="button"
+                      disabled={ordersDeleteBusy}
+                      onClick={() => setOrdersDeleteMode('menu')}
+                      className="min-h-[40px] rounded-xl border border-[#E7DED8] bg-white px-4 text-xs font-bold text-[#3B242B] cursor-pointer"
+                    >
+                      رجوع
+                    </button>
+                    {ordersDeleteMode === 'confirm_all_1' ? (
+                      <button
+                        type="button"
+                        onClick={() => setOrdersDeleteMode('confirm_all_2')}
+                        className="min-h-[40px] rounded-xl bg-[#E11D48] px-4 text-xs font-bold text-white hover:bg-[#BE123C] cursor-pointer"
+                      >
+                        متابعة للتأكيد الثاني
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={ordersDeleteBusy}
+                        onClick={() => void handleClearAllOrders()}
+                        className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#9F1239] px-4 text-xs font-bold text-white hover:bg-[#881337] disabled:opacity-60 cursor-pointer"
+                      >
+                        {ordersDeleteBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>نعم، امسح جميع الأوردرات</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {ordersDeleteMode === 'specific' && (
+                <div className="space-y-3">
+                  {orderPendingDelete ? (
+                    <div className="space-y-4">
+                      <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3 space-y-1 text-[#9F1239]">
+                        <p className="font-bold">
+                          تأكيد حذف الطلب #{orderPendingDelete.order_number || orderPendingDelete.invoice_code || orderPendingDelete.id}
+                        </p>
+                        <p>
+                          العميل: {orderPendingDelete.customer_name} ({orderPendingDelete.customer_phone})
+                        </p>
+                        <p className="font-mono font-bold">
+                          الإجمالي: {formatCurrency(orderPendingDelete.total_amount)}
+                        </p>
+                        <p className="text-[11px]">
+                          ملاحظة: حذف الطلب لا يسترجع كميات المخزون تلقائياً.
+                        </p>
+                      </div>
+                      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <button
+                          type="button"
+                          disabled={ordersDeleteBusy}
+                          onClick={() => setOrderPendingDelete(null)}
+                          className="min-h-[40px] rounded-xl border border-[#E7DED8] bg-white px-4 text-xs font-bold text-[#3B242B] cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                        <button
+                          type="button"
+                          disabled={ordersDeleteBusy}
+                          onClick={() => void handleDeleteSingleOrder(orderPendingDelete)}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#E11D48] px-4 text-xs font-bold text-white hover:bg-[#BE123C] disabled:opacity-60 cursor-pointer"
+                        >
+                          {ordersDeleteBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          <span>تأكيد حذف الطلب</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8C737B]" />
+                        <input
+                          type="search"
+                          value={ordersDeleteSearch}
+                          onChange={(e) => setOrdersDeleteSearch(e.target.value)}
+                          placeholder="ابحث برقم الطلب، الفاتورة، الاسم، أو الهاتف..."
+                          className="box-border min-h-[40px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] pr-9 pl-3 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                        />
+                      </div>
+                      <div className="max-h-60 divide-y divide-[#F0E9E4] overflow-y-auto rounded-xl border border-[#E7DED8]">
+                        {filteredOrdersForDelete.length === 0 ? (
+                          <p className="p-5 text-center text-[#6E565E]">لا توجد طلبات مطابقة.</p>
+                        ) : (
+                          filteredOrdersForDelete.map((ord) => (
+                            <div
+                              key={`del-ord-${ord.id}`}
+                              className="flex items-center justify-between gap-2 p-2.5 hover:bg-[#FAF7F5]"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-bold text-[#1F1216]">
+                                  #{ord.order_number || '—'} · {ord.customer_name}
+                                </p>
+                                <p dir="ltr" className="text-right font-mono text-[10px] text-[#5C474E]">
+                                  {ord.invoice_code ? `${ord.invoice_code} · ` : ''}
+                                  {ord.customer_phone} · {formatCurrency(ord.total_amount)}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setOrderPendingDelete(ord)}
+                                className="shrink-0 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-1.5 text-[11px] font-bold text-[#BE123C] hover:bg-[#FFE4E6] cursor-pointer"
+                              >
+                                حذف
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOrdersDeleteMode('menu')}
+                        className="min-h-[38px] rounded-xl border border-[#E7DED8] bg-white px-4 text-xs font-bold text-[#3B242B] cursor-pointer"
+                      >
+                        رجوع
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -153,6 +153,38 @@
   animation: wa-pulse-ring 2.2s ease-out infinite;
 }
 
+@keyframes promo-marquee-rtl {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+.promo-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation-name: promo-marquee-rtl;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.promo-marquee-wrapper:hover .promo-marquee-track,
+.promo-marquee-wrapper:focus-within .promo-marquee-track,
+.promo-marquee-wrapper:active .promo-marquee-track,
+.promo-marquee-track[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-marquee-track {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
 /* Print helpers for thermal rolls (57/58/80/110mm), A5, A4, and custom mm sizes */
 #aya-print-portal {
   display: none;

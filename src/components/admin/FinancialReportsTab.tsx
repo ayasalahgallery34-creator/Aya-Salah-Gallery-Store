@@ -30,11 +30,23 @@ type OrderScopeMode = 'delivered' | 'non_cancelled';
 
 const IN_FLIGHT_STATUSES = new Set(['new', 'preparing', 'shipped']);
 
-function toLocalDateInput(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+const CAIRO_TZ = 'Africa/Cairo';
+const CAIRO_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: CAIRO_TZ,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function toCairoDateKey(input: Date | string): string {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const ms = Date.parse(trimmed);
+    if (Number.isNaN(ms)) return '';
+    return CAIRO_DATE_FORMATTER.format(new Date(ms));
+  }
+  return CAIRO_DATE_FORMATTER.format(input);
 }
 
 function summarizeOrders(list: Order[]) {
@@ -45,6 +57,8 @@ function summarizeOrders(list: Order[]) {
   let costTotal = 0;
   let missingCostItems = 0;
   let ordersMissingItems = 0;
+  let uncostedRevenue = 0;
+  let itemMismatchCount = 0;
   const sizeMap: Record<string, number> = {};
 
   for (const o of list) {
@@ -64,13 +78,26 @@ function summarizeOrders(list: Order[]) {
     const items = o.items || [];
     if (items.length === 0) {
       ordersMissingItems += 1;
+      uncostedRevenue += orderNetSales;
+      continue;
     }
+
+    let itemsSum = 0;
     for (const item of items) {
       const qty = Math.max(0, Number(item.quantity || 0));
+      const unitPrice = Math.max(0, Number(item.unit_price || 0));
+      const lineTotalRaw = Number(item.line_total);
+      const lineAmount =
+        Number.isFinite(lineTotalRaw) && lineTotalRaw >= 0 ? lineTotalRaw : unitPrice * qty;
+      itemsSum += lineAmount;
+
       const rawCost = item.cost_unit_price;
       const numericCost = Number(rawCost);
       if (rawCost === null || rawCost === undefined || !Number.isFinite(numericCost) || numericCost <= 0) {
-        if (qty > 0) missingCostItems += 1;
+        if (qty > 0) {
+          missingCostItems += 1;
+          uncostedRevenue += lineAmount;
+        }
       } else {
         costTotal += numericCost * qty;
       }
@@ -78,6 +105,10 @@ function summarizeOrders(list: Order[]) {
         const k = `${item.product_name} (${item.variant_label})`;
         sizeMap[k] = (sizeMap[k] || 0) + qty;
       }
+    }
+
+    if (Math.abs(itemsSum - orderNetSales) > 1 && Math.abs(itemsSum - orderDiscount - orderNetSales) > 1) {
+      itemMismatchCount += 1;
     }
   }
 
@@ -88,8 +119,11 @@ function summarizeOrders(list: Order[]) {
     netSales,
     shipping,
     costTotal,
+    grossProfit: netSales - costTotal,
     missingCostItems,
     ordersMissingItems,
+    uncostedRevenue,
+    itemMismatchCount,
     sizeEntries: Object.entries(sizeMap).sort((a, b) => b[1] - a[1]),
   };
 }
@@ -99,10 +133,10 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
   expenses,
   settings,
 }) => {
-  const todayStr = useMemo(() => toLocalDateInput(new Date()), []);
+  const todayStr = useMemo(() => toCairoDateKey(new Date()), []);
   const monthStartStr = useMemo(() => {
-    const now = new Date();
-    return toLocalDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
+    const [y, m] = toCairoDateKey(new Date()).split('-');
+    return `${y}-${m}-01`;
   }, []);
 
   const [range, setRange] = useState<RangePreset>('month');
@@ -116,39 +150,52 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
   const [includeSizesSummary, setIncludeSizesSummary] = useState(true);
 
   const bounds = useMemo(() => {
-    const now = new Date();
+    const [yStr, mStr] = todayStr.split('-');
+    const yearNum = Number(yStr);
+    const monthNum = Number(mStr);
     if (range === 'today') {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
-      return { start, end, label: `تقرير اليوم (${todayStr})` };
+      return {
+        startKey: todayStr,
+        endKey: todayStr,
+        label: `تقرير اليوم (${todayStr} · بتوقيت القاهرة)`,
+      };
     }
     if (range === 'month') {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
-      return { start, end, label: `تقرير الشهر الحالي` };
+      const lastDay = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
+      const startKey = `${yStr}-${mStr}-01`;
+      const endKey = `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
+      return {
+        startKey,
+        endKey,
+        label: `تقرير الشهر الحالي (${yStr}-${mStr} · بتوقيت القاهرة)`,
+      };
     }
     if (range === 'year') {
-      const start = new Date(now.getFullYear(), 0, 1).getTime();
-      const end = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
-      return { start, end, label: `تقرير السنة (${now.getFullYear()})` };
+      return {
+        startKey: `${yStr}-01-01`,
+        endKey: `${yStr}-12-31`,
+        label: `تقرير السنة (${yStr} · بتوقيت القاهرة)`,
+      };
     }
-    const rawStart = Date.parse(`${fromDate}T00:00:00.000`);
-    const rawEnd = Date.parse(`${toDate}T23:59:59.999`);
-    const start = Number.isNaN(rawStart) ? 0 : rawStart;
-    const end = Number.isNaN(rawEnd) ? Number.MAX_SAFE_INTEGER : rawEnd;
+    const cleanFrom = /^\d{4}-\d{2}-\d{2}$/.test(fromDate) ? fromDate : '0000-01-01';
+    const cleanTo = /^\d{4}-\d{2}-\d{2}$/.test(toDate) ? toDate : '9999-12-31';
+    const startKey = cleanFrom <= cleanTo ? cleanFrom : cleanTo;
+    const endKey = cleanFrom <= cleanTo ? cleanTo : cleanFrom;
     return {
-      start: Math.min(start, end),
-      end: Math.max(start, end),
-      label: `من ${fromDate} إلى ${toDate}`,
+      startKey,
+      endKey,
+      label: `من ${startKey} إلى ${endKey} (بتوقيت القاهرة)`,
     };
   }, [range, fromDate, toDate, todayStr]);
 
   const stats = useMemo(() => {
-    const inRangeNonCancelled = orders.filter((o) => {
-      if (o.status === 'cancelled') return false;
-      const ms = Date.parse(o.created_at);
-      return !Number.isNaN(ms) && ms >= bounds.start && ms <= bounds.end;
+    const inRangeOrders = orders.filter((o) => {
+      const key = toCairoDateKey(o.created_at);
+      return Boolean(key) && key >= bounds.startKey && key <= bounds.endKey;
     });
+
+    const cancelledOrders = inRangeOrders.filter((o) => o.status === 'cancelled');
+    const inRangeNonCancelled = inRangeOrders.filter((o) => o.status !== 'cancelled');
 
     const realizedOrders = inRangeNonCancelled.filter((o) => o.status === 'delivered');
     const inFlightOrders = inRangeNonCancelled.filter((o) => IN_FLIGHT_STATUSES.has(o.status));
@@ -157,14 +204,16 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
     const activeSummary = summarizeOrders(activeOrders);
     const realizedSummary = summarizeOrders(realizedOrders);
     const inFlightSummary = summarizeOrders(inFlightOrders);
+    const cancelledSummary = summarizeOrders(cancelledOrders);
 
     const filteredExpenses = expenses.filter((e) => {
-      const ms = Date.parse(`${e.expense_date}T12:00:00`);
-      return !Number.isNaN(ms) && ms >= bounds.start && ms <= bounds.end;
+      const key = toCairoDateKey(e.expense_date);
+      return Boolean(key) && key >= bounds.startKey && key <= bounds.endKey;
     });
 
     const expensesTotal = filteredExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
-    const netProfit = activeSummary.netSales - activeSummary.costTotal - expensesTotal;
+    const grossProfit = activeSummary.netSales - activeSummary.costTotal;
+    const netProfit = grossProfit - expensesTotal;
 
     return {
       ordersCount: activeSummary.count,
@@ -173,13 +222,17 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
       sales: activeSummary.netSales,
       shipping: activeSummary.shipping,
       costTotal: activeSummary.costTotal,
+      grossProfit,
       missingCostItems: activeSummary.missingCostItems,
       ordersMissingItems: activeSummary.ordersMissingItems,
+      uncostedRevenue: activeSummary.uncostedRevenue,
+      itemMismatchCount: activeSummary.itemMismatchCount,
       expensesTotal,
       netProfit,
       sizeEntries: activeSummary.sizeEntries,
       realized: realizedSummary,
       inFlight: inFlightSummary,
+      cancelled: cancelledSummary,
     };
   }, [orders, expenses, bounds, orderScope]);
 
@@ -358,25 +411,35 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
         </p>
       </div>
 
-      {/* Warning when cost_unit_price or items are missing */}
-      {(stats.missingCostItems > 0 || stats.ordersMissingItems > 0) && (
+      {/* Warning when cost_unit_price, items, or line sums need attention */}
+      {(stats.missingCostItems > 0 || stats.ordersMissingItems > 0 || stats.itemMismatchCount > 0) && (
         <div
           role="alert"
           className="no-print flex items-start gap-2.5 rounded-2xl border border-[#F59E0B]/60 bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E]"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
           <div className="space-y-0.5">
-            <p className="font-bold">تنبيه دقة حساب الأرباح (تكلفة ناقصة)</p>
+            <p className="font-bold">تنبيه دقة حساب الأرباح</p>
             <p className="leading-relaxed">
               {stats.missingCostItems > 0 && (
                 <span>
-                  يوجد <strong className="font-mono tabular-nums">{stats.missingCostItems}</strong> بند بدون سعر تكلفة مسجّل (<code className="font-mono">cost_unit_price</code>) وقد يبدو صافي الربح أعلى من الفعلي.
+                  يوجد <strong className="font-mono tabular-nums">{stats.missingCostItems}</strong> بند بدون سعر تكلفة مسجّل (<code className="font-mono">cost_unit_price</code>).
                 </span>
               )}
               {stats.missingCostItems > 0 && stats.ordersMissingItems > 0 && ' '}
               {stats.ordersMissingItems > 0 && (
                 <span>
-                  كما يوجد <strong className="font-mono tabular-nums">{stats.ordersMissingItems}</strong> طلب بدون تفاصيل أصناف محمّلة.
+                  ويوجد <strong className="font-mono tabular-nums">{stats.ordersMissingItems}</strong> طلب بدون تفاصيل أصناف محمّلة.
+                </span>
+              )}
+              {stats.uncostedRevenue > 0 && (
+                <span>
+                  {' '}إجمالي الإيراد غير محسوب التكلفة: <strong className="font-mono tabular-nums">{formatCurrency(stats.uncostedRevenue)}</strong> (قد يبدو صافي الربح أعلى من الفعلي).
+                </span>
+              )}
+              {stats.itemMismatchCount > 0 && (
+                <span>
+                  {' '}ملاحظة مراجعة: <strong className="font-mono tabular-nums">{stats.itemMismatchCount}</strong> طلب يختلف فيه مجموع الأصناف عن صافي الطلب بأكثر من 1 ج.م.
                 </span>
               )}
             </p>
@@ -384,8 +447,8 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
         </div>
       )}
 
-      {/* Realized vs In-flight separation banner */}
-      <div className="no-print grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {/* Realized vs In-flight vs Cancelled reconciliation banner */}
+      <div className="no-print grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-[#D6C7BE] bg-white px-4 py-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="font-bold text-[#4A1525]">طلبات محققة (تم التسليم)</span>
@@ -400,7 +463,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
         <div className="rounded-xl border border-[#FDBA74] bg-[#FFF7ED] px-4 py-3 text-xs">
           <div className="flex items-center justify-between gap-2">
             <span className="font-bold text-[#9A3412]">
-              طلبات قيد التنفيذ (جديد / تجهيز / شحن)
+              قيد التنفيذ (جديد / تجهيز / شحن)
             </span>
             <span className="font-mono font-extrabold text-[#9A3412] tabular-nums">
               {stats.inFlight.count} طلب
@@ -410,10 +473,23 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
             {formatCurrency(stats.inFlight.netSales)}
           </p>
         </div>
+        <div className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[#BE123C]">
+              طلبات ملغاة (مستبعدة من الربح)
+            </span>
+            <span className="font-mono font-extrabold text-[#BE123C] tabular-nums">
+              {stats.cancelled.count} طلب
+            </span>
+          </div>
+          <p className="mt-1 font-mono text-sm font-extrabold text-[#BE123C] tabular-nums">
+            {formatCurrency(stats.cancelled.netSales)}
+          </p>
+        </div>
       </div>
 
       {/* KPI cards */}
-      <div className="no-print grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="no-print grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
           <div className="flex items-center justify-between text-xs text-[#5C474E]">
             <span>إجمالي المبيعات (قبل الخصم)</span>
@@ -442,6 +518,32 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
 
         <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
           <div className="flex items-center justify-between text-xs text-[#5C474E]">
+            <span>تكلفة البضاعة المباعة</span>
+            <Wallet className="h-4 w-4 text-[#B45309]" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-extrabold text-[#1F1216] tabular-nums">
+            {formatCurrency(stats.costTotal)}
+          </p>
+          <p className="mt-1 text-[11px] text-[#5C474E] tabular-nums">
+            مجمل الربح: {formatCurrency(stats.grossProfit)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#5C474E]">
+            <span>المصروفات التشغيلية</span>
+            <Wallet className="h-4 w-4 text-[#EA580C]" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-extrabold text-[#1F1216] tabular-nums">
+            {formatCurrency(stats.expensesTotal)}
+          </p>
+          <p className="mt-1 text-[11px] text-[#5C474E]">
+            عن كامل الفترة المختارة
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
+          <div className="flex items-center justify-between text-xs text-[#5C474E]">
             <span>إجمالي الشحن (منفصل)</span>
             <Truck className="h-4 w-4 text-[#D97706]" />
           </div>
@@ -450,26 +552,16 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[#D6C7BE] bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-[#5C474E]">
-            <span>التكلفة والمصروفات</span>
-            <Wallet className="h-4 w-4 text-[#EA580C]" />
-          </div>
-          <p className="mt-2 font-mono text-lg font-extrabold text-[#1F1216] tabular-nums">
-            {formatCurrency(stats.costTotal + stats.expensesTotal)}
-          </p>
-          <p className="mt-1 text-[11px] text-[#5C474E] tabular-nums">
-            تكلفة {formatCurrency(stats.costTotal)} · مصروفات {formatCurrency(stats.expensesTotal)}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-[#350D19] bg-gradient-to-l from-[#350D19] to-[#4A1525] p-4 text-white shadow-sm sm:col-span-2 lg:col-span-1">
+        <div className="rounded-2xl border border-[#350D19] bg-gradient-to-l from-[#350D19] to-[#4A1525] p-4 text-white shadow-sm">
           <div className="flex items-center justify-between text-xs text-white/90">
             <span>صافي الربح</span>
             <TrendingUp className="h-4 w-4 text-[#FBBF24]" />
           </div>
           <p className="mt-2 font-mono text-lg font-extrabold tabular-nums">
             {formatCurrency(stats.netProfit)}
+          </p>
+          <p className="mt-1 text-[11px] text-white/80">
+            مجمل الربح − المصروفات
           </p>
         </div>
       </div>
@@ -505,6 +597,12 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
               {stats.inFlight.count} ({formatCurrency(stats.inFlight.netSales)})
             </dd>
           </div>
+          <div className="print-break-avoid flex justify-between gap-2 py-2 text-[#BE123C]">
+            <dt>طلبات ملغاة (مستبعدة من الربح)</dt>
+            <dd className="font-mono tabular-nums">
+              {stats.cancelled.count} ({formatCurrency(stats.cancelled.netSales)})
+            </dd>
+          </div>
           <div className="print-break-avoid flex justify-between gap-2 py-2">
             <dt>إجمالي المبيعات (قبل الخصم)</dt>
             <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.grossSales)}</dd>
@@ -523,12 +621,16 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
             <dt>تكلفة البضاعة المباعة</dt>
             <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.costTotal)}</dd>
           </div>
+          <div className="print-break-avoid flex justify-between gap-2 py-2 font-bold text-[#350D19]">
+            <dt>مجمل الربح (المبيعات − التكلفة)</dt>
+            <dd className="font-mono tabular-nums">{formatCurrency(stats.grossProfit)}</dd>
+          </div>
           <div className="print-break-avoid flex justify-between gap-2 py-2">
-            <dt>المصروفات التشغيلية</dt>
+            <dt>المصروفات التشغيلية (عن كامل الفترة)</dt>
             <dd className="font-mono font-bold tabular-nums">{formatCurrency(stats.expensesTotal)}</dd>
           </div>
           <div className="print-break-avoid flex justify-between gap-2 py-2 text-sm font-extrabold text-[#4A1525]">
-            <dt>صافي الربح</dt>
+            <dt>صافي الربح (مجمل الربح − المصروفات)</dt>
             <dd className="font-mono tabular-nums">{formatCurrency(stats.netProfit)}</dd>
           </div>
           <div className="print-break-avoid flex justify-between gap-2 py-2 text-[#5C474E]">
@@ -537,10 +639,12 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
           </div>
         </dl>
 
-        {(stats.missingCostItems > 0 || stats.ordersMissingItems > 0) && (
+        {(stats.missingCostItems > 0 || stats.ordersMissingItems > 0 || stats.itemMismatchCount > 0) && (
           <p className="print-break-avoid mt-3 rounded-lg border border-[#F59E0B]/50 bg-[#FFFBEB] p-2 text-[10px] font-semibold text-[#92400E]">
-            تنبيه: {stats.missingCostItems} بند بدون تكلفة مسجلة (cost_unit_price) و
-            {stats.ordersMissingItems} طلب بدون أصناف محمّلة.
+            تنبيه: {stats.missingCostItems} بند بدون تكلفة (cost_unit_price) و
+            {stats.ordersMissingItems} طلب بدون أصناف محمّلة
+            {stats.uncostedRevenue > 0 ? ` — إيراد غير محسوب التكلفة: ${formatCurrency(stats.uncostedRevenue)}` : ''}
+            {stats.itemMismatchCount > 0 ? ` — ${stats.itemMismatchCount} طلب به فرق مجموع أصناف > 1 ج.م` : ''}.
           </p>
         )}
 

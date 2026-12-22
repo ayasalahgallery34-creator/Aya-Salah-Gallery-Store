@@ -35,14 +35,14 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
   const logoSrc = !logoFailed ? settings.logo_url || BRAND_LOGO_URL : '';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[#D97706]/35 bg-gradient-to-l from-[#350D19] via-[#4A1525] to-[#6B1D34] text-white shadow-md">
+    <header className="sticky top-0 z-40 border-b border-[#E2D5C8] bg-[#F4EDE6] text-[#350D19] shadow-xs">
       <div className="mx-auto flex w-full max-w-7xl min-w-0 items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6 lg:gap-8">
         {/* Brand lockup */}
         <a
           href="#top"
-          className="flex min-w-0 items-center gap-2 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:gap-2.5"
+          className="flex min-w-0 items-center gap-2 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:gap-2.5"
         >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#D97706]/80 bg-white shadow-sm sm:h-10 sm:w-10">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#D97706]/70 bg-white shadow-xs sm:h-10 sm:w-10">
             {logoSrc ? (
               <img
                 src={logoSrc}
@@ -57,7 +57,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           </div>
           <span
             dir="ltr"
-            className="min-w-0 truncate font-display text-xs font-extrabold tracking-wide text-white min-[420px]:text-sm sm:text-base"
+            className="min-w-0 truncate font-display text-xs font-extrabold tracking-wide text-[#350D19] min-[420px]:text-sm sm:text-base"
           >
             {settings.store_name || BRAND_NAME}
           </span>
@@ -71,7 +71,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="ابحثي عن منتج، كود، أو قسم..."
-            className="w-full rounded-xl border border-white/85 bg-white py-2 pr-10 pl-9 text-sm text-[#1F1216] placeholder:text-[#7A6169] shadow-xs transition focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/50"
+            className="w-full rounded-xl border border-[#D6C7BE] bg-white py-2 pr-10 pl-9 text-sm text-[#1F1216] placeholder:text-[#7A6169] shadow-xs transition focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#D97706]/30"
           />
           {searchQuery && (
             <button
@@ -93,10 +93,10 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
             <button
               type="button"
               onClick={onOpenCompare}
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-xl border border-white/25 bg-white/10 px-2 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:px-3 sm:gap-1.5"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-xl border border-[#D6C7BE] bg-white px-2 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3 sm:gap-1.5"
               title="مقارنة المنتجات"
             >
-              <Scale className="h-4 w-4 text-[#FBBF24]" />
+              <Scale className="h-4 w-4 text-[#B45309]" />
               <span className="tabular-nums">{compareCount}</span>
             </button>
           )}
@@ -104,27 +104,27 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenAdmin}
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:px-3"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-2.5 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3"
             aria-label={isAdminLoggedIn ? 'لوحة الإدارة' : 'الإدارة'}
             title={isAdminLoggedIn ? 'لوحة الإدارة' : 'الإدارة'}
           >
-            <Lock className="h-4 w-4 text-[#FDE68A]" />
+            <Lock className="h-4 w-4 text-[#B45309]" />
             <span className="hidden sm:inline">الإدارة</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenWishlist}
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-xl border border-white/25 bg-white/10 px-2 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:gap-1.5 sm:px-3"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-xl border border-[#D6C7BE] bg-white px-2 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:gap-1.5 sm:px-3"
             aria-label="المفضلة"
             title="المفضلة"
           >
             <Heart
               className={`h-4 w-4 ${
-                wishlistCount > 0 ? 'fill-white/85 text-white' : 'text-white/90'
+                wishlistCount > 0 ? 'fill-[#4A1525] text-[#4A1525]' : 'text-[#4A1525]'
               }`}
             />
-            <span className="rounded-md bg-white/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+            <span className="rounded-md bg-[#EAE0D5] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#350D19] tabular-nums">
               {wishlistCount}
             </span>
           </button>
@@ -132,10 +132,10 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenCart}
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 py-2 text-xs font-extrabold text-[#4A1525] shadow-sm transition hover:bg-[#FAF7F5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:gap-2 sm:px-3.5"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-[#4A1525] px-2.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#350D19] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:gap-2 sm:px-3.5"
             aria-label="سلة التسوق"
           >
-            <ShoppingBag className="h-4 w-4 text-[#D97706]" />
+            <ShoppingBag className="h-4 w-4 text-[#FBBF24]" />
             <span className="hidden sm:inline">السلة</span>
             <span className="rounded-md bg-[#EA580C] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
               {cartCount}
@@ -145,7 +145,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
       </div>
 
       {/* Compact mobile search row */}
-      <div className="border-t border-white/15 px-4 py-2 md:hidden">
+      <div className="border-t border-[#E2D5C8] px-4 py-2 md:hidden">
         <div className="relative">
           <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A6169]" />
           <input
@@ -153,7 +153,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="ابحثي عن منتج أو كود..."
-            className="w-full rounded-lg border border-white/85 bg-white py-1.5 pr-9 pl-8 text-xs text-[#1F1216] placeholder:text-[#7A6169] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/50"
+            className="w-full rounded-lg border border-[#D6C7BE] bg-white py-1.5 pr-9 pl-8 text-xs text-[#1F1216] placeholder:text-[#7A6169] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#D97706]/30"
           />
           {searchQuery && (
             <button

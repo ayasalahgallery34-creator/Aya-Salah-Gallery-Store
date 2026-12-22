@@ -37,7 +37,13 @@ import {
 } from '../lib/pricing';
 import { getProductImages } from '../lib/productMedia';
 import { getDeterministicProductReviews } from '../lib/productReviews';
-import { BRAND_NAME } from '../lib/brand';
+import {
+  BRAND_NAME,
+  extractProductPromoMarquee,
+  extractPromoMarqueeConfig,
+  parsePromoMarqueeLines,
+} from '../lib/brand';
+import { PromoMarqueeStrip } from './PromoMarqueeStrip';
 import { buildWhatsAppUrl, resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 type ProductTabKey = 'description' | 'specs' | 'reviews' | 'brand' | 'shipping';
@@ -285,8 +291,38 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     { key: 'shipping', label: 'الشحن والتوصيل' },
   ];
 
+  const productMarquee = useMemo(() => {
+    const customCfg = extractProductPromoMarquee(product);
+    if (customCfg.mode === 'hidden') {
+      return { phrases: [] as string[], speed: 28, variant: 'product' as const };
+    }
+    if (customCfg.mode === 'custom') {
+      const customLines = parsePromoMarqueeLines(customCfg.text);
+      if (customLines.length > 0) {
+        return { phrases: customLines, speed: 28, variant: 'product' as const };
+      }
+    }
+    const globalCfg = extractPromoMarqueeConfig(settings);
+    if (globalCfg.enabled && globalCfg.phrases.length > 0) {
+      return {
+        phrases: globalCfg.phrases,
+        speed: globalCfg.speed_seconds || 28,
+        variant: 'global' as const,
+      };
+    }
+    return { phrases: [] as string[], speed: 28, variant: 'global' as const };
+  }, [product, settings]);
+
   return (
     <div className="bg-[#FAF7F5] text-[#1F1216] pb-24">
+      {productMarquee.phrases.length > 0 && (
+        <PromoMarqueeStrip
+          phrases={productMarquee.phrases}
+          speedSeconds={productMarquee.speed}
+          variant={productMarquee.variant}
+          label="عروض ومميزات المنتج"
+        />
+      )}
       <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-7">
         {/* Back / Breadcrumb */}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">

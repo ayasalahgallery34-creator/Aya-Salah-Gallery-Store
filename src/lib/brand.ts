@@ -1,4 +1,15 @@
-import type { Category, HeaderBannersConfig, PaymentMethodConfig, PaymentMethodKey, PromoBannerConfig, StoreSettings } from '../types';
+import type {
+  Category,
+  HeaderBannersConfig,
+  PaymentMethodConfig,
+  PaymentMethodKey,
+  Product,
+  ProductPromoMarqueeConfig,
+  ProductPromoMarqueeMode,
+  PromoBannerConfig,
+  PromoMarqueeConfig,
+  StoreSettings,
+} from '../types';
 
 export const BRAND_NAME = 'AYA SALAH GALLERY';
 export const BRAND_ARABIC_TAGLINE = 'المنتجات السعودية في بيتك';
@@ -300,6 +311,83 @@ export function extractPromoBannerConfig(
         : DEFAULT_PROMO_BANNER.cta_label,
     ends_at: typeof raw.ends_at === 'string' ? raw.ends_at.trim() : '',
   };
+}
+
+export const PROMO_MARQUEE_MODE_SPEC_KEY = '__promo_marquee_mode__';
+export const PROMO_MARQUEE_TEXT_SPEC_KEY = '__promo_marquee_text__';
+
+export const DEFAULT_PROMO_MARQUEE: PromoMarqueeConfig = {
+  enabled: true,
+  phrases: [
+    'شحن سريع لجميع محافظات مصر',
+    'منتجات أصلية بضمان معتمد',
+    'عروض حصرية لفترة محدودة',
+    'دفع آمن عند الاستلام أو أونلاين',
+  ],
+  speed_seconds: 28,
+};
+
+export function parsePromoMarqueeLines(raw: string): string[] {
+  return String(raw || '')
+    .split(/[\n|]+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+export function extractPromoMarqueeConfig(
+  settings: StoreSettings | null | undefined
+): PromoMarqueeConfig {
+  const pm = (settings?.payment_methods ?? {}) as Record<string, unknown>;
+  const raw = pm.__promo_marquee__ as Partial<PromoMarqueeConfig> | undefined;
+  if (!raw || typeof raw !== 'object') {
+    return {
+      enabled: DEFAULT_PROMO_MARQUEE.enabled,
+      phrases: [...DEFAULT_PROMO_MARQUEE.phrases],
+      speed_seconds: DEFAULT_PROMO_MARQUEE.speed_seconds,
+    };
+  }
+  const phrases = Array.isArray(raw.phrases)
+    ? raw.phrases.map((p) => String(p || '').trim()).filter(Boolean)
+    : typeof (raw as { text?: unknown }).text === 'string'
+      ? parsePromoMarqueeLines(String((raw as { text?: unknown }).text))
+      : [...DEFAULT_PROMO_MARQUEE.phrases];
+  const speedNum = Number(raw.speed_seconds);
+  return {
+    enabled: raw.enabled !== false,
+    phrases,
+    speed_seconds:
+      Number.isFinite(speedNum) && speedNum >= 12 && speedNum <= 90
+        ? Math.round(speedNum)
+        : DEFAULT_PROMO_MARQUEE.speed_seconds,
+  };
+}
+
+export function extractProductPromoMarquee(
+  product: Pick<Product, 'extra_specs'> | null | undefined
+): ProductPromoMarqueeConfig {
+  const rawSpecs = product?.extra_specs;
+  let modeRaw = '';
+  let textRaw = '';
+
+  if (Array.isArray(rawSpecs)) {
+    for (const item of rawSpecs) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.key === PROMO_MARQUEE_MODE_SPEC_KEY) modeRaw = String(item.value ?? '').trim();
+      if (item.key === PROMO_MARQUEE_TEXT_SPEC_KEY) textRaw = String(item.value ?? '').trim();
+    }
+  } else if (rawSpecs && typeof rawSpecs === 'object') {
+    const rec = rawSpecs as Record<string, unknown>;
+    modeRaw = String(rec[PROMO_MARQUEE_MODE_SPEC_KEY] ?? '').trim();
+    textRaw = String(rec[PROMO_MARQUEE_TEXT_SPEC_KEY] ?? '').trim();
+  }
+
+  let mode: ProductPromoMarqueeMode = 'global';
+  if (modeRaw === 'custom' || modeRaw === 'hidden' || modeRaw === 'global') {
+    mode = modeRaw;
+  } else if (textRaw) {
+    mode = 'custom';
+  }
+  return { mode, text: textRaw };
 }
 
 export const STORE_CATEGORIES: Category[] = [

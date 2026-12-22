@@ -14,7 +14,7 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={install}
         aria-label="تثبيت تطبيق المتجر"
-        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer sm:px-3"
+        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-2.5 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3"
         title="تثبيت تطبيق المتجر"
       >
         <Download className="h-4 w-4 shrink-0" />
@@ -30,7 +30,7 @@ export const PWAInstallButton: React.FC = () => {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           aria-label="تثبيت تطبيق المتجر"
-          className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer sm:px-3"
+          className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-2.5 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3"
         >
           <Download className="h-4 w-4 shrink-0" />
           <span className="hidden sm:inline">تثبيت المتجر</span>
