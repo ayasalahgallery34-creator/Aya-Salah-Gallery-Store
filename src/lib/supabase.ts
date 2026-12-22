@@ -8,7 +8,11 @@ import type {
   Product,
   StorePulse,
 } from '../types';
-import { getDefaultStoreSettings, normalizeStoreSettings } from './brand';
+import {
+  getDefaultStoreSettings,
+  normalizePaymentMethodKey,
+  normalizeStoreSettings,
+} from './brand';
 
 export const DEFAULT_SUPABASE_URL = 'https://elderesmiowwkgpbvffw.supabase.co';
 export const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_Pw_-T9wdfSNze9F3FXAhlw_FdUTpcpw';
@@ -210,4 +214,80 @@ export function mergeNestedMetaKeys(
     }
   }
   return { ...merged, ...overrides };
+}
+
+export interface CreateOrderSecureItem {
+  product_id: string;
+  product_code: string | null;
+  product_name: string;
+  variant_id: string | null;
+  variant_label: string | null;
+  quantity: number;
+  unit_price: number;
+  original_price: number;
+}
+
+export interface CreateOrderSecureParams {
+  customerName: string;
+  customerPhone: string;
+  customerPhone2: string | null;
+  governorateId: string;
+  notes: string | null;
+  paymentMethod: unknown;
+  items: CreateOrderSecureItem[];
+}
+
+export interface CreateOrderSecureResult {
+  paymentMethod: 'cod' | 'instapay' | 'vodafone_cash';
+  record: Record<string, unknown>;
+}
+
+export async function createOrderSecure(
+  params: CreateOrderSecureParams
+): Promise<CreateOrderSecureResult> {
+  const canonicalPaymentMethod = normalizePaymentMethodKey(params.paymentMethod);
+  if (!canonicalPaymentMethod) {
+    throw new Error('يرجى اختيار وسيلة دفع صالحة (الدفع عند الاستلام، إنستا باي، أو فودافون كاش).');
+  }
+  if (!params.governorateId || !params.governorateId.trim()) {
+    throw new Error('يرجى اختيار محافظة نشطة من القائمة لإتمام الطلب.');
+  }
+
+  const { data: orderData, error: rpcError } = await supabase.rpc('create_order_secure', {
+    p_customer_name: params.customerName,
+    p_customer_phone: params.customerPhone,
+    p_customer_phone_2: params.customerPhone2,
+    p_governorate_id: params.governorateId.trim(),
+    p_items: params.items,
+    p_notes: params.notes,
+    p_payment_method: canonicalPaymentMethod,
+  });
+
+  const bodyErr =
+    orderData && typeof orderData === 'object' && !Array.isArray(orderData)
+      ? (orderData as Record<string, unknown>)
+      : null;
+  const bodyFailed =
+    bodyErr &&
+    (bodyErr.ok === false ||
+      bodyErr.success === false ||
+      (typeof bodyErr.error === 'string' && bodyErr.error.trim().length > 0));
+
+  if (rpcError || !orderData || bodyFailed) {
+    const errCode = String(rpcError?.code || bodyErr?.code || 'ORDER_ERROR').trim();
+    const errMessage = String(
+      rpcError?.message || bodyErr?.error || bodyErr?.message || 'تعذر تسجيل الطلب على الخادم.'
+    ).trim();
+    if (errCode === '42501' || errMessage.toLowerCase().includes('row-level security')) {
+      throw new Error(`[${errCode}] تعذر تسجيل الطلب بسبب صلاحيات قاعدة البيانات: ${errMessage}`);
+    }
+    throw new Error(`[${errCode}] ${errMessage}`);
+  }
+
+  const record =
+    bodyErr && bodyErr.order && typeof bodyErr.order === 'object'
+      ? (bodyErr.order as Record<string, unknown>)
+      : bodyErr || {};
+
+  return { paymentMethod: canonicalPaymentMethod, record };
 }

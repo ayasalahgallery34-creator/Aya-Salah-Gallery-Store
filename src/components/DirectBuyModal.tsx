@@ -33,13 +33,8 @@ import {
   isStoreShippingStopped,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
-import {
-  getPaymentMethodConfig,
-  normalizeDigits,
-  normalizePaymentMethodKey,
-  normalizeStoreSettings,
-} from '../lib/brand';
-import { supabase } from '../lib/supabase';
+import { getPaymentMethodConfig, normalizeDigits, normalizeStoreSettings } from '../lib/brand';
+import { createOrderSecure, supabase } from '../lib/supabase';
 import {
   buildWhatsAppInvoiceMessage,
   buildWhatsAppUrl,
@@ -119,7 +114,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
 
   // Only fetch active governorates with explicit error handling if parent prop is empty
   useEffect(() => {
-    if (!target || shippingStopped || activePropGovs.length > 0) {
+    if (!target || activePropGovs.length > 0) {
       setDirectGovsError(null);
       return;
     }
@@ -154,7 +149,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [target, shippingStopped, activePropGovs.length]);
+  }, [target, activePropGovs.length]);
 
   useEffect(() => {
     const enabledMap: Record<PaymentMethodKey, boolean> = {
@@ -181,7 +176,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
     const subtotal = price.finalPrice * safeQty;
     const discountTotal = price.discountAmount * safeQty;
     const originalSubtotal = subtotal + discountTotal;
-    const selectedGov = shippingStopped ? undefined : directGovs.find((g) => g.id === directGovId);
+    const selectedGov = directGovs.find((g) => g.id === directGovId);
     const shipping = computeShippingFee(
       subtotal,
       selectedGov ? Number(selectedGov.shipping_fee || 0) : 0,
@@ -246,32 +241,24 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       setDirectError('يرجى إدخال رقم هاتف صحيح (11 رقم).');
       return;
     }
-    if (!shippingStopped) {
-      if (directGovsLoading) {
-        setDirectError('جاري تحميل قائمة المحافظات المتاحة للشحن، يرجى الانتظار لحظة.');
-        return;
-      }
-      if (directGovsError) {
-        setDirectError(directGovsError);
-        return;
-      }
-      if (directGovs.length === 0) {
-        setDirectError('تعذر تحميل قائمة المحافظات المتاحة للشحن حالياً. يرجى إعادة المحاولة أو التواصل عبر واتساب.');
-        return;
-      }
-      if (!directGovId || !directGovs.some((g) => g.id === directGovId)) {
-        setDirectError('يرجى اختيار محافظة نشطة من القائمة لحساب الشحن.');
-        return;
-      }
+    if (directGovsLoading) {
+      setDirectError('جاري تحميل قائمة المحافظات المتاحة للشحن، يرجى الانتظار لحظة.');
+      return;
+    }
+    if (directGovsError) {
+      setDirectError(directGovsError);
+      return;
+    }
+    if (directGovs.length === 0) {
+      setDirectError('تعذر تحميل قائمة المحافظات المتاحة للشحن حالياً. يرجى إعادة المحاولة أو التواصل عبر واتساب.');
+      return;
+    }
+    if (!directGovId || !directGovs.some((g) => g.id === directGovId)) {
+      setDirectError('يرجى اختيار المحافظة من القائمة لإتمام الطلب.');
+      return;
     }
     if (!directAddress.trim()) {
       setDirectError('يرجى إدخال العنوان بالتفصيل.');
-      return;
-    }
-
-    const canonicalPaymentMethod = normalizePaymentMethodKey(directPaymentMethod);
-    if (!canonicalPaymentMethod) {
-      setDirectError('يرجى اختيار وسيلة دفع صالحة (الدفع عند الاستلام، إنستا باي، أو فودافون كاش).');
       return;
     }
 
@@ -296,41 +283,16 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
           .filter(Boolean)
           .join(' | ') || null;
 
-      const { data: orderData, error: rpcError } = await supabase.rpc('create_order_secure', {
-        p_customer_name: directName.trim(),
-        p_customer_phone: cleanPhone,
-        p_customer_phone_2: normalizeDigits(directPhone2).replace(/[^\d+]/g, '') || null,
-        p_governorate_id: shippingStopped ? null : directGovId,
-        p_notes: combinedNotes,
-        p_payment_method: canonicalPaymentMethod,
-        p_items: rpcItems,
-      });
-
-      const bodyErr =
-        orderData && typeof orderData === 'object' && !Array.isArray(orderData)
-          ? (orderData as Record<string, unknown>)
-          : null;
-      const bodyFailed =
-        bodyErr &&
-        (bodyErr.ok === false ||
-          bodyErr.success === false ||
-          (typeof bodyErr.error === 'string' && bodyErr.error.trim().length > 0));
-
-      if (rpcError || !orderData || bodyFailed) {
-        const errCode = String(rpcError?.code || bodyErr?.code || 'ORDER_ERROR').trim();
-        const errMessage = String(
-          rpcError?.message || bodyErr?.error || bodyErr?.message || 'تعذر تسجيل الطلب على الخادم.'
-        ).trim();
-        if (errCode === '42501' || errMessage.toLowerCase().includes('row-level security')) {
-          throw new Error(`[${errCode}] تعذر تسجيل الطلب بسبب صلاحيات قاعدة البيانات: ${errMessage}`);
-        }
-        throw new Error(`[${errCode}] ${errMessage}`);
-      }
-
-      const rawRecord =
-        bodyErr && bodyErr.order && typeof bodyErr.order === 'object'
-          ? (bodyErr.order as Record<string, unknown>)
-          : bodyErr || {};
+      const { paymentMethod: canonicalPaymentMethod, record: rawRecord } =
+        await createOrderSecure({
+          customerName: directName.trim(),
+          customerPhone: cleanPhone,
+          customerPhone2: normalizeDigits(directPhone2).replace(/[^\d+]/g, '') || null,
+          governorateId: directGovId,
+          notes: combinedNotes,
+          paymentMethod: directPaymentMethod,
+          items: rpcItems,
+        });
 
       const persistedSubtotal = Number(rawRecord.subtotal ?? directSummary.subtotal);
       const persistedDiscount = Number(rawRecord.discount_total ?? directSummary.discountTotal);
@@ -566,35 +528,33 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                     className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm text-right focus:border-[#D97706] focus:bg-white focus:outline-none"
                   />
                 </div>
-                {!shippingStopped && (
-                  <div className="space-y-1.5">
-                    <select
-                      required
-                      disabled={directGovsLoading}
-                      value={directGovId}
-                      onChange={(e) => setDirectGovId(e.target.value)}
-                      className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none disabled:opacity-60"
-                    >
-                      <option value="">
-                        {directGovsLoading
-                          ? 'جاري تحميل المحافظات...'
-                          : directGovs.length > 0
-                          ? 'اختر المحافظة *'
-                          : 'لا توجد محافظات متاحة حالياً'}
+                <div className="space-y-1.5">
+                  <select
+                    required
+                    disabled={directGovsLoading}
+                    value={directGovId}
+                    onChange={(e) => setDirectGovId(e.target.value)}
+                    className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none disabled:opacity-60"
+                  >
+                    <option value="">
+                      {directGovsLoading
+                        ? 'جاري تحميل المحافظات...'
+                        : directGovs.length > 0
+                        ? 'اختر المحافظة *'
+                        : 'لا توجد محافظات متاحة حالياً'}
+                    </option>
+                    {directGovs.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {shippingStopped ? g.name : `${g.name} — ${formatCurrency(g.shipping_fee)}`}
                       </option>
-                      {directGovs.map((g) => (
-                        <option key={g.id} value={g.id}>
-                          {g.name} — {formatCurrency(g.shipping_fee)}
-                        </option>
-                      ))}
-                    </select>
-                    {directGovsError && (
-                      <p className="text-[11px] font-semibold text-red-600">
-                        {directGovsError}
-                      </p>
-                    )}
-                  </div>
-                )}
+                    ))}
+                  </select>
+                  {directGovsError && (
+                    <p className="text-[11px] font-semibold text-red-600">
+                      {directGovsError}
+                    </p>
+                  )}
+                </div>
                 <textarea
                   rows={2}
                   value={directAddress}

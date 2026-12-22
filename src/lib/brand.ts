@@ -205,8 +205,15 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
   const mergedPm: Record<string, unknown> = { ...rawPm };
 
   (['cod', 'instapay', 'vodafone_cash'] as const).forEach((key) => {
-    const incoming = (rawPm[key] || {}) as Partial<PaymentMethodConfig>;
+    const rawEntry = rawPm[key];
+    const incoming =
+      rawEntry && typeof rawEntry === 'object' && !Array.isArray(rawEntry)
+        ? (rawEntry as Partial<PaymentMethodConfig>)
+        : {};
     const cleanIncoming: Partial<PaymentMethodConfig> = { ...incoming };
+    const rawEnabled = (incoming as Record<string, unknown>).enabled;
+    cleanIncoming.enabled =
+      rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0 ? false : true;
     if (containsLegacyToken(cleanIncoming.account_name)) {
       cleanIncoming.account_name = BRAND_NAME;
     }
@@ -420,11 +427,17 @@ export function getPaymentMethodConfig(
   key: 'cod' | 'instapay' | 'vodafone_cash'
 ): PaymentMethodConfig {
   const defaults = getDefaultPaymentMethods();
-  const pm = (settings?.payment_methods ?? {}) as Record<string, Partial<PaymentMethodConfig>>;
-  const current = pm[key] ?? {};
+  const pm = (settings?.payment_methods ?? {}) as Record<string, unknown>;
+  const rawEntry = pm[key];
+  const current =
+    rawEntry && typeof rawEntry === 'object' && !Array.isArray(rawEntry)
+      ? (rawEntry as Partial<PaymentMethodConfig>)
+      : {};
+  const rawEnabled = (current as Record<string, unknown>).enabled;
   return {
     ...defaults[key],
     ...current,
+    enabled: rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0 ? false : true,
   };
 }
 
