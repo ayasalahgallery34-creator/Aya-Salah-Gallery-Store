@@ -294,12 +294,24 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const productMarquee = useMemo(() => {
     const customCfg = extractProductPromoMarquee(product);
     if (customCfg.mode === 'hidden') {
-      return { phrases: [] as string[], speed: 28, variant: 'product' as const };
+      return {
+        phrases: [] as string[],
+        speed: 28,
+        visibilityMode: 'permanent' as const,
+        durationSeconds: 0,
+        variant: 'product' as const,
+      };
     }
     if (customCfg.mode === 'custom') {
       const customLines = parsePromoMarqueeLines(customCfg.text);
       if (customLines.length > 0) {
-        return { phrases: customLines, speed: 28, variant: 'product' as const };
+        return {
+          phrases: customLines,
+          speed: 28,
+          visibilityMode: 'permanent' as const,
+          durationSeconds: 0,
+          variant: 'product' as const,
+        };
       }
     }
     const globalCfg = extractPromoMarqueeConfig(settings);
@@ -307,10 +319,18 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
       return {
         phrases: globalCfg.phrases,
         speed: globalCfg.speed_seconds || 28,
+        visibilityMode: globalCfg.visibility_mode || 'permanent',
+        durationSeconds: globalCfg.duration_seconds || 0,
         variant: 'global' as const,
       };
     }
-    return { phrases: [] as string[], speed: 28, variant: 'global' as const };
+    return {
+      phrases: [] as string[],
+      speed: 28,
+      visibilityMode: 'permanent' as const,
+      durationSeconds: 0,
+      variant: 'global' as const,
+    };
   }, [product, settings]);
 
   return (
@@ -319,6 +339,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         <PromoMarqueeStrip
           phrases={productMarquee.phrases}
           speedSeconds={productMarquee.speed}
+          visibilityMode={productMarquee.visibilityMode}
+          durationSeconds={productMarquee.durationSeconds}
           variant={productMarquee.variant}
           label="عروض ومميزات المنتج"
         />

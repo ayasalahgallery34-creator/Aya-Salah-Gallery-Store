@@ -733,6 +733,8 @@ export default function App() {
           <PromoMarqueeStrip
             phrases={marquee.phrases}
             speedSeconds={marquee.speed_seconds}
+            visibilityMode={marquee.visibility_mode}
+            durationSeconds={marquee.duration_seconds}
             variant="global"
           />
         );

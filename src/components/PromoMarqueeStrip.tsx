@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import type { PromoMarqueeVisibilityMode } from '../types';
 
 interface PromoMarqueeStripProps {
   phrases: string[];
   speedSeconds?: number;
+  visibilityMode?: PromoMarqueeVisibilityMode;
+  durationSeconds?: number;
   label?: string;
   variant?: 'global' | 'product';
   className?: string;
@@ -12,6 +15,8 @@ interface PromoMarqueeStripProps {
 export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
   phrases,
   speedSeconds = 28,
+  visibilityMode = 'permanent',
+  durationSeconds = 0,
   label = 'شريط العروض الترويجية',
   variant = 'global',
   className = '',
@@ -20,6 +25,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
   const copyRef = useRef<HTMLDivElement | null>(null);
   const pausedRef = useRef(false);
   const offsetRef = useRef<number | null>(null);
+  const [hiddenAfterTimeout, setHiddenAfterTimeout] = useState(false);
 
   const cleanPhrases = useMemo(
     () => phrases.map((p) => String(p || '').trim()).filter(Boolean),
@@ -45,10 +51,31 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
   }, [cleanPhrases]);
 
   const durationSec = Math.max(12, Math.min(90, Number(speedSeconds) || 28));
+  const phrasesSignature = cleanPhrases.join('||');
+  const effectiveTimedSeconds =
+    visibilityMode === 'timed' && Number.isFinite(durationSeconds) && durationSeconds > 0
+      ? Math.min(3600, Math.round(durationSeconds))
+      : 0;
+
+  // Permanent mode: never hide or unmount.
+  // Timed mode: auto-hide only after the exact selected duration elapses.
+  useEffect(() => {
+    setHiddenAfterTimeout(false);
+    if (effectiveTimedSeconds <= 0) return;
+
+    const timerId = window.setTimeout(() => {
+      setHiddenAfterTimeout(true);
+    }, effectiveTimedSeconds * 1000);
+
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [effectiveTimedSeconds, phrasesSignature]);
 
   // Drive seamless continuous movement via requestAnimationFrame + GPU translate3d
   // so it never stalls under OS/browser prefers-reduced-motion CSS animation overrides.
   useEffect(() => {
+    if (hiddenAfterTimeout) return;
     const trackEl = trackRef.current;
     const copyEl = copyRef.current;
     if (!trackEl || !copyEl || halfTrackItems.length === 0) return;
@@ -97,9 +124,9 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
       window.cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
-  }, [halfTrackItems, durationSec]);
+  }, [halfTrackItems, durationSec, hiddenAfterTimeout]);
 
-  if (cleanPhrases.length === 0) return null;
+  if (cleanPhrases.length === 0 || hiddenAfterTimeout) return null;
 
   const isProduct = variant === 'product';
 

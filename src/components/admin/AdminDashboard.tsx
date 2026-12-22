@@ -61,6 +61,7 @@ import {
 } from '../../lib/supabase';
 import { broadcastCatalogInvalidation } from '../../lib/realtimeSync';
 import {
+  PROMO_MARQUEE_DURATION_OPTIONS,
   PROMO_MARQUEE_MODE_SPEC_KEY,
   PROMO_MARQUEE_TEXT_SPEC_KEY,
   extractCategoryImageOverrides,
@@ -687,6 +688,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       enabled: initial.enabled,
       text: initial.phrases.join('\n'),
       speed_seconds: initial.speed_seconds || 28,
+      duration_seconds:
+        initial.visibility_mode === 'timed' && initial.duration_seconds
+          ? initial.duration_seconds
+          : 0,
     };
   });
   const [promoMarqueeSaving, setPromoMarqueeSaving] = useState(false);
@@ -697,6 +702,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       enabled: synced.enabled,
       text: synced.phrases.join('\n'),
       speed_seconds: synced.speed_seconds || 28,
+      duration_seconds:
+        synced.visibility_mode === 'timed' && synced.duration_seconds
+          ? synced.duration_seconds
+          : 0,
     });
   }, [settings]);
 
@@ -2949,11 +2958,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         12,
         Math.min(90, Math.round(Number(promoMarqueeDraft.speed_seconds) || 28))
       );
+      const selectedDuration = Math.max(
+        0,
+        Math.min(3600, Math.round(Number(promoMarqueeDraft.duration_seconds) || 0))
+      );
       const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
         __promo_marquee__: {
           enabled: promoMarqueeDraft.enabled,
           phrases,
           speed_seconds: speedSeconds,
+          visibility_mode: selectedDuration > 0 ? 'timed' : 'permanent',
+          duration_seconds: selectedDuration,
         },
       });
       const { data: marqueeData, error } = await supabase.rpc('admin_update_settings', {
@@ -5340,7 +5355,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-4">
-                  <label className="space-y-1 text-xs font-semibold text-[#5C474E] sm:col-span-3">
+                  <label className="space-y-1 text-xs font-semibold text-[#5C474E] sm:col-span-2">
                     <span>العبارات المتحركة (سطر لكل عبارة أو افصل بينها بـ |)</span>
                     <textarea
                       rows={3}
@@ -5356,7 +5371,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     />
                   </label>
                   <label className="space-y-1 text-xs font-semibold text-[#5C474E]">
-                    <span>مدة الدورة (بالثانية)</span>
+                    <span>مدة ظهور الشريط</span>
+                    <select
+                      value={promoMarqueeDraft.duration_seconds}
+                      onChange={(e) =>
+                        setPromoMarqueeDraft({
+                          ...promoMarqueeDraft,
+                          duration_seconds: Number(e.target.value) || 0,
+                        })
+                      }
+                      className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3 py-2 text-xs font-bold text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                    >
+                      {PROMO_MARQUEE_DURATION_OPTIONS.map((opt) => (
+                        <option key={`marquee-dur-${opt.value}`} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="block text-[10px] text-[#8C737B]">
+                      {promoMarqueeDraft.duration_seconds > 0
+                        ? 'يختفي تلقائياً بعد انتهاء المدة المختارة.'
+                        : 'يبقى ظاهراً بشكل دائم دون اختفاء.'}
+                    </span>
+                  </label>
+                  <label className="space-y-1 text-xs font-semibold text-[#5C474E]">
+                    <span>سرعة الحركة (ثانية/دورة)</span>
                     <input
                       type="number"
                       min={12}

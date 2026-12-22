@@ -59,10 +59,14 @@ export interface PromoBannerConfig {
   ends_at: string;
 }
 
+export type PromoMarqueeVisibilityMode = 'permanent' | 'timed';
+
 export interface PromoMarqueeConfig {
   enabled: boolean;
   phrases: string[];
   speed_seconds?: number;
+  visibility_mode?: PromoMarqueeVisibilityMode;
+  duration_seconds?: number;
 }
 
 export type ProductPromoMarqueeMode = 'global' | 'custom' | 'hidden';

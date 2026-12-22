@@ -8,6 +8,7 @@ import type {
   ProductPromoMarqueeMode,
   PromoBannerConfig,
   PromoMarqueeConfig,
+  PromoMarqueeVisibilityMode,
   StoreSettings,
 } from '../types';
 
@@ -316,6 +317,17 @@ export function extractPromoBannerConfig(
 export const PROMO_MARQUEE_MODE_SPEC_KEY = '__promo_marquee_mode__';
 export const PROMO_MARQUEE_TEXT_SPEC_KEY = '__promo_marquee_text__';
 
+export const PROMO_MARQUEE_DURATION_OPTIONS: { value: number; label: string }[] = [
+  { value: 0, label: 'دائم (لا يختفي أبداً)' },
+  { value: 60, label: 'دقيقة واحدة (60 ثانية)' },
+  { value: 120, label: 'دقيقتان' },
+  { value: 300, label: '5 دقائق' },
+  { value: 600, label: '10 دقائق' },
+  { value: 900, label: '15 دقيقة' },
+  { value: 1800, label: '30 دقيقة' },
+  { value: 3600, label: '60 دقيقة' },
+];
+
 export const DEFAULT_PROMO_MARQUEE: PromoMarqueeConfig = {
   enabled: true,
   phrases: [
@@ -325,6 +337,8 @@ export const DEFAULT_PROMO_MARQUEE: PromoMarqueeConfig = {
     'دفع آمن عند الاستلام أو أونلاين',
   ],
   speed_seconds: 28,
+  visibility_mode: 'permanent',
+  duration_seconds: 0,
 };
 
 export function parsePromoMarqueeLines(raw: string): string[] {
@@ -344,6 +358,8 @@ export function extractPromoMarqueeConfig(
       enabled: DEFAULT_PROMO_MARQUEE.enabled,
       phrases: [...DEFAULT_PROMO_MARQUEE.phrases],
       speed_seconds: DEFAULT_PROMO_MARQUEE.speed_seconds,
+      visibility_mode: 'permanent',
+      duration_seconds: 0,
     };
   }
   const phrases = Array.isArray(raw.phrases)
@@ -352,6 +368,14 @@ export function extractPromoMarqueeConfig(
       ? parsePromoMarqueeLines(String((raw as { text?: unknown }).text))
       : [...DEFAULT_PROMO_MARQUEE.phrases];
   const speedNum = Number(raw.speed_seconds);
+  const rawDuration = Number(raw.duration_seconds);
+  const isTimed =
+    raw.visibility_mode === 'timed' &&
+    Number.isFinite(rawDuration) &&
+    rawDuration > 0;
+  const visibilityMode: PromoMarqueeVisibilityMode = isTimed ? 'timed' : 'permanent';
+  const durationSeconds = isTimed ? Math.min(3600, Math.round(rawDuration)) : 0;
+
   return {
     enabled: raw.enabled !== false,
     phrases,
@@ -359,6 +383,8 @@ export function extractPromoMarqueeConfig(
       Number.isFinite(speedNum) && speedNum >= 12 && speedNum <= 90
         ? Math.round(speedNum)
         : DEFAULT_PROMO_MARQUEE.speed_seconds,
+    visibility_mode: visibilityMode,
+    duration_seconds: durationSeconds,
   };
 }
 
