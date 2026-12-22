@@ -23,17 +23,20 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
     [phrases]
   );
 
-  // Repeat enough items per half so even 1 short phrase fills wide desktop viewports cleanly
+  // Repeat enough full phrase cycles per half so each half exceeds wide viewports (zero end-gap)
   const halfTrackItems = useMemo(() => {
     if (cleanPhrases.length === 0) return [];
-    const targetMinItems = cleanPhrases.length < 4 ? Math.max(4, cleanPhrases.length * 2) : cleanPhrases.length;
+    const cycleChars = cleanPhrases.reduce((sum, p) => sum + p.length + 6, 0);
+    const minItems = 8;
+    const minChars = 280;
     const out: string[] = [];
-    while (out.length < targetMinItems) {
+    let totalChars = 0;
+    while (out.length < minItems || totalChars < minChars) {
       for (const phrase of cleanPhrases) {
         out.push(phrase);
-        if (out.length >= targetMinItems * 2) break;
       }
-      if (out.length >= 16) break;
+      totalChars += cycleChars;
+      if (out.length >= 24) break;
     }
     return out;
   }, [cleanPhrases]);
@@ -56,6 +59,8 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
       onPointerUp={(e) => {
         if (e.pointerType === 'touch') setPausedByTouch(false);
       }}
+      onPointerCancel={() => setPausedByTouch(false)}
+      onPointerLeave={() => setPausedByTouch(false)}
       className={`promo-marquee-wrapper relative w-full max-w-full overflow-hidden select-none ${
         isProduct
           ? 'rounded-xl border border-[#E2D5C8] bg-[#F4EDE6] text-[#350D19]'
@@ -72,7 +77,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
           <div
             key={`marquee-copy-${copyIdx}`}
             aria-hidden={copyIdx === 1}
-            className="flex shrink-0 items-center"
+            className="flex shrink-0 flex-nowrap items-center"
           >
             {halfTrackItems.map((phrase, idx) => (
               <span

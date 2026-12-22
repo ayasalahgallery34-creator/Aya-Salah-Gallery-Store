@@ -164,14 +164,24 @@
 
 .promo-marquee-track {
   display: flex;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  direction: ltr;
+  white-space: nowrap;
   width: max-content;
   will-change: transform;
   animation-name: promo-marquee-rtl;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
+  animation-play-state: running;
 }
 
-.promo-marquee-wrapper:hover .promo-marquee-track,
+@media (hover: hover) and (pointer: fine) {
+  .promo-marquee-wrapper:hover .promo-marquee-track {
+    animation-play-state: paused;
+  }
+}
+
 .promo-marquee-wrapper:focus-within .promo-marquee-track,
 .promo-marquee-wrapper:active .promo-marquee-track,
 .promo-marquee-track[data-paused="true"] {

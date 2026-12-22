@@ -2958,10 +2958,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const { data: marqueeData, error } = await supabase.rpc('admin_update_settings', {
         p_token: session.token,
-        p_data: {
-          payment_methods: updatedPaymentMethods,
-          updated_at: new Date().toISOString(),
-        },
+        p_payment_methods: updatedPaymentMethods,
       });
       const marqueeLogicErr = extractRpcError(marqueeData);
       if (error || marqueeLogicErr) {
