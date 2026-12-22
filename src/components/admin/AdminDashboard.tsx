@@ -61,6 +61,7 @@ import {
   getPaymentMethodConfig,
   isValidHttpsImageUrl,
   normalizeArabicText,
+  normalizeDigits,
   normalizeStoreSettings,
   resolveStoreCategories,
 } from '../../lib/brand';
@@ -906,7 +907,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )
           );
         } else {
-          setStaffList(extractRpcRows<StaffMember>(stfRes.data, ['staff', 'staff_accounts']));
+          setStaffList(
+            extractRpcRows<StaffMember>(stfRes.data, [
+              'staff',
+              'staff_accounts',
+              'staff_list',
+              'members',
+              'list',
+              'result',
+            ])
+          );
         }
       }
 
@@ -5161,7 +5171,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     disabled={staffBusy}
                     onClick={async () => {
                       const cleanName = staffDraft.full_name.trim();
-                      const cleanPhone = staffDraft.phone.trim();
+                      const cleanPhone = normalizeDigits(staffDraft.phone).replace(/[^\d+]/g, '');
                       if (!cleanName || !cleanPhone) {
                         notify('يرجى إدخال اسم الموظف ورقم الموبايل.');
                         return;
@@ -5176,7 +5186,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       }
                       setStaffBusy(true);
                       try {
-                        const { error } = await supabase.rpc('admin_upsert_staff', {
+                        const { data: upsertData, error } = await supabase.rpc('admin_upsert_staff', {
                           p_token: session.token,
                           p_full_name: cleanName,
                           p_phone: cleanPhone,
@@ -5187,10 +5197,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           p_role: 'staff',
                           p_is_active: staffDraft.is_active,
                         });
-                        if (error) {
+                        const upsertLogicErr = extractRpcError(upsertData);
+                        if (error || upsertLogicErr) {
                           notify(
                             formatDbError(
-                              error,
+                              error || new Error(upsertLogicErr || 'تعذر حفظ حساب الموظف'),
                               'تعذر حفظ حساب الموظف عبر admin_upsert_staff'
                             )
                           );
@@ -5231,11 +5242,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 ) : (
                   <div className="space-y-2.5">
                     {staffList.map((st) => {
-                      const rawPerms = Array.isArray(st.permissions)
-                        ? st.permissions
-                        : typeof st.permissions === 'string'
-                        ? [st.permissions]
-                        : [];
+                      const permsRaw: unknown = st.permissions;
+                      let rawPerms: string[] = [];
+                      if (Array.isArray(permsRaw)) {
+                        rawPerms = permsRaw.map(String);
+                      } else if (typeof permsRaw === 'string') {
+                        const s = permsRaw.trim();
+                        if (s.startsWith('[') || s.startsWith('{')) {
+                          try {
+                            const parsed = JSON.parse(s);
+                            if (Array.isArray(parsed)) rawPerms = parsed.map(String);
+                            else if (parsed && typeof parsed === 'object') {
+                              rawPerms = Object.entries(parsed as Record<string, unknown>)
+                                .filter(([, v]) => Boolean(v))
+                                .map(([k]) => k);
+                            }
+                          } catch {
+                            rawPerms = s ? [s] : [];
+                          }
+                        } else if (s) {
+                          rawPerms = [s];
+                        }
+                      } else if (permsRaw && typeof permsRaw === 'object') {
+                        rawPerms = Object.entries(permsRaw as Record<string, unknown>)
+                          .filter(([, v]) => Boolean(v))
+                          .map(([k]) => k);
+                      }
                       const permLabels = rawPerms.includes('all')
                         ? 'صلاحيات كاملة'
                         : rawPerms
