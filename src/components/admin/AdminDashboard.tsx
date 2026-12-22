@@ -1918,6 +1918,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             categories: categories.length > 0 ? categories : shelfCategories,
             branches,
             costsByProductId: latestCosts,
+            categoryImages,
+            categoryMeta: readCategoryMetaMap(),
           },
           'products-master.xlsx'
         );
@@ -1950,141 +1952,332 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setExcelBusy('import');
     try {
       const parsed = await parseProductsSpreadsheetFile(file);
-      const { rows, errors: rowErrors } = parsed;
-      if (rows.length === 0) {
+      const { rows, categoryRows, errors: rowErrors } = parsed;
+      if (rows.length === 0 && categoryRows.length === 0) {
         throw new Error(
           rowErrors.length > 0
             ? rowErrors.slice(0, 4).join(' | ')
-            : 'لم يتم العثور على صفوف منتجات صالحة داخل الملف'
+            : 'لم يتم العثور على صفوف منتجات أو أقسام صالحة داخل الملف'
         );
       }
 
-      // Resolve category & branch maps (matching both DB categories and canonical 6 categories)
-      const allCats = [...categories];
+      // Working copies refreshed as categories/branches from `الأقسام` sheet are saved
+      const workingCategories: Category[] = [...categories];
+      const workingBranches: Branch[] = [...branches];
+      const allCats: Category[] = [...workingCategories];
       for (const sc of shelfCategories) {
         if (!allCats.some((c) => c.id === sc.id)) allCats.push(sc);
       }
-      const resolveCatId = (rawName?: string): string | null => {
-        if (!rawName) return null;
-        const target = normalizeArabicText(rawName);
-        const match = allCats.find(
-          (c) =>
-            normalizeArabicText(c.name) === target ||
-            normalizeArabicText(c.slug) === target ||
-            c.id === rawName.trim()
-        );
-        return match && categories.some((c) => c.id === match.id) ? match.id : null;
-      };
-      const resolveBranchId = (rawName?: string): string | null => {
-        if (!rawName) return null;
-        const target = normalizeArabicText(rawName);
-        const match = branches.find(
-          (b) => normalizeArabicText(b.name) === target || b.id === rawName.trim()
-        );
-        return match ? match.id : null;
-      };
 
-      // 1. Pre-load existing products via authenticated RPC so every Excel row receives a unique, normalized code
-      const existingRes = await supabase.rpc('admin_get_products', { p_token: session.token });
-      const existingLogicErr = extractRpcError(existingRes.data);
-      if (existingRes.error || existingLogicErr) {
-        throw new Error(
-          formatDbError(
-            existingRes.error || new Error(existingLogicErr || 'تعذر قراءة المنتجات الحالية'),
-            'تعذر قراءة المنتجات الحالية أثناء الاستيراد (admin_get_products)'
-          )
-        );
-      }
-      const { list: existingList } = parseProductsAndCostsRpc(existingRes.data);
-      const byCode = new Map<string, string>();
-      const byName = new Map<string, string>();
-      const codeById = new Map<string, string>();
-      const usedCodes = new Set<string>();
-      for (const item of existingList) {
-        const normCode = normalizeProductCode(item.product_code);
-        if (normCode) {
-          byCode.set(normCode, item.id);
-          codeById.set(item.id, normCode);
-          usedCodes.add(normCode);
+      let syncedCats = 0;
+      let syncedBranches = 0;
+      let categoryMetaDirty = false;
+      const catSyncErrors: string[] = [];
+
+      if (categoryRows.length > 0) {
+        const nextImagesMap = { ...categoryImages };
+        const nextMetaMap = readCategoryMetaMap();
+
+        for (let i = 0; i < categoryRows.length; i += 1) {
+          const crow = categoryRows[i];
+          const targetName = normalizeArabicText(crow.name);
+          const existingCat =
+            workingCategories.find((c) => normalizeArabicText(c.name) === targetName) ||
+            allCats.find((c) => normalizeArabicText(c.name) === targetName);
+          const existingInDb = existingCat && workingCategories.some((c) => c.id === existingCat.id);
+          const slugBase = crow.name
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, '-')
+            .replace(/[^\u0600-\u06FFa-z0-9-]/g, '');
+
+          const catPayload: Record<string, unknown> = {
+            name: crow.name,
+            icon_name: crow.present.icon_name && crow.icon_name
+              ? crow.icon_name
+              : existingCat?.icon_name || 'box',
+            accent_color: crow.present.accent_color && crow.accent_color
+              ? crow.accent_color
+              : existingCat?.accent_color || '#4A1525',
+            show_in_hero: crow.present.show_in_hero && crow.show_in_hero !== undefined
+              ? crow.show_in_hero
+              : existingCat?.show_in_hero !== false,
+            sort_order: crow.present.sort_order && crow.sort_order !== undefined
+              ? crow.sort_order
+              : existingCat?.sort_order ?? i + 1,
+            is_active: crow.present.is_active && crow.is_active !== undefined
+              ? crow.is_active
+              : existingCat?.is_active !== false,
+            ...(existingInDb && existingCat
+              ? { id: existingCat.id }
+              : { slug: existingCat?.slug || slugBase || `cat-${Date.now()}-${i + 1}` }),
+          };
+
+          const { data: catData, error: catErr } = await supabase.rpc('admin_upsert_category', {
+            p_token: session.token,
+            p_data: catPayload,
+          });
+          const catLogicErr = extractRpcError(catData);
+          if (catErr || catLogicErr) {
+            catSyncErrors.push(
+              formatDbError(
+                catErr || new Error(catLogicErr || 'تعذر حفظ القسم'),
+                `تعذر حفظ القسم "${crow.name}"`
+              )
+            );
+            continue;
+          }
+
+          const savedCatId = (existingInDb && existingCat ? existingCat.id : '') || extractRpcId(catData);
+          syncedCats += 1;
+
+          if (savedCatId) {
+            const updatedCatObj: Category = {
+              id: savedCatId,
+              name: crow.name,
+              slug: String(catPayload.slug || existingCat?.slug || savedCatId),
+              icon_name: String(catPayload.icon_name || 'box'),
+              accent_color: String(catPayload.accent_color || '#4A1525'),
+              show_in_hero: Boolean(catPayload.show_in_hero),
+              sort_order: Number(catPayload.sort_order || 0),
+              is_active: Boolean(catPayload.is_active),
+            };
+            const dbIdx = workingCategories.findIndex((c) => c.id === savedCatId);
+            if (dbIdx >= 0) workingCategories[dbIdx] = updatedCatObj;
+            else workingCategories.push(updatedCatObj);
+            const allIdx = allCats.findIndex((c) => c.id === savedCatId);
+            if (allIdx >= 0) allCats[allIdx] = updatedCatObj;
+            else allCats.push(updatedCatObj);
+
+            if (crow.present.card_image_url) {
+              if (crow.card_image_url) nextImagesMap[savedCatId] = crow.card_image_url;
+              else delete nextImagesMap[savedCatId];
+              categoryMetaDirty = true;
+            }
+
+            if (crow.present.tagline || crow.present.badge || crow.present.hero_image_url) {
+              const prevMeta = nextMetaMap[savedCatId] || {};
+              const nextEntry = { ...prevMeta };
+              if (crow.present.tagline) {
+                if (crow.tagline) nextEntry.tagline = crow.tagline;
+                else delete nextEntry.tagline;
+              }
+              if (crow.present.badge) {
+                if (crow.badge) nextEntry.badge = crow.badge;
+                else delete nextEntry.badge;
+              }
+              if (crow.present.hero_image_url) {
+                if (crow.hero_image_url) nextEntry.hero_image_url = crow.hero_image_url;
+                else delete nextEntry.hero_image_url;
+              }
+              if (Object.keys(nextEntry).length > 0) nextMetaMap[savedCatId] = nextEntry;
+              else delete nextMetaMap[savedCatId];
+              categoryMetaDirty = true;
+            }
+
+            // Non-destructive branch upsert from `الفروع المتاحة`
+            if (crow.present.branches && crow.branches.length > 0) {
+              for (let bIdx = 0; bIdx < crow.branches.length; bIdx += 1) {
+                const brName = crow.branches[bIdx];
+                const nBr = normalizeArabicText(brName);
+                const existingBr = workingBranches.find(
+                  (b) => normalizeArabicText(b.name) === nBr && b.category_id === savedCatId
+                );
+                const brPayload: Record<string, unknown> = {
+                  ...(existingBr ? { id: existingBr.id } : {}),
+                  name: brName,
+                  category_id: savedCatId,
+                  sort_order: existingBr?.sort_order ?? workingBranches.length + 1,
+                  is_active: existingBr?.is_active !== false,
+                };
+                const { data: brData, error: brErr } = await supabase.rpc('admin_upsert_branch', {
+                  p_token: session.token,
+                  p_data: brPayload,
+                });
+                const brLogicErr = extractRpcError(brData);
+                if (brErr || brLogicErr) {
+                  catSyncErrors.push(
+                    formatDbError(
+                      brErr || new Error(brLogicErr || 'تعذر حفظ الفرع'),
+                      `تعذر حفظ الفرع "${brName}"`
+                    )
+                  );
+                  continue;
+                }
+                const savedBrId = existingBr?.id || extractRpcId(brData);
+                syncedBranches += 1;
+                if (savedBrId && !workingBranches.some((b) => b.id === savedBrId)) {
+                  workingBranches.push({
+                    id: savedBrId,
+                    category_id: savedCatId,
+                    name: brName,
+                    sort_order: Number(brPayload.sort_order),
+                    is_active: true,
+                  });
+                }
+              }
+            }
+          }
         }
-        byName.set(normalizeArabicText(item.name), item.id);
+
+        if (categoryMetaDirty) {
+          const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+          const livePm = await loadLatestPaymentMethodsMap();
+          const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+            __category_images__: nextImagesMap,
+            __category_meta__: nextMetaMap,
+          });
+          const { data: setRpcData, error: setErr } = await supabase.rpc('admin_update_settings', {
+            p_token: session.token,
+            p_data: {
+              payment_methods: updatedPaymentMethods,
+              updated_at: new Date().toISOString(),
+            },
+          });
+          const setLogicErr = extractRpcError(setRpcData);
+          if (setErr || setLogicErr) {
+            catSyncErrors.push(
+              formatDbError(
+                setErr || new Error(setLogicErr || 'تعذر حفظ بيانات الأقسام'),
+                'تعذر حفظ صور/بيانات الأقسام (admin_update_settings)'
+              )
+            );
+          } else {
+            setCategoryImages(nextImagesMap);
+          }
+        }
       }
 
-      const preparedRows = rows.map((row) => {
-        const catId = resolveCatId(row.category_name);
-        const catObj =
-          (catId && allCats.find((c) => c.id === catId)) ||
-          (row.category_name ? { slug: '', name: row.category_name } : null);
-        const catHint = catObj?.slug || catObj?.name || row.name;
-
-        const normIncoming = normalizeProductCode(row.product_code);
-        const nameKey = normalizeArabicText(row.name);
-        const existingId = (normIncoming && byCode.get(normIncoming)) || byName.get(nameKey) || '';
-        const existingStoredCode = existingId ? codeById.get(existingId) || '' : '';
-
-        let finalCode: string;
-        if (existingId && !normIncoming && existingStoredCode) {
-          finalCode = existingStoredCode;
-        } else if (existingId && normIncoming && normIncoming === existingStoredCode) {
-          finalCode = existingStoredCode;
-        } else {
-          finalCode = ensureUniqueProductCode(normIncoming, usedCodes, catHint);
-        }
-
-        const brId = resolveBranchId(row.branch_name);
-        const extraSpecs = buildProductExtraSpecsPayload(
-          row.specs,
-          row.before_discount_price,
-          row.variants
-        );
-        const safeImages = (row.images || []).filter(isSafeMediaUrl);
-
-        return {
-          ...row,
-          product_code: finalCode,
-          category_id: catId,
-          branch_id: brId,
-          images: safeImages,
-          extra_specs: extraSpecs,
+      let syncedCount = 0;
+      if (rows.length > 0) {
+        const resolveCatId = (rawName?: string): string | null => {
+          if (!rawName) return null;
+          const target = normalizeArabicText(rawName);
+          const match = allCats.find(
+            (c) =>
+              normalizeArabicText(c.name) === target ||
+              normalizeArabicText(c.slug) === target ||
+              c.id === rawName.trim()
+          );
+          return match && workingCategories.some((c) => c.id === match.id) ? match.id : null;
         };
-      });
+        const resolveBranchId = (rawName?: string): string | null => {
+          if (!rawName || !rawName.trim()) return null;
+          const target = normalizeArabicText(rawName);
+          const match = workingBranches.find(
+            (b) => normalizeArabicText(b.name) === target || b.id === rawName.trim()
+          );
+          return match ? match.id : null;
+        };
 
-      // 2. Import exclusively through the authenticated server-side RPC (zero direct anon writes)
-      const { data: bulkRpcData, error: bulkRpcErr } = await supabase.rpc(
-        'admin_bulk_import_excel',
-        {
-          p_token: session.token,
-          p_rows: preparedRows,
+        // 1. Pre-load existing products via authenticated RPC so every Excel row receives a unique, normalized code
+        const existingRes = await supabase.rpc('admin_get_products', { p_token: session.token });
+        const existingLogicErr = extractRpcError(existingRes.data);
+        if (existingRes.error || existingLogicErr) {
+          throw new Error(
+            formatDbError(
+              existingRes.error || new Error(existingLogicErr || 'تعذر قراءة المنتجات الحالية'),
+              'تعذر قراءة المنتجات الحالية أثناء الاستيراد (admin_get_products)'
+            )
+          );
         }
-      );
-      const bulkLogicErr = extractRpcError(bulkRpcData);
-      if (bulkRpcErr || bulkLogicErr) {
-        throw new Error(
-          formatDbError(
-            bulkRpcErr || new Error(bulkLogicErr || 'تعذر استيراد ملف Excel'),
-            'تعذر استيراد ملف Excel عبر admin_bulk_import_excel'
-          )
-        );
-      }
+        const { list: existingList } = parseProductsAndCostsRpc(existingRes.data);
+        const byCode = new Map<string, string>();
+        const byName = new Map<string, string>();
+        const codeById = new Map<string, string>();
+        const usedCodes = new Set<string>();
+        for (const item of existingList) {
+          const normCode = normalizeProductCode(item.product_code);
+          if (normCode) {
+            byCode.set(normCode, item.id);
+            codeById.set(item.id, normCode);
+            usedCodes.add(normCode);
+          }
+          byName.set(normalizeArabicText(item.name), item.id);
+        }
 
-      const rpcObj =
-        bulkRpcData && typeof bulkRpcData === 'object' && !Array.isArray(bulkRpcData)
-          ? (bulkRpcData as Record<string, unknown>)
-          : null;
-      const reportedCount = Number(
-        typeof bulkRpcData === 'number'
-          ? bulkRpcData
-          : rpcObj?.synced_count ?? rpcObj?.imported_count ?? rpcObj?.count ?? preparedRows.length
-      );
-      const syncedCount = Number.isFinite(reportedCount) && reportedCount >= 0
-        ? reportedCount
-        : preparedRows.length;
+        const preparedRows = rows.map((row) => {
+          const catId = resolveCatId(row.category_name);
+          const catObj =
+            (catId && allCats.find((c) => c.id === catId)) ||
+            (row.category_name ? { slug: '', name: row.category_name } : null);
+          const catHint = catObj?.slug || catObj?.name || row.name;
+
+          const normIncoming = normalizeProductCode(row.product_code);
+          const nameKey = normalizeArabicText(row.name);
+          const existingId = (normIncoming && byCode.get(normIncoming)) || byName.get(nameKey) || '';
+          const existingStoredCode = existingId ? codeById.get(existingId) || '' : '';
+
+          let finalCode: string;
+          if (existingId && !normIncoming && existingStoredCode) {
+            finalCode = existingStoredCode;
+          } else if (existingId && normIncoming && normIncoming === existingStoredCode) {
+            finalCode = existingStoredCode;
+          } else {
+            finalCode = ensureUniqueProductCode(normIncoming, usedCodes, catHint);
+          }
+
+          const brId = resolveBranchId(row.branch_name);
+          const extraSpecs = buildProductExtraSpecsPayload(
+            row.specs,
+            row.before_discount_price,
+            row.variants
+          );
+          const safeImages = (row.images || []).filter(isSafeMediaUrl);
+
+          return {
+            ...row,
+            product_code: finalCode,
+            category_id: catId,
+            branch_id: brId,
+            ...(row.sort_order !== undefined ? { sort_order: row.sort_order } : {}),
+            images: safeImages,
+            extra_specs: extraSpecs,
+          };
+        });
+
+        // 2. Import exclusively through the authenticated server-side RPC (zero direct anon writes)
+        const { data: bulkRpcData, error: bulkRpcErr } = await supabase.rpc(
+          'admin_bulk_import_excel',
+          {
+            p_token: session.token,
+            p_rows: preparedRows,
+          }
+        );
+        const bulkLogicErr = extractRpcError(bulkRpcData);
+        if (bulkRpcErr || bulkLogicErr) {
+          throw new Error(
+            formatDbError(
+              bulkRpcErr || new Error(bulkLogicErr || 'تعذر استيراد ملف Excel'),
+              'تعذر استيراد ملف Excel عبر admin_bulk_import_excel'
+            )
+          );
+        }
+
+        const rpcObj =
+          bulkRpcData && typeof bulkRpcData === 'object' && !Array.isArray(bulkRpcData)
+            ? (bulkRpcData as Record<string, unknown>)
+            : null;
+        const reportedCount = Number(
+          typeof bulkRpcData === 'number'
+            ? bulkRpcData
+            : rpcObj?.synced_count ?? rpcObj?.imported_count ?? rpcObj?.count ?? preparedRows.length
+        );
+        syncedCount = Number.isFinite(reportedCount) && reportedCount >= 0
+          ? reportedCount
+          : preparedRows.length;
+      }
 
       await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
+      const summaryParts: string[] = [];
+      if (rows.length > 0) summaryParts.push(`${syncedCount} منتج`);
+      if (syncedCats > 0) summaryParts.push(`${syncedCats} قسم`);
+      if (syncedBranches > 0) summaryParts.push(`${syncedBranches} فرع`);
+      const allWarnings = [...catSyncErrors, ...rowErrors];
       notify(
-        rowErrors.length > 0
-          ? `تم استيراد ${syncedCount} منتج مع تنبيهات (${rowErrors.length}): ${rowErrors.slice(0, 2).join(' | ')}`
-          : `تم استيراد ومزامنة ${syncedCount} منتج (${parsed.format.toUpperCase()}) عبر الخادم بنجاح.`
+        allWarnings.length > 0
+          ? `تمت المزامنة (${summaryParts.join(' · ') || '0'}) مع تنبيهات (${allWarnings.length}): ${allWarnings.slice(0, 2).join(' | ')}`
+          : `تم استيراد ومزامنة ${summaryParts.join(' · ')} (${parsed.format.toUpperCase()}) عبر الخادم بنجاح.`
       );
     } catch (err) {
       notify(`فشل الاستيراد: ${(err as Error).message}`);
@@ -3722,8 +3915,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        downloadSamplePerCategoryExcel(shelfCategories, categoryImages);
-                        notify('تم تحميل نموذج Excel تجريبي يضم 6 منتجات (منتج لكل قسم) بروابط صور آمنة.');
+                        downloadSamplePerCategoryExcel(
+                          categories.length > 0 ? categories : shelfCategories,
+                          categoryImages,
+                          {
+                            branches,
+                            categoryMeta: readCategoryMetaMap(),
+                          }
+                        );
+                        notify('تم تحميل نموذج Excel تجريبي بورقتي المنتجات (19 عموداً) والأقسام (11 عموداً).');
                       }}
                       className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#D6C7BE] bg-white px-4 py-2.5 text-xs font-bold text-[#3B242B] transition hover:border-[#D97706] hover:text-[#B45309] sm:w-auto cursor-pointer"
                     >
