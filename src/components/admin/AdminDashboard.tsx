@@ -52,7 +52,12 @@ import type {
   StaffMember,
   StoreSettings,
 } from '../../types';
-import { supabase } from '../../lib/supabase';
+import {
+  extractRpcError,
+  loadLatestPaymentMethodsMap as fetchLatestPaymentMethodsMap,
+  mergeNestedMetaKeys,
+  supabase,
+} from '../../lib/supabase';
 import {
   extractCategoryImageOverrides,
   extractHeaderBanners,
@@ -174,15 +179,6 @@ const formatDbError = (err: unknown, context: string): string => {
   return `${context}: ${exact}`;
 };
 
-const extractRpcError = (raw: unknown): string | null => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const obj = raw as { ok?: boolean; error?: string; message?: string };
-  if (obj.ok === false) {
-    return String(obj.error || obj.message || 'تم رفض العملية من قاعدة البيانات');
-  }
-  return null;
-};
-
 const extractRpcRows = <T,>(raw: unknown, preferredKeys: string[] = []): T[] => {
   if (Array.isArray(raw)) return raw as T[];
   if (raw && typeof raw === 'object') {
@@ -219,23 +215,6 @@ type RefreshScope =
   | 'shipping'
   | 'products'
   | 'offers';
-
-const EASYKASH_CHANNEL_TOGGLES: { id: string; label: string }[] = [
-  { id: 'card', label: 'بطاقة بنكية' },
-  { id: 'apple_pay', label: 'Apple Pay' },
-  { id: 'meeza', label: 'ميزة' },
-  { id: 'mobile_wallets', label: 'محافظ إلكترونية' },
-  { id: 'fawry', label: 'فوري' },
-  { id: 'aman_cash', label: 'أمان كاش' },
-  { id: 'valu_direct', label: 'فاليو' },
-  { id: 'souhoola', label: 'سهولة' },
-  { id: 'aman_installments', label: 'أمان تقسيط' },
-  { id: 'klivvr', label: 'كليفر' },
-  { id: 'tru', label: 'ترو' },
-  { id: 'contact', label: 'كونتكت' },
-  { id: 'nbe_12m', label: 'البنك الأهلي 12 شهر' },
-  { id: 'nbe_18m', label: 'البنك الأهلي 18 شهر' },
-];
 
 const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   new: 'جديد',
@@ -358,7 +337,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const cod = getPaymentMethodConfig(src, 'cod');
     const vf = getPaymentMethodConfig(src, 'vodafone_cash');
     const ipa = getPaymentMethodConfig(src, 'instapay');
-    const ek = getPaymentMethodConfig(src, 'easycash');
     return {
       store_name: src.store_name,
       brand_subtitle: src.brand_subtitle,
@@ -393,22 +371,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ipa_instructions: ipa.instructions || '',
       ipa_badge_enabled: Boolean(ipa.badge_enabled),
       ipa_badge: ipa.badge ?? 'تحويل فوري',
-      // EasyKash
-      ek_enabled: Boolean(ek.enabled),
-      ek_account_number: ek.account_number || '',
-      ek_account_name: ek.account_name || '',
-      ek_instructions: ek.instructions || '',
-      ek_badge_enabled: Boolean(ek.badge_enabled),
-      ek_badge: ek.badge ?? 'بطاقات · محافظ · تقسيط',
-      ek_installment_min_amount: Number(ek.installment_min_amount ?? 1000),
-      ek_enabled_options: { ...(ek.enabled_options || {}) } as Record<string, boolean>,
     };
   }, []);
 
   const codCfg = getPaymentMethodConfig(settings, 'cod');
   const vfCfg = getPaymentMethodConfig(settings, 'vodafone_cash');
   const ipaCfg = getPaymentMethodConfig(settings, 'instapay');
-  const ekCfg = getPaymentMethodConfig(settings, 'easycash');
 
   const [settingsForm, setSettingsForm] = useState(() => buildSettingsForm(settings));
   const [savedBaselineJson, setSavedBaselineJson] = useState(() =>
@@ -968,23 +936,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     void loadAdminTables();
   }, [loadAdminTables]);
 
+  const loadLatestPaymentMethodsMap = (): Promise<Record<string, unknown>> =>
+    fetchLatestPaymentMethodsMap((settings.payment_methods || {}) as Record<string, unknown>);
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setSaveStatus(null);
     try {
-      const existingPm = (settings.payment_methods || {}) as Record<string, Record<string, unknown>>;
-      const updatedPaymentMethods = {
-        ...existingPm,
+      const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const livePm = await loadLatestPaymentMethodsMap();
+      const rawHeaderBanners =
+        livePm.__header_banners__ &&
+        typeof livePm.__header_banners__ === 'object' &&
+        !Array.isArray(livePm.__header_banners__)
+          ? (livePm.__header_banners__ as Record<string, unknown>)
+          : localPm.__header_banners__ &&
+              typeof localPm.__header_banners__ === 'object' &&
+              !Array.isArray(localPm.__header_banners__)
+            ? (localPm.__header_banners__ as Record<string, unknown>)
+            : {};
+      const preservedCategoryImages =
+        livePm.__category_images__ &&
+        typeof livePm.__category_images__ === 'object' &&
+        !Array.isArray(livePm.__category_images__)
+          ? (livePm.__category_images__ as Record<string, string>)
+          : categoryImages;
+
+      const liveCod =
+        livePm.cod && typeof livePm.cod === 'object' && !Array.isArray(livePm.cod)
+          ? (livePm.cod as Record<string, unknown>)
+          : {};
+      const liveVf =
+        livePm.vodafone_cash &&
+        typeof livePm.vodafone_cash === 'object' &&
+        !Array.isArray(livePm.vodafone_cash)
+          ? (livePm.vodafone_cash as Record<string, unknown>)
+          : {};
+      const liveIpa =
+        livePm.instapay && typeof livePm.instapay === 'object' && !Array.isArray(livePm.instapay)
+          ? (livePm.instapay as Record<string, unknown>)
+          : {};
+
+      const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
         __header_banners__: {
+          ...rawHeaderBanners,
           slot_1: settingsForm.header_slot_1.trim(),
           slot_2: settingsForm.header_slot_2.trim(),
           slot_3: settingsForm.header_slot_3.trim(),
           __initialized_empty__: true,
         },
-        __category_images__: categoryImages,
+        __category_images__: preservedCategoryImages,
         cod: {
           ...codCfg,
+          ...liveCod,
           enabled: settingsForm.cod_enabled,
           instructions: settingsForm.cod_instructions,
           badge_enabled: settingsForm.cod_badge_enabled,
@@ -992,6 +997,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         },
         vodafone_cash: {
           ...vfCfg,
+          ...liveVf,
           enabled: settingsForm.vf_enabled,
           account_number: settingsForm.vf_account_number,
           account_name: settingsForm.vf_account_name,
@@ -1001,6 +1007,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         },
         instapay: {
           ...ipaCfg,
+          ...liveIpa,
           enabled: settingsForm.ipa_enabled,
           account_number: settingsForm.ipa_account_number,
           account_name: settingsForm.ipa_account_name,
@@ -1008,18 +1015,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           badge_enabled: settingsForm.ipa_badge_enabled,
           badge: settingsForm.ipa_badge,
         },
-        easycash: {
-          ...ekCfg,
-          enabled: settingsForm.ek_enabled,
-          account_number: settingsForm.ek_account_number,
-          account_name: settingsForm.ek_account_name,
-          instructions: settingsForm.ek_instructions,
-          badge_enabled: settingsForm.ek_badge_enabled,
-          badge: settingsForm.ek_badge,
-          installment_min_amount: Number(settingsForm.ek_installment_min_amount) || 0,
-          enabled_options: settingsForm.ek_enabled_options,
-        },
-      };
+      });
 
       if (newAdminPassword.trim() && !currentAdminPassword.trim()) {
         throw new Error('يرجى إدخال كلمة المرور الحالية لتأكيد تغيير كلمة مرور المدير.');
@@ -1253,14 +1249,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (dbCat) delete nextMap[dbCat.id];
     }
 
-    const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+    const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+    const livePm = await loadLatestPaymentMethodsMap();
+    const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+      __category_images__: nextMap,
+    });
     const { data: rpcData, error } = await supabase.rpc('admin_update_settings', {
       p_token: session.token,
       p_data: {
-        payment_methods: {
-          ...existingPm,
-          __category_images__: nextMap,
-        },
+        payment_methods: updatedPaymentMethods,
         updated_at: new Date().toISOString(),
       },
     });
@@ -1608,14 +1605,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       // 2. Keep the single cloud products-master.xlsx in sync (best-effort when server env is configured)
       let cloudSynced = false;
+      let cloudSyncError = '';
       try {
         const res = await fetch('/api/admin/catalog-excel', {
           method: 'POST',
           headers: { Authorization: `Bearer ${session.token}` },
         });
         cloudSynced = res.ok;
-      } catch {
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          cloudSyncError = errBody?.error
+            ? `${res.status}: ${errBody.error}`
+            : `HTTP ${res.status}`;
+          console.warn('[admin] catalog-excel sync failed:', cloudSyncError);
+        }
+      } catch (syncErr) {
         cloudSynced = false;
+        cloudSyncError = (syncErr as Error).message || 'تعذر الاتصال بالخادم';
+        console.warn('[admin] catalog-excel sync exception:', cloudSyncError);
       }
 
       // 3. Generate & download full round-trip Excel directly from live Supabase rows
@@ -1632,13 +1639,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         notify(
           cloudSynced
             ? `تم تحميل ملف Excel المحدّث (${latestProducts.length} منتج) وتحديث النسخة السحابية.`
-            : `تم تحميل ملف Excel المحدّث (${latestProducts.length} منتج) مباشرة من البيانات الحية.`
+            : `تم تحميل ملف Excel المحدّث (${latestProducts.length} منتج) لكن تعذرت مزامنة النسخة السحابية${cloudSyncError ? ` (${cloudSyncError})` : ''}.`
         );
       } else {
         notify(
           cloudSynced
             ? 'تم تحديث نسخة Excel الاحتياطية في التخزين الخاص.'
-            : 'تمت مزامنة البيانات الحية بنجاح.'
+            : `تمت مزامنة البيانات الحية لكن تعذرت مزامنة النسخة السحابية${cloudSyncError ? ` (${cloudSyncError})` : ''}.`
         );
       }
     } catch (err) {
@@ -1687,19 +1694,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return match ? match.id : null;
       };
 
-      // 1. Pre-load existing products so every Excel row receives a guaranteed unique, normalized code
-      //    before hitting admin_bulk_import_excel or the parity upsert loop.
-      const { data: existingData, error: existingErr } = await supabase
-        .from('products')
-        .select('id, product_code, name');
-      if (existingErr) {
-        throw new Error(formatDbError(existingErr, 'تعذر قراءة المنتجات الحالية أثناء الاستيراد'));
+      // 1. Pre-load existing products via authenticated RPC so every Excel row receives a unique, normalized code
+      const existingRes = await supabase.rpc('admin_get_products', { p_token: session.token });
+      const existingLogicErr = extractRpcError(existingRes.data);
+      if (existingRes.error || existingLogicErr) {
+        throw new Error(
+          formatDbError(
+            existingRes.error || new Error(existingLogicErr || 'تعذر قراءة المنتجات الحالية'),
+            'تعذر قراءة المنتجات الحالية أثناء الاستيراد (admin_get_products)'
+          )
+        );
       }
-      const existingList = (existingData || []) as {
-        id: string;
-        product_code?: string | null;
-        name: string;
-      }[];
+      const { list: existingList } = parseProductsAndCostsRpc(existingRes.data);
       const byCode = new Map<string, string>();
       const byName = new Map<string, string>();
       const codeById = new Map<string, string>();
@@ -1735,34 +1741,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           finalCode = ensureUniqueProductCode(normIncoming, usedCodes, catHint);
         }
 
-        return {
-          ...row,
-          product_code: finalCode,
-        };
-      });
-
-      // 2. Run server-side bulk import RPC first and fail loudly on permission/RLS errors
-      const { error: bulkRpcErr } = await supabase.rpc('admin_bulk_import_excel', {
-        p_token: session.token,
-        p_rows: preparedRows,
-      });
-      if (bulkRpcErr) {
-        const msg = String(bulkRpcErr.message || '').toLowerCase();
-        const missingFn = msg.includes('could not find the function') || msg.includes('does not exist');
-        if (!missingFn) {
-          throw new Error(formatDbError(bulkRpcErr, 'تعذر استيراد ملف Excel عبر admin_bulk_import_excel'));
-        }
-      }
-
-      // 3. Ensure full field parity (product_code, category_id, branch_id, images, extra_specs, cost_price)
-      let syncedCount = 0;
-      const rowErrors: string[] = [];
-      for (const row of preparedRows) {
-        const codeKey = normalizeProductCode(row.product_code);
-        const nameKey = normalizeArabicText(row.name);
-        const existingId = (codeKey && byCode.get(codeKey)) || byName.get(nameKey) || '';
-
-        const catId = resolveCatId(row.category_name);
         const brId = resolveBranchId(row.branch_name);
         const extraSpecs = buildProductExtraSpecsPayload(
           row.specs,
@@ -1771,70 +1749,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
         const safeImages = (row.images || []).filter(isSafeMediaUrl);
 
-        const payload = {
-          product_code: row.product_code,
-          name: row.name,
+        return {
+          ...row,
+          product_code: finalCode,
           category_id: catId,
           branch_id: brId,
-          sale_price: Number(row.sale_price) || 0,
-          stock_quantity: Math.max(0, Math.round(Number(row.stock_quantity) || 0)),
-          warranty: row.warranty || null,
-          description: row.description || null,
           images: safeImages,
           extra_specs: extraSpecs,
-          is_featured: Boolean(row.is_featured),
-          is_active: row.is_active !== false,
-          updated_at: new Date().toISOString(),
         };
+      });
 
-        let targetId = existingId;
-        if (targetId) {
-          const { error: updErr } = await supabase
-            .from('products')
-            .update(payload)
-            .eq('id', targetId);
-          if (updErr) {
-            rowErrors.push(formatDbError(updErr, `تعديل "${row.name}"`));
-            continue;
-          }
-          if (codeKey) byCode.set(codeKey, targetId);
-          syncedCount += 1;
-        } else {
-          const { data: insData, error: insErr } = await supabase
-            .from('products')
-            .insert(payload)
-            .select('id')
-            .single();
-          if (insErr || !insData?.id) {
-            rowErrors.push(formatDbError(insErr || new Error('لم يُعاد معرف المنتج'), `إضافة "${row.name}"`));
-            continue;
-          }
-          targetId = String(insData.id);
-          if (codeKey) byCode.set(codeKey, targetId);
-          byName.set(nameKey, targetId);
-          syncedCount += 1;
+      // 2. Import exclusively through the authenticated server-side RPC (zero direct anon writes)
+      const { data: bulkRpcData, error: bulkRpcErr } = await supabase.rpc(
+        'admin_bulk_import_excel',
+        {
+          p_token: session.token,
+          p_rows: preparedRows,
         }
-
-        if (targetId && row.cost_price !== undefined && Number.isFinite(row.cost_price)) {
-          const { error: costErr } = await supabase.from('product_costs').upsert({
-            product_id: targetId,
-            cost_price: Number(row.cost_price),
-            updated_at: new Date().toISOString(),
-          });
-          if (costErr) {
-            rowErrors.push(formatDbError(costErr, `تكلفة "${row.name}" (product_costs)`));
-          }
-        }
-      }
-
-      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
-      if (rowErrors.length > 0) {
-        notify(`تمت مزامنة ${syncedCount} من ${rows.length} منتج مع ${rowErrors.length} أخطاء: ${rowErrors[0]}`);
-      } else {
-        notify(
-          `تم استيراد ومزامنة ${syncedCount} منتج من Excel مع المتغيرات والخامات والصور.`
+      );
+      const bulkLogicErr = extractRpcError(bulkRpcData);
+      if (bulkRpcErr || bulkLogicErr) {
+        throw new Error(
+          formatDbError(
+            bulkRpcErr || new Error(bulkLogicErr || 'تعذر استيراد ملف Excel'),
+            'تعذر استيراد ملف Excel عبر admin_bulk_import_excel'
+          )
         );
       }
+
+      const rpcObj =
+        bulkRpcData && typeof bulkRpcData === 'object' && !Array.isArray(bulkRpcData)
+          ? (bulkRpcData as Record<string, unknown>)
+          : null;
+      const reportedCount = Number(
+        typeof bulkRpcData === 'number'
+          ? bulkRpcData
+          : rpcObj?.synced_count ?? rpcObj?.imported_count ?? rpcObj?.count ?? preparedRows.length
+      );
+      const syncedCount = Number.isFinite(reportedCount) && reportedCount >= 0
+        ? reportedCount
+        : preparedRows.length;
+
+      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+      notify(
+        `تم استيراد ومزامنة ${syncedCount} منتج من Excel عبر الخادم بنجاح.`
+      );
     } catch (err) {
       notify(`فشل الاستيراد: ${(err as Error).message}`);
     } finally {
@@ -2010,17 +1969,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (Object.keys(entryMeta).length > 0) nextMetaMap[savedId] = entryMeta;
       else delete nextMetaMap[savedId];
 
-      const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const livePm = await loadLatestPaymentMethodsMap();
+      const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+        __category_images__: nextImagesMap,
+        __category_meta__: nextMetaMap,
+      });
       const { data: setRpcData, error: settingsErr } = await supabase.rpc(
         'admin_update_settings',
         {
           p_token: session.token,
           p_data: {
-            payment_methods: {
-              ...existingPm,
-              __category_images__: nextImagesMap,
-              __category_meta__: nextMetaMap,
-            },
+            payment_methods: updatedPaymentMethods,
             updated_at: new Date().toISOString(),
           },
         }
@@ -2208,19 +2168,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (savedOfferId) {
         const prevImg = offerImageOverrides[savedOfferId] || '';
         if (prevImg !== cleanImgUrl) {
-          const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+          const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+          const livePm = await loadLatestPaymentMethodsMap();
           const nextMap = { ...offerImageOverrides };
           if (cleanImgUrl) nextMap[savedOfferId] = cleanImgUrl;
           else delete nextMap[savedOfferId];
+          const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+            __offer_images__: nextMap,
+          });
           const { data: imgSetData, error: imgSettingsErr } = await supabase.rpc(
             'admin_update_settings',
             {
               p_token: session.token,
               p_data: {
-                payment_methods: {
-                  ...existingPm,
-                  __offer_images__: nextMap,
-                },
+                payment_methods: updatedPaymentMethods,
                 updated_at: new Date().toISOString(),
               },
             }
@@ -2294,18 +2255,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         throw error || new Error(delLogicErr || 'تعذر حذف العرض');
       }
       if (offerImageOverrides[o.id]) {
-        const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+        const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+        const livePm = await loadLatestPaymentMethodsMap();
         const nextMap = { ...offerImageOverrides };
         delete nextMap[o.id];
+        const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+          __offer_images__: nextMap,
+        });
         const { data: imgDelData, error: imgDelErr } = await supabase.rpc(
           'admin_update_settings',
           {
             p_token: session.token,
             p_data: {
-              payment_methods: {
-                ...existingPm,
-                __offer_images__: nextMap,
-              },
+              payment_methods: updatedPaymentMethods,
               updated_at: new Date().toISOString(),
             },
           }
@@ -2337,23 +2299,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     setPromoBannerSaving(true);
     try {
-      const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+      const livePm = await loadLatestPaymentMethodsMap();
+      const rawPromoBanner =
+        livePm.__promo_banner__ &&
+        typeof livePm.__promo_banner__ === 'object' &&
+        !Array.isArray(livePm.__promo_banner__)
+          ? (livePm.__promo_banner__ as Record<string, unknown>)
+          : localPm.__promo_banner__ &&
+              typeof localPm.__promo_banner__ === 'object' &&
+              !Array.isArray(localPm.__promo_banner__)
+            ? (localPm.__promo_banner__ as Record<string, unknown>)
+            : {};
       const endsAtIso = promoBannerDraft.ends_at_local
         ? new Date(promoBannerDraft.ends_at_local).toISOString()
         : '';
+      const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+        __promo_banner__: {
+          ...rawPromoBanner,
+          enabled: promoBannerDraft.enabled,
+          title: promoBannerDraft.title.trim(),
+          subtitle: promoBannerDraft.subtitle.trim(),
+          cta_label: promoBannerDraft.cta_label.trim() || 'تسوّق العروض',
+          ends_at: endsAtIso,
+        },
+      });
       const { data: bannerData, error } = await supabase.rpc('admin_update_settings', {
         p_token: session.token,
         p_data: {
-          payment_methods: {
-            ...existingPm,
-            __promo_banner__: {
-              enabled: promoBannerDraft.enabled,
-              title: promoBannerDraft.title.trim(),
-              subtitle: promoBannerDraft.subtitle.trim(),
-              cta_label: promoBannerDraft.cta_label.trim() || 'تسوّق العروض',
-              ends_at: endsAtIso,
-            },
-          },
+          payment_methods: updatedPaymentMethods,
           updated_at: new Date().toISOString(),
         },
       });
@@ -5328,14 +5302,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   onClick={async () => {
                                     setStaffBusy(true);
                                     try {
-                                      const { error } = await supabase.rpc('admin_delete_staff', {
+                                      const { data: delStaffData, error } = await supabase.rpc('admin_delete_staff', {
                                         p_token: session.token,
                                         p_staff_id: st.id,
                                       });
-                                      if (error) {
+                                      const delStaffLogicErr = extractRpcError(delStaffData);
+                                      if (error || delStaffLogicErr) {
                                         notify(
                                           formatDbError(
-                                            error,
+                                            error || new Error(delStaffLogicErr || 'تعذر حذف الموظف'),
                                             'تعذر حذف الموظف عبر admin_delete_staff'
                                           )
                                         );
@@ -5800,157 +5775,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         placeholder="نص الشارة (مثال: تحويل فوري)"
                         className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                       />
-                    </div>
-                  </div>
-
-                  {/* 4. EasyKash */}
-                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] p-4 shadow-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D6C7BE] pb-2.5">
-                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#1F1216] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={settingsForm.ek_enabled}
-                          onChange={(e) => {
-                            setSaveStatus(null);
-                            setSettingsForm({ ...settingsForm, ek_enabled: e.target.checked });
-                          }}
-                          className="h-4 w-4 accent-[#4A1525]"
-                        />
-                        <span>إيزي كاش (EasyKash)</span>
-                      </label>
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
-                          settingsForm.ek_enabled ? 'bg-[#4A1525]' : 'bg-[#E11D48]'
-                        }`}
-                      >
-                        {settingsForm.ek_enabled ? 'مفعّل' : 'موقوف'}
-                      </span>
-                    </div>
-
-                    <div className="grid gap-2.5 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">رقم المحفظة / الحساب</label>
-                        <input
-                          dir="ltr"
-                          value={settingsForm.ek_account_number}
-                          onChange={(e) => {
-                            setSaveStatus(null);
-                            setSettingsForm({ ...settingsForm, ek_account_number: e.target.value });
-                          }}
-                          placeholder="رقم حساب / محفظة إيزي كاش"
-                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs font-mono text-right text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">اسم صاحب الحساب</label>
-                        <input
-                          value={settingsForm.ek_account_name}
-                          onChange={(e) => {
-                            setSaveStatus(null);
-                            setSettingsForm({ ...settingsForm, ek_account_name: e.target.value });
-                          }}
-                          placeholder="اسم صاحب الحساب"
-                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="block text-[11px] font-bold text-[#3B242B]">تعليمات بوابة إيزي كاش</label>
-                      <textarea
-                        rows={2}
-                        value={settingsForm.ek_instructions}
-                        onChange={(e) => {
-                          setSaveStatus(null);
-                          setSettingsForm({ ...settingsForm, ek_instructions: e.target.value });
-                        }}
-                        placeholder="تعليمات بوابة إيزي كاش..."
-                        className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
-                      />
-                    </div>
-
-                    <div className="space-y-2 rounded-xl border border-[#D6C7BE] bg-white p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={settingsForm.ek_badge_enabled}
-                            onChange={(e) => {
-                              setSaveStatus(null);
-                              setSettingsForm({ ...settingsForm, ek_badge_enabled: e.target.checked });
-                            }}
-                            className="accent-[#4A1525]"
-                          />
-                          <span>ظاهرة</span>
-                        </label>
-                        {settingsForm.ek_badge_enabled && settingsForm.ek_badge.trim() ? (
-                          <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                            {settingsForm.ek_badge}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-semibold text-[#6E565E]">
-                            مخفية حالياً في السلة
-                          </span>
-                        )}
-                      </div>
-                      <input
-                        value={settingsForm.ek_badge}
-                        onChange={(e) => {
-                          setSaveStatus(null);
-                          setSettingsForm({ ...settingsForm, ek_badge: e.target.value });
-                        }}
-                        placeholder="نص الشارة"
-                        className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-2 border-t border-[#D6C7BE] pt-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="text-[11px] font-bold text-[#3B242B]">
-                          الحد الأدنى العام للتقسيط (ج.م)
-                        </label>
-                        <input
-                          type="number"
-                          value={settingsForm.ek_installment_min_amount}
-                          onChange={(e) => {
-                            setSaveStatus(null);
-                            setSettingsForm({
-                              ...settingsForm,
-                              ek_installment_min_amount: Number(e.target.value) || 0,
-                            });
-                          }}
-                          className="w-28 rounded-lg border border-[#D6C7BE] bg-white px-2.5 py-1 text-xs font-mono text-[#1F1216]"
-                        />
-                      </div>
-                      <p className="text-[11px] font-bold text-[#5C474E]">القنوات وخطط التقسيط المفعّلة:</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {EASYKASH_CHANNEL_TOGGLES.map((ch) => {
-                          const enabled = settingsForm.ek_enabled_options[ch.id] !== false;
-                          return (
-                            <label
-                              key={ch.id}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#D6C7BE] bg-white px-2 py-1 text-[10px] font-semibold text-[#1F1216] cursor-pointer"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={enabled}
-                                onChange={() => {
-                                  setSaveStatus(null);
-                                  setSettingsForm((prev) => ({
-                                    ...prev,
-                                    ek_enabled_options: {
-                                      ...prev.ek_enabled_options,
-                                      [ch.id]: !enabled,
-                                    },
-                                  }));
-                                }}
-                                className="accent-[#4A1525]"
-                              />
-                              <span>{ch.label}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
                     </div>
                   </div>
                 </div>

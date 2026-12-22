@@ -90,16 +90,16 @@ export const HeaderBannerCarousel: React.FC<HeaderBannerCarouselProps> = ({ sett
             <>
               <button
                 type="button"
-                onClick={goNext}
-                aria-label="الشريحة التالية"
+                onClick={goPrev}
+                aria-label="الشريحة السابقة"
                 className="absolute right-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[#D6C7BE] bg-white/90 text-[#4A1525] shadow-md backdrop-blur-sm transition hover:bg-[#4A1525] hover:text-white cursor-pointer"
               >
                 <ChevronRight className="h-5 w-5" />
               </button>
               <button
                 type="button"
-                onClick={goPrev}
-                aria-label="الشريحة السابقة"
+                onClick={goNext}
+                aria-label="الشريحة التالية"
                 className="absolute left-3 top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center rounded-full border border-[#D6C7BE] bg-white/90 text-[#4A1525] shadow-md backdrop-blur-sm transition hover:bg-[#4A1525] hover:text-white cursor-pointer"
               >
                 <ChevronLeft className="h-5 w-5" />

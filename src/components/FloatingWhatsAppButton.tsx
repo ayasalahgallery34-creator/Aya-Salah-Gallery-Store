@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import type { StoreSettings } from '../types';
-import { BRAND_WHATSAPP_INTL } from '../lib/brand';
+import { resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 interface FloatingWhatsAppButtonProps {
   settings: StoreSettings;
@@ -11,8 +11,7 @@ const BTN_MARGIN = 12;
 const DRAG_THRESHOLD_PX = 6;
 
 export const FloatingWhatsAppButton: React.FC<FloatingWhatsAppButtonProps> = ({ settings }) => {
-  const intl =
-    (settings.whatsapp_intl || BRAND_WHATSAPP_INTL).replace(/[^\d]/g, '') || BRAND_WHATSAPP_INTL;
+  const intl = resolveStoreWhatsAppNumber(settings);
   const href = `https://wa.me/${intl}`;
 
   const btnRef = useRef<HTMLAnchorElement | null>(null);
@@ -128,7 +127,7 @@ export const FloatingWhatsAppButton: React.FC<FloatingWhatsAppButtonProps> = ({ 
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="تواصل عبر واتساب 01555089792"
+      aria-label="تواصل عبر واتساب"
       title="اسحب لتغيير المكان أو اضغط للتواصل عبر واتساب"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}

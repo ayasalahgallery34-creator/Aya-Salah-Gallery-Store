@@ -8,7 +8,7 @@ import type {
   ProductVariant,
   StoreSettings,
 } from '../types';
-import { normalizeArabicText, normalizeDigits, getPaymentMethodConfig } from './brand';
+import { normalizeArabicText, normalizeDigits } from './brand';
 
 export const RESERVED_BEFORE_DISCOUNT_KEY = '__before_discount_price__';
 export const RESERVED_VARIANTS_KEY = '__product_variants__';
@@ -300,29 +300,6 @@ export function computeShippingFee(
     isStopped: false,
     remainingForFree: freeEnabled ? Math.max(0, threshold - subtotal) : 0,
   };
-}
-
-export function parseInstallmentMinimum(value: unknown, fallback = 1000): number {
-  const parsed = parseLocalizedNumber(value);
-  if (parsed === null || parsed < 0) return fallback;
-  return parsed;
-}
-
-export function getEffectiveInstallmentMinimum(
-  settings: StoreSettings | null | undefined,
-  optionId: string
-): number {
-  const cfg = getPaymentMethodConfig(settings, 'easycash');
-  const globalMin = parseInstallmentMinimum(cfg.installment_min_amount, 1000);
-  const perPlan = cfg.installment_min_amounts || {};
-  const mappedKey = optionId === 'valu_direct' ? 'valu' : optionId;
-  if (perPlan[optionId] !== undefined && perPlan[optionId] !== '') {
-    return parseInstallmentMinimum(perPlan[optionId], globalMin);
-  }
-  if (perPlan[mappedKey] !== undefined && perPlan[mappedKey] !== '') {
-    return parseInstallmentMinimum(perPlan[mappedKey], globalMin);
-  }
-  return globalMin;
 }
 
 export function formatCurrency(amount: number): string {

@@ -2,8 +2,6 @@ import crypto from 'crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import * as XLSX from 'xlsx';
 
-const BNPL_ALLOWLIST = [17, 21, 22, 23, 24, 25, 29, 32, 33, 34];
-const EXCLUDED_OPTION_IDS = [8]; // Always exclude NBE 6-Month Installments
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const EXPORT_BUCKET = 'store-catalog-exports';
 const EXPORT_OBJECT = 'products-master.xlsx';
@@ -24,98 +22,6 @@ function getSupabaseAdmin(): SupabaseClient {
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-}
-
-function parseIntList(raw: string | undefined, fallback: number[] = []): number[] {
-  if (!raw || !raw.trim()) return fallback;
-  const parsed = raw
-    .split(/[,\s]+/)
-    .map((x) => Number(x.trim()))
-    .filter((n) => Number.isInteger(n) && n > 0 && !EXCLUDED_OPTION_IDS.includes(n));
-  return parsed.length > 0 ? Array.from(new Set(parsed)) : fallback;
-}
-
-export function resolveEasyKashPaymentOptions(channelRaw: string | undefined | null): {
-  bucket: string;
-  paymentOptions: number[];
-  isInstallmentBucket: boolean;
-} {
-  const channel = String(channelRaw || 'unified').trim().toLowerCase();
-  const nbe12m = parseIntList(process.env.EASYKASH_NBE_12M_OPTIONS, [9]);
-  const nbe18m = parseIntList(process.env.EASYKASH_NBE_18M_OPTIONS, [10]);
-  const bnplEnv = parseIntList(process.env.EASYKASH_BNPL_INSTALLMENT_OPTIONS, []);
-  const bnplOptions = bnplEnv.filter((id) => BNPL_ALLOWLIST.includes(id));
-
-  if (channel === 'card' || channel === 'pay_by_card' || channel === 'apple_pay') {
-    return { bucket: channel, paymentOptions: [2], isInstallmentBucket: false };
-  }
-  if (channel === 'cards') {
-    return { bucket: 'cards', paymentOptions: [2, 31, 6], isInstallmentBucket: false };
-  }
-  if (channel === 'bank' || channel === 'meeza') {
-    return { bucket: 'meeza', paymentOptions: [6], isInstallmentBucket: false };
-  }
-  if (channel === 'wallet' || channel === 'mobile_wallets') {
-    return { bucket: 'mobile_wallets', paymentOptions: [4, 5], isInstallmentBucket: false };
-  }
-  if (channel === 'fawry' || channel === 'cash') {
-    return { bucket: 'fawry', paymentOptions: [5], isInstallmentBucket: false };
-  }
-  if (channel === 'aman_cash') {
-    return { bucket: 'aman_cash', paymentOptions: [1], isInstallmentBucket: false };
-  }
-  if (channel === 'contact') {
-    return { bucket: 'contact', paymentOptions: [], isInstallmentBucket: true };
-  }
-  if (channel === 'nbe_12m') {
-    return { bucket: 'nbe_12m', paymentOptions: nbe12m, isInstallmentBucket: true };
-  }
-  if (channel === 'nbe_18m') {
-    return { bucket: 'nbe_18m', paymentOptions: nbe18m, isInstallmentBucket: true };
-  }
-  if (
-    ['installments', 'valu', 'valu_direct', 'aman_installments', 'souhoola', 'klivvr', 'tru'].includes(
-      channel
-    )
-  ) {
-    return {
-      bucket: 'bnpl_installments',
-      paymentOptions: bnplOptions,
-      isInstallmentBucket: true,
-    };
-  }
-
-  const unified = Array.from(new Set([1, 2, 4, 5, 6, ...nbe12m, ...nbe18m, ...bnplOptions])).filter(
-    (id) => !EXCLUDED_OPTION_IDS.includes(id)
-  );
-  return { bucket: 'unified', paymentOptions: unified, isInstallmentBucket: false };
-}
-
-function isAllowedEasyKashRedirect(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return host === 'easykash.net' || host.endsWith('.easykash.net');
-  } catch {
-    return false;
-  }
-}
-
-function isValidUuid(val: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-}
-
-function getSiteOrigin(fallbackOrigin?: string): string {
-  const configured = (
-    process.env.SITE_URL ||
-    process.env.VITE_SITE_URL ||
-    process.env.APP_URL ||
-    fallbackOrigin ||
-    ''
-  ).trim();
-  if (!configured) return 'http://localhost:3000';
-  return configured.replace(/\/+$/, '');
 }
 
 function extractPermissionsFromValue(raw: unknown): string[] {
@@ -341,7 +247,7 @@ export async function verifyAdminSession(
         scalarVerified = true;
       } else if (candidate && typeof candidate === 'object') {
         const obj = candidate as Record<string, unknown>;
-        if (obj.ok === false || obj.valid === false) {
+        if (obj.ok === false || obj.valid === false || obj.success === false) {
           return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
         }
         session = obj;
@@ -424,7 +330,7 @@ export async function verifyAdminSession(
 
   if (actorType === 'admin' || actorType === 'owner' || actorType === 'super_admin') {
     permissions = ['all'];
-  } else if (session.staff_id) {
+  } else if (session.staff_id && permissions.length === 0) {
     const { data: staff, error: staffErr } = await sb
       .from('staff_accounts')
       .select('id, is_active, permissions, full_name')
@@ -450,314 +356,6 @@ export async function verifyAdminSession(
   }
 
   return { ok: true, actorType, actorName, permissions };
-}
-
-export async function handleEasyKashInitiate(
-  body: Record<string, unknown>,
-  requestOrigin?: string
-): Promise<HandlerResult> {
-  const orderId = String(body.orderId || '').trim();
-  const channel = String(body.channel || body.paymentChannel || 'unified').trim();
-
-  if (!orderId || !isValidUuid(orderId)) {
-    return { status: 400, body: { error: 'معرّف الطلب غير صالح' } };
-  }
-
-  const apiKey = (process.env.EASYKASH_API_KEY || '').trim();
-  if (!apiKey) {
-    return { status: 503, body: { error: 'بوابة إيزي كاش غير مفعّلة على الخادم حالياً' } };
-  }
-
-  let sb: SupabaseClient;
-  try {
-    sb = getSupabaseAdmin();
-  } catch (err) {
-    console.error('[easykash/initiate] supabase config missing:', (err as Error).message);
-    return { status: 503, body: { error: 'إعدادات قاعدة البيانات غير مكتملة على الخادم' } };
-  }
-
-  const { data: order, error: orderErr } = await sb
-    .from('orders')
-    .select('*')
-    .eq('id', orderId)
-    .maybeSingle();
-
-  if (orderErr || !order) {
-    return { status: 404, body: { error: 'الطلب غير موجود' } };
-  }
-
-  if (String(order.payment_method || '').toLowerCase() !== 'easycash') {
-    return { status: 400, body: { error: 'هذا الطلب غير مخصص للدفع عبر إيزي كاش' } };
-  }
-
-  if (String(order.payment_status || '').toLowerCase() === 'paid') {
-    return { status: 409, body: { error: 'تم سداد هذا الطلب بالفعل' } };
-  }
-
-  const authoritativeAmount = Math.round(Number(order.total_amount || 0) * 100) / 100;
-  if (!Number.isFinite(authoritativeAmount) || authoritativeAmount <= 0) {
-    return { status: 400, body: { error: 'قيمة الطلب غير صالحة' } };
-  }
-
-  const { bucket, paymentOptions, isInstallmentBucket } = resolveEasyKashPaymentOptions(channel);
-  const omitCashExpiryEnv = String(process.env.EASYKASH_TEST_OMIT_CASH_EXPIRY || '').toLowerCase();
-  const omitCashExpiry =
-    isInstallmentBucket && (omitCashExpiryEnv === '1' || omitCashExpiryEnv === 'true');
-
-  const siteOrigin = getSiteOrigin(requestOrigin);
-  const invoiceCode = encodeURIComponent(String(order.invoice_code || ''));
-  const redirectUrl = `${siteOrigin}/?easykash_return=1&orderId=${encodeURIComponent(
-    order.id
-  )}&invoiceCode=${invoiceCode}`;
-
-  const customerRef = String(order.order_number || order.id);
-  const payload: Record<string, unknown> = {
-    amount: authoritativeAmount,
-    currency: 'EGP',
-    paymentOptions,
-    paymentOptionsExcluded: EXCLUDED_OPTION_IDS,
-    name: String(order.customer_name || 'Customer').slice(0, 80),
-    email: 'customer@ayasalahgallery.store',
-    mobile: String(order.customer_phone || '01555089792').replace(/[^\d]/g, '').slice(0, 15),
-    redirectUrl,
-    customerReference: customerRef,
-  };
-  if (!omitCashExpiry) {
-    payload.cashExpiry = 24;
-  }
-
-  console.info('[easykash/initiate] channel dispatch', {
-    orderNumber: order.order_number ?? null,
-    bucket,
-    optionsCount: paymentOptions.length,
-    excludedCount: EXCLUDED_OPTION_IDS.length,
-    omittedCashExpiry: omitCashExpiry,
-  });
-
-  let gatewayRes: Response;
-  let gatewayJson: Record<string, unknown> = {};
-  try {
-    gatewayRes = await fetch('https://back.easykash.net/api/directpayv1/pay', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        authorization: apiKey,
-      },
-      body: JSON.stringify(payload),
-    });
-    gatewayJson = (await gatewayRes.json().catch(() => ({}))) as Record<string, unknown>;
-  } catch (err) {
-    console.error('[easykash/initiate] gateway fetch error:', (err as Error).message);
-    return { status: 502, body: { error: 'تعذر الاتصال ببوابة الدفع إيزي كاش' } };
-  }
-
-  const returnedUrl = String(gatewayJson.redirectUrl || gatewayJson.redirect_url || '').trim();
-  if (!gatewayRes.ok || !returnedUrl || !isAllowedEasyKashRedirect(returnedUrl)) {
-    return {
-      status: 502,
-      body: {
-        error: String(gatewayJson.message || 'رفضت بوابة إيزي كاش إنشاء رابط الدفع'),
-      },
-    };
-  }
-
-  const paymentReference = String(
-    gatewayJson.easykashRef || gatewayJson.reference || gatewayJson.voucher || ''
-  ).trim();
-
-  await sb
-    .from('orders')
-    .update({
-      payment_provider: 'easykash',
-      payment_channel: channel === 'valu_direct' ? 'valu' : channel,
-      payment_status: 'pending',
-      payment_reference: paymentReference || order.payment_reference || null,
-      payment_customer_ref: customerRef,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', order.id);
-
-  return {
-    status: 200,
-    body: {
-      redirectUrl: returnedUrl,
-      paymentReference: paymentReference || null,
-      customerReference: customerRef,
-    },
-  };
-}
-
-export async function handleEasyKashCallback(
-  body: Record<string, unknown>
-): Promise<HandlerResult> {
-  const hmacSecret = (process.env.EASYKASH_HMAC_SECRET || '').trim();
-  if (!hmacSecret) {
-    return { status: 503, body: { error: 'EASYKASH_HMAC_SECRET is not configured' } };
-  }
-
-  const productCode = String(body.ProductCode ?? '');
-  const amount = String(body.Amount ?? '');
-  const productType = String(body.ProductType ?? '');
-  const paymentMethod = String(body.PaymentMethod ?? '');
-  const statusRaw = String(body.status ?? '');
-  const easykashRef = String(body.easykashRef ?? '');
-  const customerReference = String(body.customerReference ?? '');
-  const receivedSignature = String(body.signatureHash ?? body.signature ?? '').trim().toLowerCase();
-
-  if (!receivedSignature) {
-    return { status: 401, body: { error: 'Missing webhook signature' } };
-  }
-
-  const canonical = `${productCode}${amount}${productType}${paymentMethod}${statusRaw}${easykashRef}${customerReference}`;
-  const expectedHex = crypto
-    .createHmac('sha512', hmacSecret)
-    .update(canonical, 'utf8')
-    .digest('hex')
-    .toLowerCase();
-
-  const expectedBuf = Buffer.from(expectedHex, 'utf8');
-  const receivedBuf = Buffer.from(receivedSignature, 'utf8');
-  if (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
-    return { status: 401, body: { error: 'Invalid HMAC signature' } };
-  }
-
-  const sb = getSupabaseAdmin();
-
-  // Order matching priority: order_number -> payment_customer_ref -> UUID id -> payment_reference
-  let order: Record<string, unknown> | null = null;
-  if (customerReference && /^\d+$/.test(customerReference)) {
-    const { data } = await sb
-      .from('orders')
-      .select('*')
-      .eq('order_number', Number(customerReference))
-      .maybeSingle();
-    order = data;
-  }
-  if (!order && customerReference) {
-    const { data } = await sb
-      .from('orders')
-      .select('*')
-      .eq('payment_customer_ref', customerReference)
-      .maybeSingle();
-    order = data;
-  }
-  if (!order && customerReference && isValidUuid(customerReference)) {
-    const { data } = await sb.from('orders').select('*').eq('id', customerReference).maybeSingle();
-    order = data;
-  }
-  if (!order && easykashRef) {
-    const { data } = await sb
-      .from('orders')
-      .select('*')
-      .eq('payment_reference', easykashRef)
-      .maybeSingle();
-    order = data;
-  }
-
-  if (!order) {
-    return { status: 404, body: { error: 'Order not found for webhook' } };
-  }
-
-  const upperStatus = statusRaw.trim().toUpperCase();
-  let mappedStatus: 'paid' | 'failed' | 'pending' = 'pending';
-  if (['PAID', 'DELIVERED', 'SUCCESS'].includes(upperStatus)) {
-    mappedStatus = 'paid';
-  } else if (
-    ['FAILED', 'CANCELED', 'CANCELLED', 'EXPIRED', 'DECLINED', 'REFUNDED', 'REJECTED'].includes(
-      upperStatus
-    )
-  ) {
-    mappedStatus = 'failed';
-  }
-
-  // Never downgrade paid back to pending
-  const existingStatus = String(order.payment_status || '').toLowerCase();
-  const finalStatus =
-    existingStatus === 'paid' && mappedStatus === 'pending' ? 'paid' : mappedStatus;
-
-  const updates: Record<string, unknown> = {
-    payment_status: finalStatus,
-    payment_provider: 'easykash',
-    payment_reference: easykashRef || order.payment_reference || null,
-    updated_at: new Date().toISOString(),
-  };
-  if (finalStatus === 'paid' && !order.payment_paid_at) {
-    updates.payment_paid_at = new Date().toISOString();
-  }
-
-  await sb.from('orders').update(updates).eq('id', order.id);
-
-  // Log webhook event (intentionally does NOT bump store_pulse)
-  await sb.from('activity_logs').insert({
-    actor_type: 'system',
-    actor_name: 'EasyKash Webhook',
-    action: `easykash_payment_${finalStatus}`,
-    entity_type: 'order',
-    entity_id: String(order.id),
-    details: {
-      order_number: order.order_number ?? null,
-      invoice_code: order.invoice_code ?? null,
-      payment_method: paymentMethod,
-      gateway_status: upperStatus,
-      mapped_status: finalStatus,
-      easykash_ref: easykashRef || null,
-    },
-    is_read: false,
-  });
-
-  return { status: 200, body: { ok: true, status: finalStatus } };
-}
-
-export async function handleEasyKashStatus(query: {
-  orderId?: string;
-  invoiceCode?: string;
-}): Promise<HandlerResult> {
-  const orderId = String(query.orderId || '').trim();
-  const invoiceCode = String(query.invoiceCode || '').trim();
-
-  if (!orderId && !invoiceCode) {
-    return { status: 400, body: { error: 'Missing orderId or invoiceCode' } };
-  }
-
-  let sb: SupabaseClient;
-  try {
-    sb = getSupabaseAdmin();
-  } catch {
-    return { status: 503, body: { error: 'إعدادات قاعدة البيانات غير مكتملة على الخادم' } };
-  }
-
-  let req = sb
-    .from('orders')
-    .select(
-      'id, order_number, invoice_code, payment_status, payment_channel, payment_reference, payment_paid_at, total_amount'
-    );
-
-  if (orderId && isValidUuid(orderId)) {
-    req = req.eq('id', orderId);
-  } else if (invoiceCode) {
-    req = req.eq('invoice_code', invoiceCode);
-  } else {
-    return { status: 400, body: { error: 'Invalid orderId format' } };
-  }
-
-  const { data: order, error } = await req.maybeSingle();
-  if (error || !order) {
-    return { status: 404, body: { error: 'الطلب غير موجود' } };
-  }
-
-  return {
-    status: 200,
-    body: {
-      orderId: order.id,
-      orderNumber: order.order_number,
-      invoiceCode: order.invoice_code,
-      paymentStatus: order.payment_status || 'pending',
-      paymentChannel: order.payment_channel || null,
-      paymentReference: order.payment_reference || null,
-      paymentPaidAt: order.payment_paid_at || null,
-      totalAmount: order.total_amount,
-    },
-  };
 }
 
 function hasValidImageMagicBytes(buf: Buffer): boolean {
@@ -791,12 +389,56 @@ function hasValidImageMagicBytes(buf: Buffer): boolean {
   return false;
 }
 
+const UPLOAD_ALLOWED_PERMISSIONS = [
+  'all',
+  'products',
+  'categories',
+  'offers',
+  'settings',
+] as const;
+
 export async function handleUploadImage(
   authHeader: string | undefined,
   body: Record<string, unknown>
 ): Promise<HandlerResult> {
   const auth = await verifyAdminSession(authHeader);
   if (!('ok' in auth)) return auth;
+
+  const isAdminActor =
+    auth.actorType === 'admin' ||
+    auth.actorType === 'owner' ||
+    auth.actorType === 'super_admin';
+  const hasUploadPermission =
+    isAdminActor ||
+    UPLOAD_ALLOWED_PERMISSIONS.some((perm) => auth.permissions.includes(perm));
+
+  if (!hasUploadPermission) {
+    let confirmedByRpc = false;
+    if (auth.permissions.length === 1 && auth.permissions[0] === 'verified') {
+      // Scalar-only verify_session response did not include role/permissions;
+      // check available read-only RPCs before falling back to 403.
+      const fallbackPerms = ['products', 'staff', 'orders', 'expenses', 'logs'] as const;
+      let sawOnlyDenied = true;
+      for (const fallbackPerm of fallbackPerms) {
+        const check = await verifyAdminSession(authHeader, fallbackPerm);
+        if ('ok' in check) {
+          if (fallbackPerm === 'products' || fallbackPerm === 'staff') {
+            confirmedByRpc = true;
+            break;
+          }
+          sawOnlyDenied = false;
+        } else if (check.status === 401 || check.status === 503) {
+          return check;
+        }
+      }
+      if (!confirmedByRpc && !sawOnlyDenied) {
+        return { status: 403, body: { error: 'ليس لديك صلاحية رفع الصور' } };
+      }
+    }
+    if (!confirmedByRpc) {
+      return { status: 403, body: { error: 'ليس لديك صلاحية رفع الصور' } };
+    }
+  }
 
   const imgbbKey = (process.env.IMGBB_API_KEY || '').trim();
   if (!imgbbKey) {
@@ -868,8 +510,43 @@ export async function handleCatalogExcel(
   method: string,
   authHeader: string | undefined
 ): Promise<HandlerResult> {
-  const auth = await verifyAdminSession(authHeader, 'products');
+  const auth = await verifyAdminSession(authHeader);
   if (!('ok' in auth)) return auth;
+
+  const isAdminActor =
+    auth.actorType === 'admin' ||
+    auth.actorType === 'owner' ||
+    auth.actorType === 'super_admin' ||
+    auth.permissions.includes('all');
+
+  let effectivePermissions = new Set(auth.permissions);
+  if (!isAdminActor && auth.permissions.length === 1 && auth.permissions[0] === 'verified') {
+    const prodCheck = await verifyAdminSession(authHeader, 'products');
+    if ('ok' in prodCheck) {
+      effectivePermissions = new Set(['products']);
+      const staffCheck = await verifyAdminSession(authHeader, 'staff');
+      if ('ok' in staffCheck) {
+        effectivePermissions = new Set(['all']);
+      } else {
+        const ordersCheck = await verifyAdminSession(authHeader, 'orders');
+        if ('ok' in ordersCheck) effectivePermissions.add('orders');
+        const expCheck = await verifyAdminSession(authHeader, 'expenses');
+        if ('ok' in expCheck) effectivePermissions.add('expenses');
+      }
+    } else if (prodCheck.status === 401 || prodCheck.status === 503) {
+      return prodCheck;
+    } else {
+      return { status: 403, body: { error: 'ليس لديك صلاحية تصدير الكتالوج' } };
+    }
+  }
+
+  const hasAll = isAdminActor || effectivePermissions.has('all');
+  const canProducts = hasAll || effectivePermissions.has('products') || effectivePermissions.has('reports');
+  if (!canProducts) {
+    return { status: 403, body: { error: 'ليس لديك صلاحية تصدير الكتالوج' } };
+  }
+  const canOrders = hasAll || effectivePermissions.has('orders') || effectivePermissions.has('reports');
+  const canExpenses = hasAll || effectivePermissions.has('expenses') || effectivePermissions.has('reports');
 
   const sb = getSupabaseAdmin();
   const [productsRes, catsRes, branchesRes, offersRes, ordersRes, expensesRes, govsRes] =
@@ -878,10 +555,31 @@ export async function handleCatalogExcel(
       sb.from('categories').select('*').order('sort_order', { ascending: true }),
       sb.from('branches').select('*').order('sort_order', { ascending: true }),
       sb.from('offers').select('*').order('created_at', { ascending: false }),
-      sb.from('orders').select('*').order('created_at', { ascending: false }).limit(500),
-      sb.from('expenses').select('*').order('expense_date', { ascending: false }).limit(500),
+      canOrders
+        ? sb.from('orders').select('*').order('created_at', { ascending: false }).limit(500)
+        : Promise.resolve({ data: null, error: null }),
+      canExpenses
+        ? sb.from('expenses').select('*').order('expense_date', { ascending: false }).limit(500)
+        : Promise.resolve({ data: null, error: null }),
       sb.from('governorates').select('*').order('sort_order', { ascending: true }),
     ]);
+
+  const queryErrors: string[] = [];
+  if (productsRes.error) queryErrors.push(`products: ${productsRes.error.message}`);
+  if (catsRes.error) queryErrors.push(`categories: ${catsRes.error.message}`);
+  if (branchesRes.error) queryErrors.push(`branches: ${branchesRes.error.message}`);
+  if (offersRes.error) queryErrors.push(`offers: ${offersRes.error.message}`);
+  if (canOrders && ordersRes.error) queryErrors.push(`orders: ${ordersRes.error.message}`);
+  if (canExpenses && expensesRes.error) queryErrors.push(`expenses: ${expensesRes.error.message}`);
+  if (govsRes.error) queryErrors.push(`governorates: ${govsRes.error.message}`);
+
+  if (queryErrors.length > 0) {
+    console.error('[catalog-excel] DB query errors:', queryErrors.join(' | '));
+    return {
+      status: 502,
+      body: { error: `تعذر تصدير البيانات من قاعدة البيانات (${queryErrors.join(' | ')})` },
+    };
+  }
 
   const wb = XLSX.utils.book_new();
   const appendSheet = (name: string, rows: unknown[]) => {
@@ -893,45 +591,75 @@ export async function handleCatalogExcel(
   appendSheet('Categories', catsRes.data || []);
   appendSheet('Branches', branchesRes.data || []);
   appendSheet('Offers', offersRes.data || []);
-  appendSheet('Orders', ordersRes.data || []);
-  appendSheet('Expenses', expensesRes.data || []);
+  if (canOrders) appendSheet('Orders', ordersRes.data || []);
+  if (canExpenses) appendSheet('Expenses', expensesRes.data || []);
   appendSheet('Governorates', govsRes.data || []);
 
   const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 
   // Ensure private bucket exists and overwrite single products-master.xlsx
-  try {
-    const { data: buckets } = await sb.storage.listBuckets();
-    const exists = (buckets || []).some((b) => b.name === EXPORT_BUCKET);
-    if (!exists) {
-      await sb.storage.createBucket(EXPORT_BUCKET, { public: false });
-    }
-    await sb.storage.from(EXPORT_BUCKET).upload(EXPORT_OBJECT, buffer, {
-      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      upsert: true,
-    });
-    // Remove duplicate legacy export files if any exist
-    const { data: files } = await sb.storage.from(EXPORT_BUCKET).list();
-    const stale = (files || [])
-      .map((f) => f.name)
-      .filter((n) => n && n !== EXPORT_OBJECT);
-    if (stale.length > 0) {
-      await sb.storage.from(EXPORT_BUCKET).remove(stale);
-    }
-    // Prune activity_logs to latest 300 entries for free-tier optimization
-    const { data: logsToKeep } = await sb
-      .from('activity_logs')
-      .select('created_at')
-      .order('created_at', { ascending: false })
-      .range(299, 299);
-    if (logsToKeep && logsToKeep[0]?.created_at) {
-      await sb
+  // Only overwrite master backup when the caller can export the full workbook.
+  if (canOrders && canExpenses) {
+    try {
+      const { data: buckets, error: listBucketsErr } = await sb.storage.listBuckets();
+      if (listBucketsErr) {
+        console.warn('[catalog-excel] listBuckets warning:', listBucketsErr.message);
+      } else {
+        const exists = (buckets || []).some((b) => b.name === EXPORT_BUCKET);
+        if (!exists) {
+          const { error: createBucketErr } = await sb.storage.createBucket(EXPORT_BUCKET, {
+            public: false,
+          });
+          if (createBucketErr) {
+            console.warn('[catalog-excel] createBucket warning:', createBucketErr.message);
+          }
+        }
+      }
+
+      const { error: uploadErr } = await sb.storage.from(EXPORT_BUCKET).upload(EXPORT_OBJECT, buffer, {
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        upsert: true,
+      });
+      if (uploadErr) {
+        console.warn('[catalog-excel] upload warning:', uploadErr.message);
+      }
+
+      // Remove duplicate legacy export files if any exist
+      const { data: files, error: listFilesErr } = await sb.storage.from(EXPORT_BUCKET).list();
+      if (listFilesErr) {
+        console.warn('[catalog-excel] list files warning:', listFilesErr.message);
+      } else {
+        const stale = (files || [])
+          .map((f) => f.name)
+          .filter((n) => n && n !== EXPORT_OBJECT);
+        if (stale.length > 0) {
+          const { error: removeErr } = await sb.storage.from(EXPORT_BUCKET).remove(stale);
+          if (removeErr) {
+            console.warn('[catalog-excel] stale remove warning:', removeErr.message);
+          }
+        }
+      }
+
+      // Prune activity_logs to latest 300 entries for free-tier optimization
+      const { data: logsToKeep, error: logsSelectErr } = await sb
         .from('activity_logs')
-        .delete()
-        .lt('created_at', logsToKeep[0].created_at);
+        .select('created_at')
+        .order('created_at', { ascending: false })
+        .range(299, 299);
+      if (logsSelectErr) {
+        console.warn('[catalog-excel] activity_logs select warning:', logsSelectErr.message);
+      } else if (logsToKeep && logsToKeep[0]?.created_at) {
+        const { error: logsDeleteErr } = await sb
+          .from('activity_logs')
+          .delete()
+          .lt('created_at', logsToKeep[0].created_at);
+        if (logsDeleteErr) {
+          console.warn('[catalog-excel] activity_logs prune warning:', logsDeleteErr.message);
+        }
+      }
+    } catch (err) {
+      console.warn('[catalog-excel] storage sync warning:', (err as Error).message);
     }
-  } catch (err) {
-    console.warn('[catalog-excel] storage sync warning:', (err as Error).message);
   }
 
   if (method === 'GET') {

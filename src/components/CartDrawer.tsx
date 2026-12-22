@@ -4,7 +4,6 @@ import {
   Plus,
   Minus,
   Trash2,
-  CreditCard,
   Smartphone,
   Wallet,
   Banknote,
@@ -19,7 +18,6 @@ import type {
   Branch,
   CartItem,
   Category,
-  EasyKashOptionId,
   Governorate,
   Offer,
   Order,
@@ -32,11 +30,10 @@ import {
   computeShippingFee,
   formatCurrency,
   formatVariantLabel,
-  getEffectiveInstallmentMinimum,
   isStoreShippingStopped,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
-import { getPaymentMethodConfig, normalizeDigits } from '../lib/brand';
+import { getPaymentMethodConfig, normalizeDigits, normalizeStoreSettings } from '../lib/brand';
 import { supabase } from '../lib/supabase';
 import {
   buildWhatsAppInvoiceMessage,
@@ -59,29 +56,6 @@ interface CartDrawerProps {
   onClearCart: () => void;
 }
 
-const EASYKASH_OPTIONS: {
-  id: EasyKashOptionId;
-  group: 'bank_cards' | 'apple_pay' | 'meeza' | 'wallets' | 'installments';
-  label: string;
-  sub: string;
-  isInstallment?: boolean;
-}[] = [
-  { id: 'card', group: 'bank_cards', label: 'بطاقة بنكية (Visa / Mastercard)', sub: 'دفع إلكتروني فوري وآمن' },
-  { id: 'apple_pay', group: 'apple_pay', label: 'Apple Pay', sub: 'دفع سريع عبر أجهزة Apple' },
-  { id: 'meeza', group: 'meeza', label: 'بطاقة ميزة', sub: 'بطاقات الدفع الوطنية المصرية' },
-  { id: 'mobile_wallets', group: 'wallets', label: 'المحافظ الإلكترونية', sub: 'فودافون · أورانج · اتصالات · WE' },
-  { id: 'fawry', group: 'wallets', label: 'فوري (Fawry)', sub: 'كود دفع عبر منافذ فوري' },
-  { id: 'aman_cash', group: 'wallets', label: 'أمان كاش', sub: 'دفع نقدي عبر منافذ أمان' },
-  { id: 'valu_direct', group: 'installments', label: 'فاليو (ValU)', sub: 'تقسيط شركة BNPL', isInstallment: true },
-  { id: 'souhoola', group: 'installments', label: 'سهولة (Souhoola)', sub: 'تقسيط شركة BNPL', isInstallment: true },
-  { id: 'aman_installments', group: 'installments', label: 'أمان تقسيط', sub: 'تقسيط شركة BNPL', isInstallment: true },
-  { id: 'klivvr', group: 'installments', label: 'كليفر (Klivvr)', sub: 'تقسيط شركة BNPL', isInstallment: true },
-  { id: 'tru', group: 'installments', label: 'ترو (Tru)', sub: 'تقسيط شركة BNPL', isInstallment: true },
-  { id: 'contact', group: 'installments', label: 'كونتكت (Contact)', sub: 'تقسيط شركة BNPL', isInstallment: true },
-  { id: 'nbe_12m', group: 'installments', label: 'البنك الأهلي — 12 شهر', sub: 'تقسيط بنكي', isInstallment: true },
-  { id: 'nbe_18m', group: 'installments', label: 'البنك الأهلي — 18 شهر', sub: 'تقسيط بنكي', isInstallment: true },
-];
-
 export const CartDrawer: React.FC<CartDrawerProps> = ({
   open,
   items,
@@ -102,10 +76,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodKey>('cod');
-  const [easyKashOption, setEasyKashOption] = useState<EasyKashOptionId>('card');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copiedAccount, setCopiedAccount] = useState(false);
+  const [copiedMethod, setCopiedMethod] = useState<'instapay' | 'vodafone_cash' | null>(null);
   const [submittedResult, setSubmittedResult] = useState<{
     order: Order;
     whatsappUrl: string;
@@ -132,8 +105,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const codCfg = getPaymentMethodConfig(settings, 'cod');
   const instapayCfg = getPaymentMethodConfig(settings, 'instapay');
   const vfCfg = getPaymentMethodConfig(settings, 'vodafone_cash');
-  const ekCfg = getPaymentMethodConfig(settings, 'easycash');
   const shippingStopped = isStoreShippingStopped(settings);
+
+  const activeGovernorates = useMemo(
+    () => governorates.filter((g) => g.is_active !== false),
+    [governorates]
+  );
+
+  // Clear stale governorate selection if list updates or selected governorate becomes inactive
+  useEffect(() => {
+    if (governorateId && !activeGovernorates.some((g) => g.id === governorateId)) {
+      setGovernorateId('');
+    }
+  }, [activeGovernorates, governorateId]);
 
   // Keep payment method synced to an enabled method if store settings disable the default
   useEffect(() => {
@@ -141,15 +125,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       cod: codCfg.enabled,
       instapay: instapayCfg.enabled,
       vodafone_cash: vfCfg.enabled,
-      easycash: ekCfg.enabled,
     };
     if (!enabledMap[paymentMethod]) {
-      const firstEnabled = (['cod', 'instapay', 'vodafone_cash', 'easycash'] as PaymentMethodKey[]).find(
+      const firstEnabled = (['cod', 'instapay', 'vodafone_cash'] as PaymentMethodKey[]).find(
         (k) => enabledMap[k]
       );
       if (firstEnabled) setPaymentMethod(firstEnabled);
     }
-  }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, ekCfg.enabled, paymentMethod]);
+  }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, paymentMethod]);
 
   const summary = useMemo(() => {
     let subtotal = 0;
@@ -183,7 +166,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     });
 
     const originalSubtotal = subtotal + discountTotal;
-    const selectedGov = shippingStopped ? undefined : governorates.find((g) => g.id === governorateId);
+    const selectedGov = shippingStopped
+      ? undefined
+      : activeGovernorates.find((g) => g.id === governorateId);
     const shipping = computeShippingFee(
       subtotal,
       selectedGov ? Number(selectedGov.shipping_fee || 0) : 0,
@@ -201,15 +186,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       total,
       stockIssues,
     };
-  }, [items, offers, categories, branches, governorates, governorateId, settings, shippingStopped]);
+  }, [items, offers, categories, branches, activeGovernorates, governorateId, settings, shippingStopped]);
 
   if (!shouldRender) return null;
 
-  const handleCopyAccount = async (val: string) => {
+  const handleCopyAccount = async (val: string, method: 'instapay' | 'vodafone_cash') => {
     try {
       await navigator.clipboard.writeText(val);
-      setCopiedAccount(true);
-      window.setTimeout(() => setCopiedAccount(false), 1800);
+      setCopiedMethod(method);
+      window.setTimeout(() => {
+        setCopiedMethod((prev) => (prev === method ? null : prev));
+      }, 1800);
     } catch {
       setErrorMsg('تعذر النسخ التلقائي — يرجى نسخ الرقم يدوياً.');
     }
@@ -236,27 +223,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setErrorMsg('يرجى إدخال رقم هاتف صحيح (11 رقم).');
       return;
     }
-    if (!shippingStopped && governorates.length > 0 && !governorateId) {
-      setErrorMsg('يرجى اختيار المحافظة لحساب الشحن.');
-      return;
+    if (!shippingStopped) {
+      if (activeGovernorates.length === 0) {
+        setErrorMsg('تعذر تحميل قائمة المحافظات المتاحة للشحن حالياً. يرجى إعادة المحاولة أو التواصل عبر واتساب.');
+        return;
+      }
+      if (!governorateId || !activeGovernorates.some((g) => g.id === governorateId)) {
+        setErrorMsg('يرجى اختيار محافظة نشطة من القائمة لحساب الشحن.');
+        return;
+      }
     }
     if (!address.trim()) {
       setErrorMsg('يرجى إدخال العنوان بالتفصيل.');
       return;
     }
-
-    if (paymentMethod === 'easycash') {
-      const opt = EASYKASH_OPTIONS.find((o) => o.id === easyKashOption);
-      if (opt?.isInstallment) {
-        const minAmt = getEffectiveInstallmentMinimum(settings, opt.id);
-        if (summary.total < minAmt) {
-          setErrorMsg(`الحد الأدنى لخطة "${opt.label}" هو ${formatCurrency(minAmt)}.`);
-          return;
-        }
-      }
-    }
-
-    const mappedChannel = easyKashOption === 'valu_direct' ? 'valu' : easyKashOption;
 
     setSubmitting(true);
     try {
@@ -275,11 +255,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         p_customer_name: customerName.trim(),
         p_customer_phone: cleanPhone,
         p_customer_phone_2: normalizeDigits(customerPhone2).replace(/[^\d+]/g, '') || null,
-        p_governorate_id: shippingStopped ? null : governorateId || null,
+        p_governorate_id: shippingStopped ? null : governorateId,
         p_address: address.trim(),
         p_notes: notes.trim() || null,
         p_payment_method: paymentMethod,
-        p_payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
+        p_payment_channel: null,
         p_items: rpcItems,
       });
 
@@ -332,8 +312,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         address: address.trim(),
         notes: notes.trim() || null,
         payment_method: paymentMethod,
-        payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
-        payment_status: paymentMethod === 'easycash' ? 'pending' : null,
+        payment_channel: null,
+        payment_status: null,
         subtotal: persistedSubtotal,
         discount_total: persistedDiscount,
         shipping_fee: persistedShipping,
@@ -355,41 +335,25 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         line_total: lineTotal,
       }));
 
-      if (paymentMethod === 'easycash' && createdOrder.id) {
-        const initRes = await fetch('/api/easykash/initiate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            orderId: createdOrder.id,
-            channel: mappedChannel,
-          }),
-        });
-        const initJson = await initRes.json().catch(() => ({}));
-        if (!initRes.ok || !initJson.redirectUrl) {
-          throw new Error(initJson.error || 'تعذر بدء جلسة الدفع عبر إيزي كاش');
-        }
-        onClearCart();
-        window.location.href = String(initJson.redirectUrl);
-        return;
-      }
-
-      // Read raw store_settings WhatsApp fields directly so empty whatsapp_intl falls back to whatsapp_number before default
-      let waRouting: Partial<Pick<StoreSettings, 'whatsapp_intl' | 'whatsapp_number'>> = settings;
+      // Read live store_settings so both WhatsApp routing and invoice details are fresh
+      let freshSettings: StoreSettings = settings;
       try {
-        const { data: liveWa } = await supabase
+        const { data: liveSettingsRow, error: liveSettingsErr } = await supabase
           .from('store_settings')
-          .select('whatsapp_intl, whatsapp_number')
+          .select('*')
           .eq('id', 1)
           .maybeSingle();
-        if (liveWa && (liveWa.whatsapp_intl || liveWa.whatsapp_number)) {
-          waRouting = liveWa;
+        if (liveSettingsErr) {
+          console.error('[CartDrawer] live store_settings fetch error:', liveSettingsErr.message);
+        } else if (liveSettingsRow) {
+          freshSettings = normalizeStoreSettings(liveSettingsRow as Partial<StoreSettings>);
         }
-      } catch {
-        waRouting = settings;
+      } catch (err) {
+        console.error('[CartDrawer] live store_settings fetch failed:', (err as Error).message);
       }
 
-      const targetWhatsApp = resolveStoreWhatsAppNumber(waRouting);
-      const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, settings);
+      const targetWhatsApp = resolveStoreWhatsAppNumber(freshSettings);
+      const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, freshSettings);
       const waUrl = buildWhatsAppUrl(targetWhatsApp, message);
 
       setSubmittedResult({ order: createdOrder, whatsappUrl: waUrl });
@@ -643,19 +607,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   />
                 </div>
                 {!shippingStopped && (
-                  <select
-                    required={governorates.length > 0}
-                    value={governorateId}
-                    onChange={(e) => setGovernorateId(e.target.value)}
-                    className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none"
-                  >
-                    <option value="">اختر المحافظة *</option>
-                    {governorates.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} — {formatCurrency(g.shipping_fee)}
+                  <div className="space-y-1.5">
+                    <select
+                      required
+                      value={governorateId}
+                      onChange={(e) => setGovernorateId(e.target.value)}
+                      className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none"
+                    >
+                      <option value="">
+                        {activeGovernorates.length > 0
+                          ? 'اختر المحافظة *'
+                          : 'لا توجد محافظات متاحة حالياً'}
                       </option>
-                    ))}
-                  </select>
+                      {activeGovernorates.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name} — {formatCurrency(g.shipping_fee)}
+                        </option>
+                      ))}
+                    </select>
+                    {activeGovernorates.length === 0 && (
+                      <p className="text-[11px] font-semibold text-red-600">
+                        تعذر تحميل قائمة المحافظات النشطة للشحن حالياً.
+                      </p>
+                    )}
+                  </div>
                 )}
                 <textarea
                   required
@@ -731,11 +706,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 <span dir="ltr" className="font-mono font-bold text-[#4A1525]">{instapayCfg.account_number}</span>
                                 <button
                                   type="button"
-                                  onClick={() => handleCopyAccount(instapayCfg.account_number || '')}
-                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B45309]"
+                                  onClick={() => handleCopyAccount(instapayCfg.account_number || '', 'instapay')}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B45309] cursor-pointer"
                                 >
-                                  {copiedAccount ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                  <span>نسخ</span>
+                                  {copiedMethod === 'instapay' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                  <span>{copiedMethod === 'instapay' ? 'تم النسخ' : 'نسخ'}</span>
                                 </button>
                               </div>
                             )}
@@ -775,73 +750,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 <span dir="ltr" className="font-mono font-bold text-[#4A1525]">{vfCfg.account_number}</span>
                                 <button
                                   type="button"
-                                  onClick={() => handleCopyAccount(vfCfg.account_number || '')}
-                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B45309]"
+                                  onClick={() => handleCopyAccount(vfCfg.account_number || '', 'vodafone_cash')}
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B45309] cursor-pointer"
                                 >
-                                  {copiedAccount ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                                  <span>نسخ</span>
+                                  {copiedMethod === 'vodafone_cash' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                                  <span>{copiedMethod === 'vodafone_cash' ? 'تم النسخ' : 'نسخ'}</span>
                                 </button>
                               </div>
                             )}
                             {vfCfg.instructions && <p className="text-[#5C474E]">{vfCfg.instructions}</p>}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </label>
-                )}
-
-                {ekCfg.enabled && (
-                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'easycash' ? 'border-[#4A1525] bg-[#FAF7F5] ring-1 ring-[#4A1525]/20' : 'border-[#D6C7BE] hover:border-[#D97706]'}`}>
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="radio"
-                        name="payment_method"
-                        checked={paymentMethod === 'easycash'}
-                        onChange={() => setPaymentMethod('easycash')}
-                        className="mt-1 accent-[#4A1525]"
-                      />
-                      <div className="flex-1">
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1216]">
-                          <CreditCard className="h-4 w-4 text-[#6B1D34]" />
-                          <span>{ekCfg.label}</span>
-                          {ekCfg.badge_enabled && ekCfg.badge && (
-                            <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                              {ekCfg.badge}
-                            </span>
-                          )}
-                        </div>
-                        {paymentMethod === 'easycash' && (
-                          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            {EASYKASH_OPTIONS.filter(
-                              (opt) => ekCfg.enabled_options?.[opt.id] !== false
-                            ).map((opt) => {
-                              const minAmt = opt.isInstallment
-                                ? getEffectiveInstallmentMinimum(settings, opt.id)
-                                : 0;
-                              const belowMin = opt.isInstallment && summary.total < minAmt;
-                              const active = easyKashOption === opt.id;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  disabled={belowMin}
-                                  onClick={() => setEasyKashOption(opt.id)}
-                                  className={`rounded-lg border p-2 text-right transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
-                                    active
-                                      ? 'border-[#4A1525] bg-[#4A1525] text-white'
-                                      : 'border-[#E7DED8] bg-white text-[#1F1216] hover:border-[#D97706]'
-                                  }`}
-                                >
-                                  <p className="text-[11px] font-bold">{opt.label}</p>
-                                  <p className={`text-[10px] mt-0.5 ${active ? 'text-[#FAF7F5]' : 'text-[#5C474E]'}`}>
-                                    {belowMin
-                                      ? `الحد الأدنى ${formatCurrency(minAmt)}`
-                                      : opt.sub}
-                                  </p>
-                                </button>
-                              );
-                            })}
                           </div>
                         )}
                       </div>
@@ -915,11 +832,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] py-3 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>
-                {paymentMethod === 'easycash'
-                  ? 'المتابعة للدفع الآمن (إيزي كاش)'
-                  : 'تأكيد الطلب وإرسال الفاتورة واتساب'}
-              </span>
+              <span>تأكيد الطلب وإرسال الفاتورة واتساب</span>
             </button>
           </div>
         )}

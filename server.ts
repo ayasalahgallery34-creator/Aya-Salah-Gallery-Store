@@ -6,9 +6,6 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import {
   handleCatalogExcel,
-  handleEasyKashCallback,
-  handleEasyKashInitiate,
-  handleEasyKashStatus,
   handleUploadImage,
   type HandlerResult,
 } from './server/handlers.ts';
@@ -35,40 +32,6 @@ async function startServer() {
 
   app.use(express.json({ limit: '12mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
-
-  app.post('/api/easykash/initiate', async (req, res) => {
-    try {
-      const origin = `${req.protocol}://${req.get('host')}`;
-      const result = await handleEasyKashInitiate(req.body || {}, origin);
-      sendResult(res, result);
-    } catch (err) {
-      console.error('[api/easykash/initiate]', err);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-
-  app.post('/api/easykash/callback', async (req, res) => {
-    try {
-      const result = await handleEasyKashCallback(req.body || {});
-      sendResult(res, result);
-    } catch (err) {
-      console.error('[api/easykash/callback]', err);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-
-  app.get('/api/easykash/status', async (req, res) => {
-    try {
-      const result = await handleEasyKashStatus({
-        orderId: typeof req.query.orderId === 'string' ? req.query.orderId : undefined,
-        invoiceCode: typeof req.query.invoiceCode === 'string' ? req.query.invoiceCode : undefined,
-      });
-      sendResult(res, result);
-    } catch (err) {
-      console.error('[api/easykash/status]', err);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
 
   app.post('/api/upload-image', async (req, res) => {
     try {

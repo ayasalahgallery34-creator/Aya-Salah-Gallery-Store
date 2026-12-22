@@ -21,34 +21,12 @@ export function formatCairoDateTime(iso?: string | null): string {
 
 export function getPaymentMethodLabel(
   method: string,
-  channel: string | null | undefined,
+  _channel: string | null | undefined,
   settings: StoreSettings | null | undefined
 ): string {
   if (method === 'cod') return getPaymentMethodConfig(settings, 'cod').label;
   if (method === 'instapay') return getPaymentMethodConfig(settings, 'instapay').label;
   if (method === 'vodafone_cash') return getPaymentMethodConfig(settings, 'vodafone_cash').label;
-  if (method === 'easycash') {
-    const channelMap: Record<string, string> = {
-      card: 'بطاقة بنكية (إيزي كاش)',
-      cards: 'بطاقات بنكية (إيزي كاش)',
-      apple_pay: 'Apple Pay (إيزي كاش)',
-      meeza: 'بطاقة ميزة (إيزي كاش)',
-      mobile_wallets: 'محفظة إلكترونية (إيزي كاش)',
-      fawry: 'فوري (إيزي كاش)',
-      aman_cash: 'أمان كاش (إيزي كاش)',
-      valu: 'تقسيط فاليو (إيزي كاش)',
-      valu_direct: 'تقسيط فاليو (إيزي كاش)',
-      souhoola: 'تقسيط سهولة (إيزي كاش)',
-      aman_installments: 'تقسيط أمان (إيزي كاش)',
-      klivvr: 'تقسيط كليفر (إيزي كاش)',
-      tru: 'تقسيط ترو (إيزي كاش)',
-      contact: 'تقسيط كونتكت (إيزي كاش)',
-      nbe_12m: 'تقسيط البنك الأهلي ١٢ شهر (إيزي كاش)',
-      nbe_18m: 'تقسيط البنك الأهلي ١٨ شهر (إيزي كاش)',
-      unified: 'بوابة إيزي كاش',
-    };
-    return channelMap[channel || ''] || getPaymentMethodConfig(settings, 'easycash').label;
-  }
   return method;
 }
 
@@ -131,15 +109,6 @@ export function buildWhatsAppInvoiceMessage(
     if (cfg.account_name) lines.push(`اسم الحساب: ${cfg.account_name}`);
     if (cfg.account_number) lines.push(`رقم التحويل: ${cfg.account_number}`);
     lines.push('يرجى إرسال صورة إيصال التحويل لتأكيد الطلب.');
-  } else if (order.payment_method === 'easycash') {
-    const statusAr =
-      order.payment_status === 'paid'
-        ? 'تم الدفع بنجاح'
-        : order.payment_status === 'failed'
-        ? 'فشل / ملغي'
-        : 'قيد الانتظار';
-    lines.push(`حالة الدفع: ${statusAr}`);
-    if (order.payment_reference) lines.push(`الرقم المرجعي: ${order.payment_reference}`);
   }
 
   return lines.join('\n');

@@ -26,7 +26,18 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   },
 });
 
+export interface CatalogFetchError {
+  resource: 'store_settings' | 'categories' | 'branches' | 'products' | 'offers' | 'governorates';
+  code: string;
+  message: string;
+}
+
 let inFlightCatalogPromise: Promise<CatalogSnapshot> | null = null;
+let lastCatalogFetchErrors: CatalogFetchError[] = [];
+
+export function getLastCatalogFetchErrors(): CatalogFetchError[] {
+  return [...lastCatalogFetchErrors];
+}
 
 export async function fetchStorePulse(): Promise<StorePulse | null> {
   try {
@@ -60,7 +71,7 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
         supabase
           .from('categories')
           .select(
-            'id, name, slug, icon_name, accent_color, show_in_hero, sort_order, is_active, created_at'
+            'id, name, slug, icon_name, image_url, accent_color, show_in_hero, sort_order, is_active, created_at'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -72,7 +83,7 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
         supabase
           .from('products')
           .select(
-            'id, product_code, name, description, category_id, branch_id, sale_price, stock_quantity, warranty, images, extra_specs, is_featured, is_active, sort_order, created_at, updated_at'
+            'id, product_code, name, description, category_id, branch_id, sale_price, compare_at_price, stock_quantity, warranty, images, extra_specs, is_featured, is_active, sort_order, created_at, updated_at'
           )
           .eq('is_active', true)
           .order('sort_order', { ascending: true }),
@@ -90,24 +101,38 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
           .order('sort_order', { ascending: true }),
       ]);
 
+    const errors: CatalogFetchError[] = [];
+    const recordError = (
+      resource: CatalogFetchError['resource'],
+      err: { code?: string | null; message?: string | null } | null
+    ) => {
+      if (!err) return;
+      const entry: CatalogFetchError = {
+        resource,
+        code: String(err.code || 'FETCH_ERROR'),
+        message: String(err.message || 'خطأ غير معروف'),
+      };
+      errors.push(entry);
+      console.error(`[supabase] ${resource} load error [${entry.code}]: ${entry.message}`);
+    };
+
+    recordError('store_settings', settingsRes.error);
+    recordError('categories', categoriesRes.error);
+    recordError('branches', branchesRes.error);
+    recordError('products', productsRes.error);
+    recordError('offers', offersRes.error);
+    recordError('governorates', govsRes.error);
+    lastCatalogFetchErrors = errors;
+
     if (categoriesRes.error) {
-      console.error('[supabase] categories load error:', categoriesRes.error.message);
-      throw new Error(`تعذر تحميل الأقسام من قاعدة البيانات: ${categoriesRes.error.message}`);
-    }
-    if (settingsRes.error) {
-      console.error('[supabase] store_settings load error:', settingsRes.error.message);
-    }
-    if (branchesRes.error) {
-      console.error('[supabase] branches load error:', branchesRes.error.message);
+      throw new Error(
+        `تعذر تحميل الأقسام من قاعدة البيانات [${categoriesRes.error.code || 'ERROR'}]: ${categoriesRes.error.message}`
+      );
     }
     if (productsRes.error) {
-      console.error('[supabase] products load error:', productsRes.error.message);
-    }
-    if (offersRes.error) {
-      console.error('[supabase] offers load error:', offersRes.error.message);
-    }
-    if (govsRes.error) {
-      console.error('[supabase] governorates load error:', govsRes.error.message);
+      throw new Error(
+        `تعذر تحميل المنتجات من قاعدة البيانات [${productsRes.error.code || 'ERROR'}]: ${productsRes.error.message}`
+      );
     }
 
     const settings = settingsRes.data
@@ -131,4 +156,58 @@ export async function fetchPublicCatalog(forceFreshPulse?: number): Promise<Cata
   });
 
   return inFlightCatalogPromise;
+}
+
+export function extractRpcError(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.ok === false || obj.success === false) {
+    return String(obj.error || obj.message || 'تم رفض العملية من قاعدة البيانات');
+  }
+  if (typeof obj.error === 'string' && obj.error.trim().length > 0) {
+    return obj.error.trim();
+  }
+  return null;
+}
+
+export async function loadLatestPaymentMethodsMap(
+  localFallback?: Record<string, unknown> | null
+): Promise<Record<string, unknown>> {
+  const fallbackPm: Record<string, unknown> = { ...(localFallback || {}) };
+  try {
+    const { data, error } = await supabase
+      .from('store_settings')
+      .select('payment_methods')
+      .eq('id', 1)
+      .maybeSingle();
+    if (error) {
+      console.warn('[supabase] failed to refresh payment_methods before save:', error.message);
+      return fallbackPm;
+    }
+    const livePm = (data as { payment_methods?: unknown } | null)?.payment_methods;
+    if (livePm && typeof livePm === 'object' && !Array.isArray(livePm)) {
+      return { ...fallbackPm, ...(livePm as Record<string, unknown>) };
+    }
+  } catch (err) {
+    console.warn('[supabase] payment_methods refresh exception:', (err as Error).message);
+  }
+  return fallbackPm;
+}
+
+export function mergeNestedMetaKeys(
+  livePm: Record<string, unknown>,
+  localFallbackPm: Record<string, unknown>,
+  overrides: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...localFallbackPm, ...livePm };
+  for (const key of new Set([...Object.keys(localFallbackPm), ...Object.keys(livePm)])) {
+    if (!key.startsWith('__') || !key.endsWith('__')) continue;
+    const sourceVal = livePm[key] !== undefined ? livePm[key] : localFallbackPm[key];
+    if (sourceVal && typeof sourceVal === 'object' && !Array.isArray(sourceVal)) {
+      merged[key] = { ...(sourceVal as Record<string, unknown>) };
+    } else if (sourceVal !== undefined) {
+      merged[key] = sourceVal;
+    }
+  }
+  return { ...merged, ...overrides };
 }

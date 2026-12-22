@@ -87,9 +87,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
 
         {/* Actions */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden lg:block">
-            <PWAInstallButton />
-          </div>
+          <PWAInstallButton />
 
           {compareCount > 0 && (
             <button

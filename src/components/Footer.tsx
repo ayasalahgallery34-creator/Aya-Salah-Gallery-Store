@@ -7,10 +7,10 @@ import {
   BRAND_LOGO_URL,
   BRAND_NAME,
   BRAND_TIKTOK_URL,
-  BRAND_WHATSAPP_INTL,
   BRAND_WHATSAPP_NUMBER,
   BRAND_YOUTUBE_URL,
 } from '../lib/brand';
+import { resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 const TikTokIcon: React.FC<{ className?: string }> = ({ className = 'h-4 w-4' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
@@ -25,7 +25,20 @@ interface FooterProps {
 
 export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
   const phone = settings.whatsapp_number || BRAND_WHATSAPP_NUMBER;
-  const intl = (settings.whatsapp_intl || BRAND_WHATSAPP_INTL).replace(/[^\d]/g, '') || BRAND_WHATSAPP_INTL;
+  const intl = resolveStoreWhatsAppNumber(settings);
+  const resolveSocialUrl = (raw: string | undefined, fallback: string): string => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return fallback;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return trimmed;
+    } catch {
+      return fallback;
+    }
+    return fallback;
+  };
+  const facebookUrl = resolveSocialUrl(settings.facebook_url, BRAND_FACEBOOK_URL);
+  const instagramUrl = resolveSocialUrl(settings.instagram_url, BRAND_INSTAGRAM_URL);
 
   return (
     <footer className="mt-16 border-t border-[#E7DED8] bg-white text-[#1F1216]">
@@ -88,7 +101,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
             <h4 className="font-display text-sm font-extrabold text-[#4A1525]">روابط سريعة</h4>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <a
-                href={BRAND_FACEBOOK_URL}
+                href={facebookUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="فيسبوك"
@@ -118,7 +131,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
                 <span>تيك توك</span>
               </a>
               <a
-                href={BRAND_INSTAGRAM_URL}
+                href={instagramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="إنستجرام"
@@ -137,7 +150,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onOpenAdmin }) => {
               </button>
             </div>
             <p className="mt-6 text-xs text-[#5C474E]">
-              طرق الدفع المتاحة: الدفع عند الاستلام · إنستا باي · فودافون كاش · إيزي كاش (بطاقات، محافظ وتقسيط).
+              طرق الدفع المتاحة: الدفع عند الاستلام · إنستا باي · فودافون كاش.
             </p>
           </div>
         </div>

@@ -19,7 +19,14 @@ import {
   resolveStoreCategories,
 } from './lib/brand';
 import { readCatalogCache, writeCatalogCache } from './lib/catalogCache';
-import { fetchPublicCatalog, fetchStorePulse, supabase } from './lib/supabase';
+import {
+  extractRpcError,
+  fetchPublicCatalog,
+  fetchStorePulse,
+  loadLatestPaymentMethodsMap,
+  mergeNestedMetaKeys,
+  supabase,
+} from './lib/supabase';
 import { broadcastCatalogInvalidation, subscribeCatalogSync } from './lib/realtimeSync';
 import { filterAndSortProducts, type ProductSortKey } from './lib/storeFilters';
 import { computeEffectivePrice, formatCurrency } from './lib/pricing';
@@ -35,7 +42,7 @@ import { StorefrontCatalog } from './components/StorefrontCatalog';
 import { ProductDetailPage } from './components/ProductDetailPage';
 import { CompareModal } from './components/CompareModal';
 import { CartDrawer } from './components/CartDrawer';
-import { EasyKashReturnBanner } from './components/EasyKashReturnBanner';
+import { DirectBuyModal, type DirectBuyTarget } from './components/DirectBuyModal';
 import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -156,6 +163,7 @@ export default function App() {
   const [offers, setOffers] = useState<Offer[]>([]);
   const [governorates, setGovernorates] = useState<Governorate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | 'all'>(
     () => initialNavRef.current?.selectedCategoryId || 'all'
@@ -174,6 +182,7 @@ export default function App() {
   );
 
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
+  const [directBuyTarget, setDirectBuyTarget] = useState<DirectBuyTarget | null>(null);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [wishlistOpen, setWishlistOpen] = useState(false);
@@ -261,11 +270,14 @@ export default function App() {
 
   const loadCatalog = useCallback(
     async (force = false) => {
+      let hasCached = false;
       try {
         const cached = await readCatalogCache();
         if (cached) {
+          hasCached = true;
           applySnapshot(cached);
           setLoading(false);
+          setCatalogError(null);
         }
 
         const remotePulse = await fetchStorePulse();
@@ -275,11 +287,15 @@ export default function App() {
         if (shouldFetchFresh) {
           const fresh = await fetchPublicCatalog(remotePulse?.seq);
           applySnapshot(fresh);
+          setCatalogError(null);
           await writeCatalogCache(fresh);
         }
       } catch (err) {
         const msg = (err as Error).message || 'تعذر تحميل بيانات المتجر';
         console.error('[catalog] loadCatalog error:', msg);
+        if (!hasCached) {
+          setCatalogError(msg);
+        }
         if (force) showToast(msg);
       } finally {
         setLoading(false);
@@ -585,8 +601,12 @@ export default function App() {
     variant: ProductVariant | null = null,
     qty = 1
   ) => {
-    handleAddToCart(product, variant, qty);
-    setCartOpen(true);
+    const stockNum = Number(product.stock_quantity ?? 0);
+    if (Number.isFinite(stockNum) && stockNum <= 0) {
+      showToast(`عذراً، "${product.name}" نفدت كميته حالياً`);
+      return;
+    }
+    setDirectBuyTarget({ product, variant, initialQuantity: qty });
   };
 
   const handleToggleCompare = (product: Product) => {
@@ -644,24 +664,23 @@ export default function App() {
       showToast('انتهت الجلسة، يرجى تسجيل الدخول كمدير أولاً.');
       return;
     }
-    const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
+    const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+    const livePm = await loadLatestPaymentMethodsMap(localPm);
+    const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+      __category_images__: nextMap,
+    });
     const { data: rpcData, error: settingsErr } = await supabase.rpc('admin_update_settings', {
       p_token: adminSession.token,
       p_data: {
-        payment_methods: {
-          ...existingPm,
-          __category_images__: nextMap,
-        },
+        payment_methods: updatedPaymentMethods,
         updated_at: new Date().toISOString(),
       },
     });
-    if (
-      settingsErr ||
-      (rpcData && typeof rpcData === 'object' && (rpcData as { ok?: boolean }).ok === false)
-    ) {
+    const rpcLogicErr = extractRpcError(rpcData);
+    if (settingsErr || rpcLogicErr) {
       const msg =
         settingsErr?.message ||
-        (rpcData as { error?: string } | null)?.error ||
+        rpcLogicErr ||
         'تعذر حفظ صورة القسم في قاعدة البيانات';
       showToast(`تعذر حفظ صورة القسم: ${msg}`);
       return;
@@ -716,6 +735,28 @@ export default function App() {
           scrollToCatalog();
         }}
       />
+
+      {catalogError && !loading && (
+        <div
+          role="alert"
+          className="mx-auto max-w-7xl px-4 pt-4 sm:px-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700 shadow-xs">
+            <span>{catalogError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setCatalogError(null);
+                setLoading(true);
+                void loadCatalog(true);
+              }}
+              className="shrink-0 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2 text-xs font-bold text-white transition hover:brightness-110 cursor-pointer"
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        </div>
+      )}
 
       {activeProduct ? (
         <main className="w-full max-w-full min-w-0">
@@ -790,6 +831,7 @@ export default function App() {
               setSortBy('default');
             }}
             onOpenProduct={handleOpenProductPage}
+            onBuyNow={(p, v) => handleBuyNow(p, v, 1)}
             onAddToCart={(p, v) => handleAddToCart(p, v, 1)}
             onToggleCompare={handleToggleCompare}
             onToggleWishlist={handleToggleWishlist}
@@ -987,7 +1029,15 @@ export default function App() {
         onClearCart={() => setCartItems([])}
       />
 
-      <EasyKashReturnBanner />
+      <DirectBuyModal
+        target={directBuyTarget}
+        settings={settings}
+        categories={storeCategories}
+        branches={branches}
+        offers={offers}
+        governorates={governorates}
+        onClose={() => setDirectBuyTarget(null)}
+      />
 
       <AdminLoginModal
         open={loginOpen}

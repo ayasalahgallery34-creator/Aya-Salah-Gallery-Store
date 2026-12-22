@@ -37,6 +37,21 @@ function containsLegacyToken(val: unknown): boolean {
   return LEGACY_PATTERNS.some((p) => val.toLowerCase().includes(p.toLowerCase()));
 }
 
+function normalizeSocialUrl(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || containsLegacyToken(trimmed)) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
+
 export function normalizeDigits(input: string): string {
   return input
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
@@ -71,7 +86,7 @@ export function getDefaultPaymentMethods(): Record<string, PaymentMethodConfig> 
       badge: 'تحويل فوري',
       badge_enabled: true,
       account_name: BRAND_NAME,
-      account_number: BRAND_WHATSAPP_NUMBER,
+      account_number: '',
       payment_link: '',
       instructions: 'حوّل إجمالي الطلب عبر إنستا باي ثم أرسل صورة إيصال التحويل عبر واتساب لتأكيد الطلب فوراً.',
     },
@@ -81,43 +96,9 @@ export function getDefaultPaymentMethods(): Record<string, PaymentMethodConfig> 
       badge: 'شحن مجاني بدون حد أدنى',
       badge_enabled: false,
       account_name: BRAND_NAME,
-      account_number: BRAND_WHATSAPP_NUMBER,
+      account_number: '',
       payment_link: '',
       instructions: 'حوّل المبلغ إلى رقم فودافون كاش ثم أرسل لقطة شاشة التحويل عبر واتساب المتجر.',
-    },
-    easycash: {
-      enabled: true,
-      label: 'الدفع الإلكتروني والتقسيط (إيزي كاش)',
-      badge: 'بطاقات · محافظ · تقسيط',
-      badge_enabled: true,
-      account_name: BRAND_NAME,
-      account_number: '',
-      instructions: 'بوابة دفع آمنة تدعم البطاقات البنكية، Apple Pay، ميزة، المحافظ الإلكترونية، فوري والتقسيط.',
-      installment_min_amount: 1000,
-      installment_min_amounts: {},
-      group_badges: {
-        bank_cards: 'فوري وآمن',
-        apple_pay: 'دفع سريع',
-        meeza: 'بطاقة وطنية',
-        wallets: 'محافظ · فوري · أمان',
-        installments: 'تقسيط حتى 18 شهر',
-      },
-      enabled_options: {
-        card: true,
-        apple_pay: true,
-        meeza: true,
-        mobile_wallets: true,
-        fawry: true,
-        aman_cash: true,
-        valu_direct: true,
-        souhoola: true,
-        aman_installments: true,
-        klivvr: true,
-        tru: true,
-        contact: true,
-        nbe_12m: true,
-        nbe_18m: true,
-      },
     },
   };
 }
@@ -216,42 +197,28 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
     !raw.whatsapp_intl || containsLegacyToken(raw.whatsapp_intl)
       ? BRAND_WHATSAPP_INTL
       : raw.whatsapp_intl;
-  const facebookUrl = BRAND_FACEBOOK_URL;
-  const instagramUrl = BRAND_INSTAGRAM_URL;
+  const facebookUrl = normalizeSocialUrl(raw.facebook_url, BRAND_FACEBOOK_URL);
+  const instagramUrl = normalizeSocialUrl(raw.instagram_url, BRAND_INSTAGRAM_URL);
 
   const rawPm = (raw.payment_methods || {}) as Record<string, Record<string, unknown>>;
   const defaultPm = getDefaultPaymentMethods();
   const mergedPm: Record<string, unknown> = { ...rawPm };
 
-  (['cod', 'instapay', 'vodafone_cash', 'easycash'] as const).forEach((key) => {
+  (['cod', 'instapay', 'vodafone_cash'] as const).forEach((key) => {
     const incoming = (rawPm[key] || {}) as Partial<PaymentMethodConfig>;
     const cleanIncoming: Partial<PaymentMethodConfig> = { ...incoming };
     if (containsLegacyToken(cleanIncoming.account_name)) {
       cleanIncoming.account_name = BRAND_NAME;
     }
     if (containsLegacyToken(cleanIncoming.account_number)) {
-      cleanIncoming.account_number = key === 'easycash' ? '' : BRAND_WHATSAPP_NUMBER;
+      cleanIncoming.account_number = '';
     }
     mergedPm[key] = {
       ...defaultPm[key],
       ...cleanIncoming,
-      group_badges:
-        key === 'easycash'
-          ? { ...(defaultPm.easycash.group_badges || {}), ...(incoming.group_badges || {}) }
-          : undefined,
-      enabled_options:
-        key === 'easycash'
-          ? { ...(defaultPm.easycash.enabled_options || {}), ...(incoming.enabled_options || {}) }
-          : undefined,
-      installment_min_amounts:
-        key === 'easycash'
-          ? {
-              ...(defaultPm.easycash.installment_min_amounts || {}),
-              ...(incoming.installment_min_amounts || {}),
-            }
-          : undefined,
     };
   });
+  delete mergedPm.easycash;
 
   const normalized: StoreSettings = {
     id: raw.id ?? 1,
@@ -450,7 +417,7 @@ export function getCategoryCardImageUrl(
 
 export function getPaymentMethodConfig(
   settings: StoreSettings | null | undefined,
-  key: 'cod' | 'instapay' | 'vodafone_cash' | 'easycash'
+  key: 'cod' | 'instapay' | 'vodafone_cash'
 ): PaymentMethodConfig {
   const defaults = getDefaultPaymentMethods();
   const pm = (settings?.payment_methods ?? {}) as Record<string, Partial<PaymentMethodConfig>>;

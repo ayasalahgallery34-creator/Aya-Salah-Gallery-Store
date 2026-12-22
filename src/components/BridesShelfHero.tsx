@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { ArrowDown, ShieldCheck, Truck, CreditCard, PackageCheck } from 'lucide-react';
 import type { StoreSettings } from '../types';
 import { formatCurrency, isStoreShippingStopped } from '../lib/pricing';
+import { resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 interface BridesShelfHeroProps {
   settings: StoreSettings;
@@ -45,7 +46,7 @@ export const StoreTrustStrip: React.FC<{ settings: StoreSettings }> = ({ setting
             <CreditCard className="h-5 w-5 shrink-0 text-[#6B1D34]" />
             <div className="min-w-0">
               <p className="text-xs font-extrabold text-[#1F1216]">دفع آمن</p>
-              <p className="text-[11px] text-[#5C474E]">كاش · إنستا باي · إيزي كاش</p>
+              <p className="text-[11px] text-[#5C474E]">كاش · إنستا باي · فودافون كاش</p>
             </div>
           </div>
           <div className="flex min-w-0 items-center gap-3">
@@ -101,7 +102,7 @@ export const BridesShelfHero: React.FC<BridesShelfHeroProps> = ({
                 <ArrowDown className="h-4 w-4 text-[#FBBF24]" />
               </button>
               <a
-                href={`https://wa.me/${(settings.whatsapp_intl || '201555089792').replace(/[^\d]/g, '')}`}
+                href={`https://wa.me/${resolveStoreWhatsAppNumber(settings)}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-[#D6C7BE] bg-white px-4 py-3 text-sm font-bold text-[#4A1525] shadow-xs transition hover:border-[#D97706] hover:text-[#B45309] sm:px-5"
@@ -120,7 +121,7 @@ export const BridesShelfHero: React.FC<BridesShelfHeroProps> = ({
               {[
                 { title: 'جودة أصلية ومضمونة', sub: 'منتجات مختارة بعناية لبيتك', color: '#4A1525' },
                 { title: 'شحن سريع لكل المحافظات', sub: freeShippingText, color: '#D97706' },
-                { title: 'دفع مرن وآمن', sub: 'إيزي كاش · إنستا باي · عند الاستلام', color: '#6B1D34' },
+                { title: 'دفع مرن وآمن', sub: 'فودافون كاش · إنستا باي · عند الاستلام', color: '#6B1D34' },
                 { title: 'ضمان ومتابعة مباشرة', sub: 'خدمة عملاء عبر واتساب', color: '#EA580C' },
               ].map((item) => (
                 <div
@@ -159,7 +160,7 @@ export const BridesShelfHero: React.FC<BridesShelfHeroProps> = ({
               <CreditCard className="h-5 w-5 shrink-0 text-[#6B1D34]" />
               <div className="min-w-0">
                 <p className="text-xs font-extrabold text-[#1F1216]">دفع آمن</p>
-                <p className="text-[11px] text-[#5C474E]">كاش · إنستا باي · إيزي كاش</p>
+                <p className="text-[11px] text-[#5C474E]">كاش · إنستا باي · فودافون كاش</p>
               </div>
             </div>
             <div className="flex min-w-0 items-center gap-3">

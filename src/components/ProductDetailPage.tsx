@@ -34,8 +34,8 @@ import {
 } from '../lib/pricing';
 import { getProductImages } from '../lib/productMedia';
 import { getDeterministicProductReviews } from '../lib/productReviews';
-import { BRAND_NAME, BRAND_WHATSAPP_INTL } from '../lib/brand';
-import { buildWhatsAppUrl } from '../lib/whatsapp';
+import { BRAND_NAME } from '../lib/brand';
+import { buildWhatsAppUrl, resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 type ProductTabKey = 'description' | 'specs' | 'reviews' | 'brand' | 'shipping';
 
@@ -73,7 +73,8 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [activeImgIdx, setActiveImgIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<ProductTabKey>('description');
-  const [shareState, setShareState] = useState<'idle' | 'copied'>('idle');
+  const [shareState, setShareState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [shareFeedback, setShareFeedback] = useState<string>('');
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -119,10 +120,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     ]
       .filter(Boolean)
       .join('\n');
-    return buildWhatsAppUrl(settings.whatsapp_intl || BRAND_WHATSAPP_INTL, msg);
+    return buildWhatsAppUrl(resolveStoreWhatsAppNumber(settings), msg);
   }, [
     settings.store_name,
     settings.whatsapp_intl,
+    settings.whatsapp_number,
     product.name,
     product.product_code,
     activeVariant,
@@ -142,13 +144,36 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     } catch {
       // User cancelled or share unsupported — fall through to clipboard copy
     }
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setShareState('error');
+      setShareFeedback('تعذر نسخ الرابط تلقائياً، يمكنك نسخه من شريط العنوان.');
+      window.setTimeout(() => {
+        setShareState('idle');
+        setShareFeedback('');
+      }, 3200);
+      return;
+    }
     try {
       await navigator.clipboard.writeText(productShareUrl);
       setShareState('copied');
-      window.setTimeout(() => setShareState('idle'), 2200);
+      setShareFeedback('تم نسخ رابط المنتج.');
+      window.setTimeout(() => {
+        setShareState('idle');
+        setShareFeedback('');
+      }, 2200);
     } catch {
-      // Clipboard unavailable
+      setShareState('error');
+      setShareFeedback('تعذر نسخ الرابط تلقائياً، يرجى المحاولة مجدداً.');
+      window.setTimeout(() => {
+        setShareState('idle');
+        setShareFeedback('');
+      }, 3200);
     }
+  };
+
+  const handleBuyNowClick = () => {
+    if (outOfStock) return;
+    onBuyNow(product, activeVariant, quantity);
   };
 
   const jumpToReviews = () => {
@@ -417,10 +442,10 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <button
                   type="button"
                   disabled={outOfStock}
-                  onClick={() => onBuyNow(product, activeVariant, quantity)}
+                  onClick={handleBuyNowClick}
                   className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#FBBF24] px-5 py-3 text-sm font-extrabold text-[#1F1216] shadow-xs transition hover:bg-[#F59E0B] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                 >
-                  <span>اشتـرِ الآن</span>
+                  <span>اشترِ الآن</span>
                 </button>
                 <button
                   type="button"
@@ -440,23 +465,34 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   onClick={() => onToggleWishlist(product.id)}
                   className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
                     isWishlisted
-                      ? 'border-[#E11D48] bg-[#FFF1F2] text-[#E11D48]'
+                      ? 'border-[#4A1525] bg-[#FAF7F5] text-[#4A1525]'
                       : 'border-[#D6C7BE] bg-white text-[#1F1216] hover:border-[#D97706]'
                   }`}
                 >
-                  <Heart className={`h-4 w-4 ${isWishlisted ? 'fill-[#E11D48]' : ''}`} />
+                  <Heart
+                    className={`h-4 w-4 ${isWishlisted ? 'fill-[#4A1525] text-[#4A1525]' : ''}`}
+                  />
                   <span>{isWishlisted ? 'في المفضلة' : 'المفضلة'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void handleShare()}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-4 py-2 text-xs font-bold text-[#1F1216] transition hover:border-[#D97706] cursor-pointer"
+                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border bg-white px-4 py-2 text-xs font-bold transition cursor-pointer ${
+                    shareState === 'error'
+                      ? 'border-[#D97706] text-[#B45309]'
+                      : 'border-[#D6C7BE] text-[#1F1216] hover:border-[#D97706]'
+                  }`}
                 >
                   {shareState === 'copied' ? (
                     <>
                       <Check className="h-4 w-4 text-[#D97706]" />
                       <span className="text-[#B45309]">تم نسخ الرابط</span>
+                    </>
+                  ) : shareState === 'error' ? (
+                    <>
+                      <Share2 className="h-4 w-4 text-[#B45309]" />
+                      <span>تعذر نسخ الرابط</span>
                     </>
                   ) : (
                     <>
@@ -489,6 +525,17 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   <span>{isCompared ? 'بالمقارنة' : 'قارن'}</span>
                 </button>
               </div>
+              {shareFeedback && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className={`mt-2 text-xs font-semibold ${
+                    shareState === 'error' ? 'text-[#B45309]' : 'text-[#5C474E]'
+                  }`}
+                >
+                  {shareFeedback}
+                </p>
+              )}
             </div>
           </div>
         </section>
@@ -674,7 +721,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <div className="flex items-start gap-3 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-4">
                   <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[#D97706]" />
                   <p className="text-xs leading-relaxed text-[#5C474E]">
-                    معاينة المنتج متاحة عند الاستلام مع الدفع نقداً للمندوب أو الدفع الآمن عبر إنستا باي، فودافون كاش، وبوابة إيزي كاش (بطاقات، محافظ وتقسيط).
+                    معاينة المنتج متاحة عند الاستلام مع الدفع نقداً للمندوب أو الدفع الآمن عبر إنستا باي وفودافون كاش.
                   </p>
                 </div>
               </div>
@@ -744,18 +791,18 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             <button
               type="button"
               disabled={outOfStock}
-              onClick={() => onAddToCart(product, activeVariant, quantity)}
-              className="rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              onClick={handleBuyNowClick}
+              className="rounded-xl bg-[#FBBF24] px-4 py-2.5 text-xs font-extrabold text-[#1F1216] transition hover:bg-[#F59E0B] disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
-              إضافة للسلة
+              اشترِ الآن
             </button>
             <button
               type="button"
               disabled={outOfStock}
-              onClick={() => onBuyNow(product, activeVariant, quantity)}
-              className="rounded-xl bg-[#FBBF24] px-4 py-2.5 text-xs font-extrabold text-[#1F1216] transition hover:bg-[#F59E0B] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              onClick={() => onAddToCart(product, activeVariant, quantity)}
+              className="rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
-              اشترِ الآن
+              إضافة للسلة
             </button>
           </div>
         </div>
