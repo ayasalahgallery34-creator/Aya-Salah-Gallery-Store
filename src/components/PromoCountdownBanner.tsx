@@ -119,14 +119,14 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_50%,rgba(217,119,6,0.22),transparent_48%),radial-gradient(circle_at_85%_20%,rgba(234,88,12,0.18),transparent_42%)]"
       />
-      <div className="relative mx-auto flex max-w-7xl flex-col items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6 md:flex-row md:gap-4">
+      <div className="relative mx-auto flex w-full max-w-7xl min-w-0 flex-col items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6 md:flex-row md:gap-4">
         {/* Title & subtitle */}
-        <div className="flex items-center gap-2.5 text-center md:text-right min-w-0">
+        <div className="flex min-w-0 max-w-full items-center gap-2.5 text-center md:text-right">
           <span className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#EA580C] to-[#D97706] text-white shadow-md ring-1 ring-[#FBBF24]/50">
             <Flame className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <p className="font-display text-xs font-extrabold leading-tight text-white sm:text-sm truncate">
+            <p className="font-display text-xs font-extrabold leading-tight text-white sm:text-sm line-clamp-2 sm:line-clamp-1">
               {displayTitle}
             </p>
             {displaySubtitle && (
@@ -138,7 +138,7 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
         </div>
 
         {/* Countdown boxes + CTA */}
-        <div className="flex flex-wrap items-center justify-center gap-3 shrink-0">
+        <div className="flex max-w-full flex-wrap items-center justify-center gap-2 shrink-0 sm:gap-3">
           <div
             dir="ltr"
             aria-label="الوقت المتبقي للعرض"

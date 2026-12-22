@@ -36,13 +36,13 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#D97706]/35 bg-gradient-to-l from-[#350D19] via-[#4A1525] to-[#6B1D34] text-white shadow-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:gap-8">
+      <div className="mx-auto flex w-full max-w-7xl min-w-0 items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6 lg:gap-8">
         {/* Brand lockup */}
         <a
           href="#top"
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] rounded-xl"
+          className="flex min-w-0 items-center gap-2 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:gap-2.5"
         >
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#D97706]/80 bg-white shadow-sm">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-[#D97706]/80 bg-white shadow-sm sm:h-10 sm:w-10">
             {logoSrc ? (
               <img
                 src={logoSrc}
@@ -57,7 +57,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           </div>
           <span
             dir="ltr"
-            className="font-display text-sm font-extrabold tracking-wide text-white sm:text-base whitespace-nowrap shrink-0"
+            className="min-w-0 truncate font-display text-xs font-extrabold tracking-wide text-white min-[420px]:text-sm sm:text-base"
           >
             {settings.store_name || BRAND_NAME}
           </span>

@@ -27,7 +27,7 @@ import { getPrimaryProductImage } from './lib/productMedia';
 import { TopCategoryBar } from './components/TopCategoryBar';
 import { StoreHeader } from './components/StoreHeader';
 import { HeaderBannerCarousel } from './components/HeaderBannerCarousel';
-import { BridesShelfHero } from './components/BridesShelfHero';
+import { BridesShelfHero, StoreTrustStrip } from './components/BridesShelfHero';
 import { PromoCountdownBanner } from './components/PromoCountdownBanner';
 import { PromoOffersStrip } from './components/PromoOffersStrip';
 import { CategoryCarousel } from './components/CategoryCarousel';
@@ -678,7 +678,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F5] text-[#1F1216]">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#FAF7F5] text-[#1F1216]">
       <PromoCountdownBanner
         settings={settings}
         offers={offers}
@@ -718,7 +718,7 @@ export default function App() {
       />
 
       {activeProduct ? (
-        <main>
+        <main className="w-full max-w-full min-w-0">
           <ProductDetailPage
             product={activeProduct}
             settings={settings}
@@ -735,10 +735,14 @@ export default function App() {
           />
         </main>
       ) : (
-        <main>
+        <main className="w-full max-w-full min-w-0">
           <HeaderBannerCarousel settings={settings} />
 
-          <BridesShelfHero settings={settings} onScrollToCatalog={scrollToCatalog} />
+          <BridesShelfHero
+            settings={settings}
+            onScrollToCatalog={scrollToCatalog}
+            showTrustStrip={false}
+          />
 
           <PromoOffersStrip
             offers={offers}
@@ -758,6 +762,8 @@ export default function App() {
             onSelectCategory={handleSelectCategoryAndScroll}
             onEditCategoryImage={(cat) => setEditingCategoryImage(cat)}
           />
+
+          <StoreTrustStrip settings={settings} />
 
           <StorefrontCatalog
             settings={settings}

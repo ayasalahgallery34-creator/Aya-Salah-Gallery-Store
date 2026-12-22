@@ -80,7 +80,7 @@ export const HeaderBannerCarousel: React.FC<HeaderBannerCarouselProps> = ({ sett
                       [slide.slot]: true,
                     }))
                   }
-                  className="block h-auto w-full max-h-[380px] object-cover object-center sm:max-h-[420px]"
+                  className="block h-auto w-full max-w-full max-h-[240px] object-cover object-center sm:max-h-[340px] md:max-h-[380px] lg:max-h-[420px]"
                 />
               </div>
             ))}

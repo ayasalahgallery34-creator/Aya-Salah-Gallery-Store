@@ -66,12 +66,21 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<string, string>>({});
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
   const dragStartRef = useRef<{ active: boolean; x: number; moved: boolean }>({
     active: false,
     x: 0,
     moved: false,
   });
   const suppressClickRef = useRef(false);
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const countByCategory = useMemo(() => {
     const map: Record<string, number> = {};
@@ -144,12 +153,12 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
 
   return (
     <section
-      className="mx-auto max-w-7xl px-4 pt-8 pb-4 sm:px-6 overflow-hidden"
+      className="mx-auto w-full max-w-7xl px-4 pt-8 pb-4 sm:px-6 overflow-x-clip"
       aria-label="رف الجهاز التفاعلي"
     >
       {/* Header matching reference composition */}
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <p className="font-display text-sm font-extrabold text-[#1F1216] sm:text-base">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <p className="min-w-0 font-display text-sm font-extrabold text-[#1F1216] sm:text-base">
           رف الجهاز التفاعلي{' '}
           <span className="font-sans text-xs font-medium text-[#5C474E]">
             · اسحب أو حرّك بالأسهم واختر القسم لتصفح منتجاته
@@ -212,7 +221,13 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
             const count = countByCategory[cat.id] ?? 0;
             const badgeTone = BADGE_PALETTE[idx % BADGE_PALETTE.length];
 
-            // Symmetric staged positioning (RTL visual harmony)
+            // Responsive staged positioning (prevents clipped side cards on mobile/tablet/desktop)
+            const isMobile = viewportWidth < 640;
+            const isTablet = viewportWidth >= 640 && viewportWidth < 1024;
+            const step1 = isMobile ? 84 : isTablet ? 145 : 190;
+            const step2 = isMobile ? 130 : isTablet ? 245 : 340;
+            const stepHidden = isMobile ? 160 : isTablet ? 300 : 410;
+
             let translateX = 0;
             let scale = 1;
             let opacity = 1;
@@ -225,17 +240,17 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
               opacity = 1;
               zIndex = 30;
             } else if (absOffset === 1) {
-              translateX = offset > 0 ? -165 : 165;
-              scale = 0.87;
-              opacity = 0.82;
+              translateX = offset > 0 ? -step1 : step1;
+              scale = isMobile ? 0.8 : 0.87;
+              opacity = isMobile ? 0.42 : 0.82;
               zIndex = 20;
-            } else if (absOffset === 2) {
-              translateX = offset > 0 ? -300 : 300;
+            } else if (absOffset === 2 && !isMobile) {
+              translateX = offset > 0 ? -step2 : step2;
               scale = 0.74;
               opacity = 0.48;
               zIndex = 10;
             } else {
-              translateX = offset > 0 ? -360 : 360;
+              translateX = offset > 0 ? -stepHidden : stepHidden;
               scale = 0.65;
               opacity = 0;
               zIndex = 0;
@@ -251,7 +266,7 @@ export const CategoryCarousel: React.FC<CategoryCarouselProps> = ({
                   zIndex,
                   pointerEvents,
                 }}
-                className={`absolute flex h-[300px] w-[240px] flex-col justify-between overflow-hidden rounded-3xl bg-white p-4 text-center transition-all duration-500 ease-out sm:h-[325px] sm:w-[270px] ${
+                className={`absolute flex h-[300px] w-[min(240px,calc(100vw-110px))] flex-col justify-between overflow-hidden rounded-3xl bg-white p-3.5 text-center transition-all duration-500 ease-out sm:h-[325px] sm:w-[270px] sm:p-4 ${
                   isCenter
                     ? `border-2 ${isFiltered ? 'border-[#D97706] ring-4 ring-[#D97706]/30' : 'border-[#4A1525] ring-2 ring-[#D97706]/25'} shadow-2xl`
                     : 'border border-[#E7DED8] shadow-md hover:border-[#D6C7BE]'

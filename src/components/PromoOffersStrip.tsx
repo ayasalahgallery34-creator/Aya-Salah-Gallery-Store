@@ -46,7 +46,7 @@ export const PromoOffersStrip: React.FC<PromoOffersStripProps> = ({
             return (
               <div
                 key={offer.id}
-                className="flex min-w-[260px] flex-col justify-between rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3.5 shadow-xs"
+                className="flex min-w-[260px] max-w-[calc(100vw-2rem)] shrink-0 flex-col justify-between rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3.5 shadow-xs sm:max-w-[360px]"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
