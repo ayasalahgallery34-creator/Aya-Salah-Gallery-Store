@@ -10,7 +10,7 @@ import {
 } from './pricing';
 import { getProductImages, isSafeMediaUrl } from './productMedia';
 import { STORE_CATEGORIES } from './brand';
-import { normalizeProductCode } from './productCode';
+import { normalizeProductCode, resolveDisplayProductCode } from './productCode';
 
 export interface ParsedExcelProductRow {
   product_code?: string;
@@ -28,6 +28,17 @@ export interface ParsedExcelProductRow {
   is_active?: boolean;
   specs?: Record<string, string>;
   variants?: ProductVariant[];
+}
+
+export interface ParsedSpreadsheetResult {
+  rows: ParsedExcelProductRow[];
+  errors: string[];
+  format: 'xlsx' | 'xls' | 'csv' | 'unknown';
+}
+
+export function isSupportedSpreadsheetFile(file: File): boolean {
+  const name = (file.name || '').trim().toLowerCase();
+  return name.endsWith('.xlsx') || name.endsWith('.xls') || name.endsWith('.csv');
 }
 
 function parseSpecsCell(raw: string): Record<string, string> {
@@ -123,18 +134,81 @@ export function buildProductExtraSpecsPayload(
   return obj;
 }
 
-export async function parseProductsExcelFile(file: File): Promise<ParsedExcelProductRow[]> {
+function detectSpreadsheetFormat(fileName: string): 'xlsx' | 'xls' | 'csv' | 'unknown' {
+  const lower = (fileName || '').trim().toLowerCase();
+  if (lower.endsWith('.csv')) return 'csv';
+  if (lower.endsWith('.xlsx')) return 'xlsx';
+  if (lower.endsWith('.xls')) return 'xls';
+  return 'unknown';
+}
+
+function decodeCsvBytesSafely(buffer: ArrayBuffer): string {
+  const utf8Text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+  const stripped = utf8Text.replace(/^\uFEFF/, '');
+  if (!stripped.includes('\uFFFD')) return stripped;
+  // Fallback for legacy Arabic Windows-1256 CSV exports from older Excel versions
+  try {
+    return new TextDecoder('windows-1256', { fatal: false })
+      .decode(buffer)
+      .replace(/^\uFEFF/, '');
+  } catch {
+    return stripped;
+  }
+}
+
+export async function parseProductsSpreadsheetFile(file: File): Promise<ParsedSpreadsheetResult> {
+  const format = detectSpreadsheetFormat(file.name);
+  if (format === 'unknown') {
+    return {
+      rows: [],
+      errors: ['صيغة الملف غير مدعومة. يرجى رفع ملف Excel (.xlsx أو .xls) أو CSV (.csv).'],
+      format,
+    };
+  }
+
   const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { type: 'array' });
+  let wb: XLSX.WorkBook;
+  try {
+    if (format === 'csv') {
+      const csvText = decodeCsvBytesSafely(buf);
+      wb = XLSX.read(csvText, { type: 'string' });
+    } else {
+      wb = XLSX.read(buf, { type: 'array', codepage: 65001 });
+    }
+  } catch (err) {
+    return {
+      rows: [],
+      errors: [`تعذر قراءة الملف (${file.name}): ${(err as Error).message || 'ملف تالف أو غير صالح'}`],
+      format,
+    };
+  }
+
   const sheetName = wb.SheetNames[0];
-  if (!sheetName) throw new Error('ملف الإكسل فارغ');
+  if (!sheetName) {
+    return { rows: [], errors: ['ملف البيانات فارغ ولا يحتوي على أوراق عمل.'], format };
+  }
   const ws = wb.Sheets[sheetName];
   const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+  if (rawRows.length === 0) {
+    return { rows: [], errors: ['لا توجد صفوف منتجات داخل الورقة الأولى.'], format };
+  }
+
+  const normalizeHeader = (h: string): string =>
+    h
+      .replace(/^\uFEFF/, '')
+      .trim()
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/\s+/g, ' ');
 
   const pick = (row: Record<string, unknown>, keys: string[]): string => {
-    for (const k of keys) {
+    const normalizedKeys = keys.map(normalizeHeader);
+    for (const nk of normalizedKeys) {
       for (const rk of Object.keys(row)) {
-        if (rk.trim().toLowerCase() === k.toLowerCase()) {
+        if (normalizeHeader(rk) === nk) {
           return String(row[rk] ?? '').trim();
         }
       }
@@ -143,45 +217,102 @@ export async function parseProductsExcelFile(file: File): Promise<ParsedExcelPro
   };
 
   const rows: ParsedExcelProductRow[] = [];
-  for (const row of rawRows) {
-    const name = pick(row, ['name', 'اسم المنتج', 'الاسم', 'product_name']);
-    if (!name) continue;
-    const salePrice = parseLocalizedNumber(
-      pick(row, ['sale_price', 'السعر', 'سعر البيع', 'price'])
-    );
+  const errors: string[] = [];
+
+  for (let i = 0; i < rawRows.length; i += 1) {
+    const row = rawRows[i];
+    const excelRowNum = i + 2; // Row 1 is headers
+
+    // Skip completely empty trailing rows
+    const hasAnyValue = Object.values(row).some((val) => String(val ?? '').trim() !== '');
+    if (!hasAnyValue) continue;
+
+    const name = pick(row, [
+      'المنتج',
+      'اسم المنتج',
+      'الاسم',
+      'name',
+      'product_name',
+      'product',
+    ]);
+    const categoryName = pick(row, [
+      'القسم',
+      'التصنيف',
+      'category_name',
+      'category',
+    ]);
+
+    if (!name) {
+      errors.push(`الصف ${excelRowNum}: عمود "المنتج" مطلوب ولا يمكن تركه فارغاً.`);
+      continue;
+    }
+    if (!categoryName) {
+      errors.push(`الصف ${excelRowNum} (${name}): عمود "القسم" مطلوب ولا يمكن تركه فارغاً.`);
+      continue;
+    }
+
+    const rawPriceStr = pick(row, ['سعر البيع', 'السعر', 'sale_price', 'price']);
+    const salePrice = parseLocalizedNumber(rawPriceStr);
+    if (rawPriceStr && (salePrice === null || salePrice < 0)) {
+      errors.push(`الصف ${excelRowNum} (${name}): سعر البيع "${rawPriceStr}" غير صالح.`);
+      continue;
+    }
+
     const beforePrice = parseLocalizedNumber(
-      pick(row, ['before_discount_price', 'compare_at_price', 'السعر قبل الخصم', 'سعر قبل الخصم'])
+      pick(row, ['السعر قبل الخصم', 'سعر قبل الخصم', 'before_discount_price', 'compare_at_price'])
     );
     const costPrice = parseLocalizedNumber(
-      pick(row, ['cost_price', 'سعر التكلفة', 'التكلفة'])
+      pick(row, ['سعر التكلفة', 'التكلفة', 'cost_price'])
     );
     const stockQty = parseLocalizedNumber(
-      pick(row, ['stock_quantity', 'الكمية', 'المخزون', 'stock'])
+      pick(row, ['الكمية', 'المخزون', 'stock_quantity', 'stock'])
     );
-    const imgRaw = pick(row, ['images', 'الصور', 'روابط الصور', 'image_url']);
-    const images = imgRaw
+
+    // Collect ordered image slots 01..04 plus combined images column
+    const slotImages = [
+      pick(row, ['صورة 01', 'صوره 01', 'صورة 1', 'image_01', 'image_1', 'img1']),
+      pick(row, ['صورة 02', 'صوره 02', 'صورة 2', 'image_02', 'image_2', 'img2']),
+      pick(row, ['صورة 03', 'صوره 03', 'صورة 3', 'image_03', 'image_3', 'img3']),
+      pick(row, ['صورة 04', 'صوره 04', 'صورة 4', 'image_04', 'image_4', 'img4']),
+    ].filter(Boolean);
+
+    const imgRaw = pick(row, ['روابط الصور', 'الصور', 'images', 'image_url']);
+    const combinedRawImages = imgRaw
       ? imgRaw
           .split(/[\n,|]+/)
           .map((s) => s.trim())
-          .filter(isSafeMediaUrl)
+          .filter(Boolean)
       : [];
 
-    const specsRaw = pick(row, ['specs', 'extra_specs', 'المواصفات', 'مواصفات إضافية']);
+    const allCandidates = [...slotImages, ...combinedRawImages];
+    const invalidImages = allCandidates.filter((u) => !isSafeMediaUrl(u));
+    if (invalidImages.length > 0) {
+      errors.push(
+        `الصف ${excelRowNum} (${name}): تم تجاهل ${invalidImages.length} رابط صورة غير آمن أو غير صالح.`
+      );
+    }
+    const dedupedSafeImages: string[] = [];
+    for (const u of allCandidates) {
+      if (isSafeMediaUrl(u) && !dedupedSafeImages.includes(u)) {
+        dedupedSafeImages.push(u);
+      }
+    }
+
+    const specsRaw = pick(row, ['المواصفات', 'مواصفات إضافية', 'specs', 'extra_specs']);
     const specs = parseSpecsCell(specsRaw);
 
-    const variantsRaw = pick(row, ['variants_json', 'variants', 'الخيارات', 'المتغيرات']);
+    const variantsRaw = pick(row, ['الخيارات', 'المتغيرات', 'variants_json', 'variants']);
     let variants = parseVariantsCell(variantsRaw);
 
-    // Optional single-variant fallback columns for simple spreadsheets
-    const vSize = pick(row, ['variant_size', 'size_or_capacity', 'السعة / المقاس', 'المقاس', 'السعة']);
-    const vDim = pick(row, ['variant_dimensions', 'dimensions', 'الأبعاد / الحجم', 'الأبعاد', 'الحجم']);
-    const vColor = pick(row, ['variant_color', 'color', 'اللون']);
-    const vMaterial = pick(row, ['material', 'variant_material', 'الخامة / المادة', 'الخامة', 'المادة']);
+    const vSize = pick(row, ['السعة / المقاس', 'المقاس', 'السعة', 'variant_size', 'size_or_capacity']);
+    const vDim = pick(row, ['الأبعاد / الحجم', 'الأبعاد', 'الحجم', 'variant_dimensions', 'dimensions']);
+    const vColor = pick(row, ['اللون', 'variant_color', 'color']);
+    const vMaterial = pick(row, ['الخامة / المادة', 'الخامة', 'المادة', 'material', 'variant_material']);
     const vPrice = parseLocalizedNumber(
-      pick(row, ['variant_price', 'السعر للخيار', 'سعر الخيار'])
+      pick(row, ['سعر الخيار', 'السعر للخيار', 'variant_price'])
     );
     const vBefore = parseLocalizedNumber(
-      pick(row, ['variant_before_discount', 'قبل الخصم للخيار'])
+      pick(row, ['قبل الخصم للخيار', 'variant_before_discount'])
     );
 
     if (variants.length === 0 && (vSize || vDim || vColor || vMaterial || vPrice)) {
@@ -202,38 +333,39 @@ export async function parseProductsExcelFile(file: File): Promise<ParsedExcelPro
       specs['الخامة'] = vMaterial;
     }
 
-    const featuredStr = pick(row, ['is_featured', 'مميز', 'featured']).toLowerCase();
-    const activeStr = pick(row, ['is_active', 'نشط', 'active']).toLowerCase();
+    const featuredStr = pick(row, ['مميز', 'is_featured', 'featured']).toLowerCase();
+    const activeStr = pick(row, ['نشط', 'is_active', 'active']).toLowerCase();
     const isActive =
       activeStr === ''
         ? true
         : !['0', 'false', 'no', 'لا', 'مخفي', 'غير نشط'].includes(activeStr);
 
     const rawCode = pick(row, [
-      'product_code',
-      'code',
-      'sku',
-      'item_code',
       'الكود',
       'كود المنتج',
       'كود الصنف',
       'رمز الصنف',
       'الرمز',
+      'product_code',
+      'code',
+      'sku',
+      'item_code',
     ]);
     const normalizedCode = normalizeProductCode(rawCode);
 
     rows.push({
       product_code: normalizedCode || undefined,
       name,
-      category_name: pick(row, ['category_name', 'category', 'القسم', 'التصنيف']) || undefined,
-      branch_name: pick(row, ['branch_name', 'branch', 'الفرع', 'النوع']) || undefined,
+      category_name: categoryName,
+      branch_name: pick(row, ['الفرع', 'النوع', 'branch_name', 'branch']) || undefined,
       sale_price: salePrice ?? 0,
       before_discount_price: beforePrice && beforePrice > 0 ? beforePrice : undefined,
       cost_price: costPrice && costPrice >= 0 ? costPrice : undefined,
       stock_quantity: Math.max(0, Math.round(stockQty ?? 0)),
-      warranty: pick(row, ['warranty', 'الضمان']) || undefined,
-      description: pick(row, ['description', 'الوصف']) || undefined,
-      images: images.length > 0 ? images : undefined,
+      warranty: pick(row, ['الضمان', 'warranty']) || undefined,
+      description:
+        pick(row, ['ملاحظات / الوصف', 'ملاحظات', 'الوصف', 'notes', 'description']) || undefined,
+      images: dedupedSafeImages.length > 0 ? dedupedSafeImages : undefined,
       is_featured: ['1', 'true', 'yes', 'نعم', 'مميز'].includes(featuredStr),
       is_active: isActive,
       specs: Object.keys(specs).length > 0 ? specs : undefined,
@@ -241,7 +373,15 @@ export async function parseProductsExcelFile(file: File): Promise<ParsedExcelPro
     });
   }
 
-  return rows;
+  return { rows, errors, format };
+}
+
+export async function parseProductsExcelFile(file: File): Promise<ParsedExcelProductRow[]> {
+  const result = await parseProductsSpreadsheetFile(file);
+  if (result.rows.length === 0 && result.errors.length > 0) {
+    throw new Error(result.errors.slice(0, 5).join(' | '));
+  }
+  return result.rows;
 }
 
 export interface ProductExportMeta {
@@ -259,36 +399,142 @@ export function buildProductsExportRows(
   const costs = meta.costsByProductId || {};
 
   return products.map((p) => {
+    const imgs = getProductImages(p);
     const specs = getVisibleProductSpecs(p)
       .map((s) => `${s.key}: ${s.value}`)
       .join(' | ');
     const variants = getProductVariants(p);
     const firstVar = variants[0];
     return {
-      product_code: p.product_code || '',
-      name: p.name,
-      category_name: (p.category_id && catMap.get(p.category_id)) || '',
-      branch_name: (p.branch_id && brMap.get(p.branch_id)) || '',
-      sale_price: p.sale_price,
-      before_discount_price: getProductBeforeDiscountPrice(p) || '',
-      cost_price: costs[p.id] ?? '',
-      stock_quantity: p.stock_quantity,
-      warranty: p.warranty || '',
-      description: p.description || '',
-      images: getProductImages(p).join(' | '),
-      is_featured: p.is_featured ? 'نعم' : 'لا',
-      is_active: p.is_active === false ? 'لا' : 'نعم',
-      material: firstVar?.material || '',
-      variant_size: firstVar?.size_or_capacity || '',
-      variant_dimensions: firstVar?.dimensions || '',
-      variant_color: firstVar?.color || '',
-      variant_price: firstVar?.sale_price ?? '',
-      variant_before_discount: firstVar?.before_discount_price ?? '',
-      specs,
+      الكود: p.product_code || resolveDisplayProductCode(p) || '',
+      القسم: (p.category_id && catMap.get(p.category_id)) || '',
+      المنتج: p.name,
+      الفرع: (p.branch_id && brMap.get(p.branch_id)) || '',
+      'سعر البيع': p.sale_price,
+      'السعر قبل الخصم': getProductBeforeDiscountPrice(p) || '',
+      'سعر التكلفة': costs[p.id] ?? '',
+      الكمية: p.stock_quantity,
+      الضمان: p.warranty || '',
+      'ملاحظات / الوصف': p.description || '',
+      'صورة 01': imgs[0] || '',
+      'صورة 02': imgs[1] || '',
+      'صورة 03': imgs[2] || '',
+      'صورة 04': imgs[3] || '',
+      'روابط الصور': imgs.join(' | '),
+      مميز: p.is_featured ? 'نعم' : 'لا',
+      نشط: p.is_active === false ? 'لا' : 'نعم',
+      الخامة: firstVar?.material || '',
+      'السعة / المقاس': firstVar?.size_or_capacity || '',
+      الأبعاد: firstVar?.dimensions || '',
+      اللون: firstVar?.color || '',
+      'سعر الخيار': firstVar?.sale_price ?? '',
+      'قبل الخصم للخيار': firstVar?.before_discount_price ?? '',
+      المواصفات: specs,
       variants_json: variants.length > 0 ? JSON.stringify(variants) : '',
       variants_count: variants.length,
     };
   });
+}
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function buildCatalogCsvWithBom(
+  products: Product[],
+  meta: ProductExportMeta = {}
+): string {
+  const rows = buildProductsExportRows(products, meta);
+  const headers =
+    rows.length > 0
+      ? Object.keys(rows[0])
+      : [
+          'الكود',
+          'القسم',
+          'المنتج',
+          'الفرع',
+          'سعر البيع',
+          'السعر قبل الخصم',
+          'سعر التكلفة',
+          'الكمية',
+          'الضمان',
+          'ملاحظات / الوصف',
+          'صورة 01',
+          'صورة 02',
+          'صورة 03',
+          'صورة 04',
+          'روابط الصور',
+        ];
+  const lines = [headers.map(escapeCsvCell).join(',')];
+  for (const row of rows) {
+    lines.push(headers.map((h) => escapeCsvCell(row[h])).join(','));
+  }
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
+export interface CatalogBackupManifestEntry {
+  sku: string;
+  product_id: string;
+  name: string;
+  category: string;
+  image_slots: {
+    '01': string | null;
+    '02': string | null;
+    '03': string | null;
+    '04': string | null;
+  };
+  imgbb_urls: string[];
+  all_images: string[];
+}
+
+export interface CatalogBackupManifest {
+  generated_at: string;
+  store: string;
+  total_products: number;
+  items: CatalogBackupManifestEntry[];
+}
+
+export function buildCatalogManifestJson(
+  products: Product[],
+  meta: ProductExportMeta = {}
+): CatalogBackupManifest {
+  const catMap = new Map((meta.categories || []).map((c) => [c.id, c.name]));
+  const items: CatalogBackupManifestEntry[] = products.map((p) => {
+    const imgs = getProductImages(p);
+    const imgbbUrls = imgs.filter((u) => {
+      try {
+        const host = new URL(u).hostname.toLowerCase();
+        return host === 'ibb.co' || host.endsWith('.ibb.co');
+      } catch {
+        return false;
+      }
+    });
+    return {
+      sku: p.product_code || resolveDisplayProductCode(p) || p.id,
+      product_id: p.id,
+      name: p.name,
+      category: (p.category_id && catMap.get(p.category_id)) || '',
+      image_slots: {
+        '01': imgs[0] || null,
+        '02': imgs[1] || null,
+        '03': imgs[2] || null,
+        '04': imgs[3] || null,
+      },
+      imgbb_urls: imgbbUrls,
+      all_images: imgs,
+    };
+  });
+
+  return {
+    generated_at: new Date().toISOString(),
+    store: 'AYA SALAH GALLERY',
+    total_products: items.length,
+    items,
+  };
 }
 
 export function downloadProductsExcelTemplate(
@@ -304,7 +550,24 @@ export function downloadProductsExcelTemplate(
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Products');
-  XLSX.writeFile(wb, filename);
+  XLSX.writeFile(wb, filename, { bookType: 'xlsx' });
+}
+
+export function downloadCatalogCsvFile(
+  products: Product[],
+  meta: ProductExportMeta = {},
+  filename = 'aya-salah-catalog.csv'
+): void {
+  const csvWithBom = buildCatalogCsvWithBom(products, meta);
+  const blob = new Blob([csvWithBom], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export interface SampleSeedProductItem {
@@ -643,26 +906,30 @@ export function buildSamplePerCategoryRows(
   return buildSampleProductPayloads(categories, categoryImageOverrides).map((item) => {
     const first = item.variants[0];
     return {
-      product_code: item.product_code,
-      name: item.name,
-      category_name: item.category.name,
-      branch_name: '',
-      sale_price: item.sale_price,
-      before_discount_price: item.before_discount_price,
-      cost_price: item.cost_price,
-      stock_quantity: item.stock_quantity,
-      warranty: item.warranty,
-      description: item.description,
-      images: item.images.join(' | '),
-      is_featured: item.is_featured ? 'نعم' : 'لا',
-      is_active: item.is_active ? 'نعم' : 'لا',
-      material: item.material,
-      variant_size: first?.size_or_capacity || '',
-      variant_dimensions: first?.dimensions || '',
-      variant_color: first?.color || '',
-      variant_price: first?.sale_price ?? item.sale_price,
-      variant_before_discount: first?.before_discount_price ?? item.before_discount_price,
-      specs: item.specs_text,
+      الكود: item.product_code,
+      القسم: item.category.name,
+      المنتج: item.name,
+      الفرع: '',
+      'سعر البيع': item.sale_price,
+      'السعر قبل الخصم': item.before_discount_price,
+      'سعر التكلفة': item.cost_price,
+      الكمية: item.stock_quantity,
+      الضمان: item.warranty,
+      'ملاحظات / الوصف': item.description,
+      'صورة 01': item.images[0] || '',
+      'صورة 02': item.images[1] || '',
+      'صورة 03': item.images[2] || '',
+      'صورة 04': item.images[3] || '',
+      'روابط الصور': item.images.join(' | '),
+      مميز: item.is_featured ? 'نعم' : 'لا',
+      نشط: item.is_active ? 'نعم' : 'لا',
+      الخامة: item.material,
+      'السعة / المقاس': first?.size_or_capacity || '',
+      الأبعاد: first?.dimensions || '',
+      اللون: first?.color || '',
+      'سعر الخيار': first?.sale_price ?? item.sale_price,
+      'قبل الخصم للخيار': first?.before_discount_price ?? item.before_discount_price,
+      المواصفات: item.specs_text,
       variants_json: JSON.stringify(item.variants),
       variants_count: item.variants.length,
     };

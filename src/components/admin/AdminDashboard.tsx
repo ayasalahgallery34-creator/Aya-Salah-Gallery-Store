@@ -82,10 +82,12 @@ import {
 import { getPrimaryProductImage, isSafeMediaUrl } from '../../lib/productMedia';
 import { formatCairoDateTime, getPaymentMethodLabel } from '../../lib/whatsapp';
 import {
+  buildCatalogCsvWithBom,
+  buildCatalogManifestJson,
   buildProductExtraSpecsPayload,
   downloadProductsExcelTemplate,
   downloadSamplePerCategoryExcel,
-  parseProductsExcelFile,
+  parseProductsSpreadsheetFile,
 } from '../../lib/excel';
 import { ImageUploadField } from './ImageUploadField';
 import { FinancialReportsTab } from './FinancialReportsTab';
@@ -468,7 +470,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [adminProductsLoaded, setAdminProductsLoaded] = useState(false);
   const [productCostsMap, setProductCostsMap] = useState<Record<string, number>>({});
   const [prodSearch, setProdSearch] = useState('');
-  const [excelBusy, setExcelBusy] = useState<'sync' | 'import' | 'refresh' | null>(null);
+  const [excelBusy, setExcelBusy] = useState<
+    'sync' | 'import' | 'refresh' | 'drive_push' | 'drive_pull' | null
+  >(null);
+  const [driveStatus, setDriveStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    folderUrl?: string;
+  } | null>(null);
   const productFormRef = useRef<HTMLFormElement | null>(null);
 
   type SpecRowDraft = { id: string; key: string; value: string };
@@ -1620,12 +1629,184 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const resolveDriveBackupUrl = (): string => {
+    const procEnv =
+      typeof globalThis !== 'undefined'
+        ? (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+        : undefined;
+    const fromNext = procEnv?.NEXT_PUBLIC_DRIVE_BACKUP_URL?.trim();
+    const fromVite = (import.meta.env.VITE_DRIVE_BACKUP_URL as string | undefined)?.trim();
+    return fromNext || fromVite || '';
+  };
+
+  const triggerTextDownload = (content: string, filename: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDriveBackupPush = async () => {
+    const endpoint = resolveDriveBackupUrl();
+    if (!endpoint) {
+      const msg =
+        'لم يتم ضبط رابط النسخ الاحتياطي (NEXT_PUBLIC_DRIVE_BACKUP_URL أو VITE_DRIVE_BACKUP_URL) في متغيرات البيئة.';
+      setDriveStatus({ type: 'error', message: msg });
+      notify(msg);
+      return;
+    }
+
+    setBusy(true);
+    setExcelBusy('drive_push');
+    setDriveStatus(null);
+    try {
+      const {
+        products: latestProducts,
+        costs: latestCosts,
+        errors: loadErrors,
+      } = await refreshAdminProducts();
+      if (loadErrors.length > 0) {
+        throw new Error(loadErrors[0]);
+      }
+
+      const meta = {
+        categories: categories.length > 0 ? categories : shelfCategories,
+        branches,
+        costsByProductId: latestCosts,
+      };
+      const catalogCsv = buildCatalogCsvWithBom(latestProducts, meta);
+      const manifestJson = buildCatalogManifestJson(latestProducts, meta);
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ catalogCsv, manifestJson }),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+      }
+
+      let folderUrl: string | undefined;
+      try {
+        const data = (await res.json()) as { folderUrl?: string; folder_url?: string };
+        const candidate = (data.folderUrl || data.folder_url || '').trim();
+        if (candidate.startsWith('https://')) folderUrl = candidate;
+      } catch {
+        // non-JSON 200 OK response is valid
+      }
+
+      const msg = `تم تحديث نسخة Drive بنجاح (${latestProducts.length} منتج + manifest للصور 01..04).`;
+      setDriveStatus({ type: 'success', message: msg, folderUrl });
+      notify(msg);
+    } catch (err) {
+      const msg = `فشل تحديث نسخة Drive: ${(err as Error).message || 'خطأ غير معروف'}`;
+      setDriveStatus({ type: 'error', message: msg });
+      notify(msg);
+    } finally {
+      setExcelBusy(null);
+      setBusy(false);
+    }
+  };
+
+  const handleDriveBackupPull = async () => {
+    const endpoint = resolveDriveBackupUrl();
+    if (!endpoint) {
+      const msg =
+        'لم يتم ضبط رابط النسخ الاحتياطي (NEXT_PUBLIC_DRIVE_BACKUP_URL أو VITE_DRIVE_BACKUP_URL) في متغيرات البيئة.';
+      setDriveStatus({ type: 'error', message: msg });
+      notify(msg);
+      return;
+    }
+
+    setBusy(true);
+    setExcelBusy('drive_pull');
+    setDriveStatus(null);
+    try {
+      const res = await fetch(endpoint, { method: 'GET' });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+      }
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      let downloaded = 0;
+      let folderUrl: string | undefined;
+
+      if (contentType.includes('application/json')) {
+        const data = (await res.json()) as {
+          catalogCsv?: string;
+          manifestJson?: unknown;
+          folderUrl?: string;
+          folder_url?: string;
+        };
+        const candidate = (data.folderUrl || data.folder_url || '').trim();
+        if (candidate.startsWith('https://')) folderUrl = candidate;
+
+        if (typeof data.catalogCsv === 'string' && data.catalogCsv.trim()) {
+          const withBom = data.catalogCsv.startsWith('\uFEFF')
+            ? data.catalogCsv
+            : `\uFEFF${data.catalogCsv}`;
+          triggerTextDownload(withBom, 'aya-salah-catalog.csv', 'text/csv;charset=utf-8;');
+          downloaded += 1;
+        }
+        if (data.manifestJson !== undefined && data.manifestJson !== null) {
+          const manifestStr =
+            typeof data.manifestJson === 'string'
+              ? data.manifestJson
+              : JSON.stringify(data.manifestJson, null, 2);
+          triggerTextDownload(
+            manifestStr,
+            'aya-salah-manifest.json',
+            'application/json;charset=utf-8;'
+          );
+          downloaded += 1;
+        }
+      } else {
+        const text = await res.text();
+        if (text.trim()) {
+          const withBom = text.startsWith('\uFEFF') ? text : `\uFEFF${text}`;
+          triggerTextDownload(withBom, 'aya-salah-catalog.csv', 'text/csv;charset=utf-8;');
+          downloaded = 1;
+        }
+      }
+
+      if (downloaded === 0) {
+        throw new Error('لم تُرجع نقطة النسخ الاحتياطي ملف catalogCsv أو manifestJson صالحاً.');
+      }
+
+      const msg =
+        'تم تحميل أحدث نسخة من Drive بنجاح. أرشيف الصور (images.zip) محفوظ داخل مجلد Google Drive الاحتياطي.';
+      setDriveStatus({ type: 'success', message: msg, folderUrl });
+      notify(msg);
+    } catch (err) {
+      const msg = `فشل تحميل نسخة Drive: ${(err as Error).message || 'خطأ غير معروف'}`;
+      setDriveStatus({ type: 'error', message: msg });
+      notify(msg);
+    } finally {
+      setExcelBusy(null);
+      setBusy(false);
+    }
+  };
+
   const handleExcelSync = async (download: boolean) => {
     setBusy(true);
     setExcelBusy('sync');
     try {
-      // 1. Always pull fresh live products & costs straight from Supabase first
-      const { products: latestProducts, costs: latestCosts } = await refreshAdminProducts();
+      // 1. Always pull fresh live products & costs straight from Supabase first (zero stale cache)
+      const {
+        products: latestProducts,
+        costs: latestCosts,
+        errors: loadErrors,
+      } = await refreshAdminProducts();
+      if (loadErrors.length > 0) {
+        throw new Error(loadErrors[0]);
+      }
 
       // 2. Keep the single cloud products-master.xlsx in sync (best-effort when server env is configured)
       let cloudSynced = false;
@@ -1649,7 +1830,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         console.warn('[admin] catalog-excel sync exception:', cloudSyncError);
       }
 
-      // 3. Generate & download full round-trip Excel directly from live Supabase rows
+      // 3. Generate & download full round-trip Arabic Excel directly from live Supabase rows
       if (download) {
         downloadProductsExcelTemplate(
           latestProducts,
@@ -1688,9 +1869,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setBusy(true);
     setExcelBusy('import');
     try {
-      const rows = await parseProductsExcelFile(file);
+      const parsed = await parseProductsSpreadsheetFile(file);
+      const { rows, errors: rowErrors } = parsed;
       if (rows.length === 0) {
-        throw new Error('لم يتم العثور على صفوف منتجات صالحة داخل الملف');
+        throw new Error(
+          rowErrors.length > 0
+            ? rowErrors.slice(0, 4).join(' | ')
+            : 'لم يتم العثور على صفوف منتجات صالحة داخل الملف'
+        );
       }
 
       // Resolve category & branch maps (matching both DB categories and canonical 6 categories)
@@ -1816,7 +2002,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
       notify(
-        `تم استيراد ومزامنة ${syncedCount} منتج من Excel عبر الخادم بنجاح.`
+        rowErrors.length > 0
+          ? `تم استيراد ${syncedCount} منتج مع تنبيهات (${rowErrors.length}): ${rowErrors.slice(0, 2).join(' | ')}`
+          : `تم استيراد ومزامنة ${syncedCount} منتج (${parsed.format.toUpperCase()}) عبر الخادم بنجاح.`
       );
     } catch (err) {
       notify(`فشل الاستيراد: ${(err as Error).message}`);
@@ -3444,7 +3632,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span>رفع وتحديث من Excel</span>
                       <input
                         type="file"
-                        accept=".xlsx,.xls"
+                        accept=".xlsx,.xls,.csv"
                         disabled={busy}
                         className="hidden"
                         onChange={(e) => void handleExcelImport(e.target.files?.[0], e.currentTarget)}
@@ -3495,6 +3683,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <span>تحديث المزامنة</span>
                     </button>
                   </div>
+                </div>
+
+                {/* Google Drive Backup Controls (export/backup section ONLY) */}
+                <div className="mt-4 border-t border-[#E7DED8] pt-4">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-extrabold text-[#3B242B]">
+                        النسخ الاحتياطي عبر Google Drive
+                      </p>
+                      <p className="text-[11px] leading-relaxed text-[#5C474E]">
+                        أرشيف الصور الكامل (images.zip) محفوظ داخل مجلد Google Drive الاحتياطي ولا يتم تحميله بالكامل في ذاكرة المتصفح.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                      <button
+                        type="button"
+                        disabled={busy || excelBusy !== null}
+                        onClick={() => void handleDriveBackupPush()}
+                        className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#4A1525] bg-white px-4 py-2 text-xs font-bold text-[#4A1525] transition hover:bg-[#FAF7F5] disabled:opacity-60 sm:w-auto cursor-pointer"
+                      >
+                        {excelBusy === 'drive_push' ? (
+                          <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                        ) : (
+                          <Upload className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>تحديث نسخة Drive</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy || excelBusy !== null}
+                        onClick={() => void handleDriveBackupPull()}
+                        className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-4 py-2 text-xs font-bold text-[#3B242B] transition hover:border-[#D97706] hover:text-[#B45309] disabled:opacity-60 sm:w-auto cursor-pointer"
+                      >
+                        {excelBusy === 'drive_pull' ? (
+                          <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                        ) : (
+                          <Download className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>تحميل أحدث نسخة من Drive</span>
+                      </button>
+                    </div>
+                  </div>
+                  {driveStatus && (
+                    <div
+                      role="status"
+                      className={`mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                        driveStatus.type === 'success'
+                          ? 'border-[#D97706]/40 bg-[#FFFBEB] text-[#92400E]'
+                          : 'border-[#FECDD3] bg-[#FFF1F2] text-[#9F1239]'
+                      }`}
+                    >
+                      <span>{driveStatus.message}</span>
+                      {driveStatus.folderUrl && (
+                        <a
+                          href={driveStatus.folderUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline underline-offset-2 font-bold"
+                        >
+                          فتح مجلد Google Drive
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
