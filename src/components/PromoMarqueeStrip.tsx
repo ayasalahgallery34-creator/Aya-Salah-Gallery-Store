@@ -200,6 +200,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
 
   return (
     <div
+      dir="ltr"
       role="region"
       aria-label={label}
       onMouseEnter={() => {
