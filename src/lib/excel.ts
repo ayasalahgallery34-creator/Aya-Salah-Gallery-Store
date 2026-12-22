@@ -239,21 +239,132 @@ export function serializeVariantsCell(variants: ProductVariant[] | undefined): s
   return JSON.stringify(canonical);
 }
 
+function parseTextVariantEntry(entry: string, idx: number): ProductVariant | null {
+  const cleanEntry = entry.trim();
+  if (!cleanEntry) return null;
+
+  const mapKey = (rawKey: string): keyof ProductVariant | null => {
+    const k = normalizeHeader(rawKey);
+    if (k === 'id' || k === 'المعرف') return 'id';
+    if (k === 'label' || k === 'الاسم' || k === 'الخيار' || k === 'الوصف' || k === 'العنوان') return 'label';
+    if (
+      k === 'size' ||
+      k === 'size or capacity' ||
+      k === 'capacity' ||
+      k === 'المقاس' ||
+      k === 'السعه' ||
+      k === 'الحجم' ||
+      k === 'السعه / المقاس'
+    ) {
+      return 'size_or_capacity';
+    }
+    if (k === 'dimensions' || k === 'dim' || k === 'الابعاد' || k === 'المقاسات' || k === 'الابعاد / الحجم') {
+      return 'dimensions';
+    }
+    if (k === 'color' || k === 'اللون') return 'color';
+    if (k === 'material' || k === 'الخامه' || k === 'الماده' || k === 'الخامه / الماده') return 'material';
+    if (
+      k === 'price' ||
+      k === 'sale price' ||
+      k === 'السعر' ||
+      k === 'السعر بعد' ||
+      k === 'سعر البيع' ||
+      k === 'سعر الخيار'
+    ) {
+      return 'sale_price';
+    }
+    if (
+      k === 'before' ||
+      k === 'before discount' ||
+      k === 'before discount price' ||
+      k === 'compare at price' ||
+      k === 'السعر قبل' ||
+      k === 'قبل الخصم' ||
+      k === 'السعر قبل الخصم' ||
+      k === 'قبل الخصم للخيار'
+    ) {
+      return 'before_discount_price';
+    }
+    return null;
+  };
+
+  const parts = cleanEntry
+    .split(/\s*\|\s*|\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const record: Record<string, unknown> = {};
+  const looseParts: string[] = [];
+
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    const colonIdx = part.indexOf(':');
+    const sepIdx =
+      eqIdx > 0 && (colonIdx < 0 || eqIdx < colonIdx)
+        ? eqIdx
+        : colonIdx > 0
+        ? colonIdx
+        : -1;
+
+    if (sepIdx > 0) {
+      const rawKey = part.slice(0, sepIdx).trim();
+      const rawVal = part.slice(sepIdx + 1).trim();
+      const field = mapKey(rawKey);
+      if (field && rawVal) {
+        record[field] = rawVal;
+        continue;
+      }
+    }
+    looseParts.push(part);
+  }
+
+  if (Object.keys(record).length === 0) {
+    // Plain Arabic or free-text variant description (preserve without crashing)
+    return normalizeVariantObject({ id: `v-${idx + 1}`, label: cleanEntry }, idx);
+  }
+
+  if (looseParts.length > 0 && !record.label) {
+    record.label = looseParts.join(' — ');
+  }
+
+  return normalizeVariantObject(record, idx);
+}
+
 function parseVariantsCell(raw: string): { variants: ProductVariant[]; error?: string } {
   if (!raw || !raw.trim()) return { variants: [] };
   const trimmed = raw.trim();
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!Array.isArray(parsed)) {
-      return { variants: [], error: 'حقل "الخيارات المتعددة" يجب أن يكون مصفوفة JSON.' };
+
+  // 1) Strict JSON array or single object when value looks like JSON
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const variants = parsed
+          .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
+          .map((v, idx) => normalizeVariantObject(v, idx));
+        return { variants };
+      }
+      if (parsed && typeof parsed === 'object') {
+        return { variants: [normalizeVariantObject(parsed as Record<string, unknown>, 0)] };
+      }
+    } catch {
+      // Fall through to resilient text parsing below instead of failing the row
     }
-    const variants = parsed
-      .filter((v): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v)))
-      .map((v, idx) => normalizeVariantObject(v, idx));
-    return { variants };
-  } catch {
-    return { variants: [], error: 'تعذر قراءة JSON في عمود "الخيارات المتعددة".' };
   }
+
+  // 2) Resilient structured text (`key=val | ... ;; ...`, `key:val | ...`, or plain Arabic text)
+  const chunks = trimmed
+    .split(/\s*;;\s*|\s*؛؛\s*|\s*;\s*(?=[^;]+=)|\r?\n+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  const variants: ProductVariant[] = [];
+  for (let i = 0; i < chunks.length; i += 1) {
+    const parsed = parseTextVariantEntry(chunks[i], variants.length);
+    if (parsed) variants.push(parsed);
+  }
+
+  return { variants };
 }
 
 export function buildProductExtraSpecsPayload(
@@ -313,14 +424,95 @@ function decodeCsvBytesSafely(buffer: ArrayBuffer): string {
 }
 
 function detectCsvDelimiter(csvText: string): string {
-  const firstLine = csvText.split(/\r?\n/, 1)[0] || '';
-  const counts: [string, number][] = [
-    [',', (firstLine.match(/,/g) || []).length],
-    [';', (firstLine.match(/;/g) || []).length],
-    ['\t', (firstLine.match(/\t/g) || []).length],
+  // Scan the first logical line while ignoring delimiters inside double quotes
+  let inQuotes = false;
+  const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0 };
+  for (let i = 0; i < csvText.length; i += 1) {
+    const ch = csvText[i];
+    if (ch === '"') {
+      if (inQuotes && csvText[i + 1] === '"') {
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+      continue;
+    }
+    if (!inQuotes && (ch === '\n' || ch === '\r')) break;
+    if (!inQuotes && ch in counts) counts[ch] += 1;
+  }
+  const ranked: [string, number][] = [
+    [',', counts[',']],
+    [';', counts[';']],
+    ['\t', counts['\t']],
   ];
-  counts.sort((a, b) => b[1] - a[1]);
-  return counts[0][1] > 0 ? counts[0][0] : ',';
+  ranked.sort((a, b) => b[1] - a[1]);
+  return ranked[0][1] > 0 ? ranked[0][0] : ',';
+}
+
+function parseCsvToObjects(csvText: string, delimiter: string): Record<string, unknown>[] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < csvText.length; i += 1) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (csvText[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (csvText[i + 1] === '\n') i += 1;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+
+  // Strip completely empty leading/trailing rows
+  const nonEmptyRows = rows.filter((r) => r.some((cell) => cell.trim() !== ''));
+  if (nonEmptyRows.length <= 1) return [];
+
+  const headers = nonEmptyRows[0].map((h, idx) =>
+    h.replace(/^\uFEFF/, '').trim() || `col_${idx + 1}`
+  );
+  const objects: Record<string, unknown>[] = [];
+  for (let r = 1; r < nonEmptyRows.length; r += 1) {
+    const cells = nonEmptyRows[r];
+    const obj: Record<string, unknown> = {};
+    for (let c = 0; c < headers.length; c += 1) {
+      obj[headers[c]] = cells[c] ?? '';
+    }
+    objects.push(obj);
+  }
+  return objects;
 }
 
 function findSheetName(wb: XLSX.WorkBook, candidates: string[]): string | null {
@@ -457,67 +649,92 @@ export async function parseProductsSpreadsheetFile(file: File): Promise<ParsedSp
   }
 
   const buf = await file.arrayBuffer();
-  let wb: XLSX.WorkBook;
-  try {
-    if (format === 'csv') {
+  const errors: string[] = [];
+  let categoryRows: ParsedExcelCategoryRow[] = [];
+  let categoriesSheetUsed: string | null = null;
+  let productsSheetUsed: string | null = null;
+  let rawRows: Record<string, unknown>[] = [];
+
+  if (format === 'csv') {
+    try {
       const csvText = decodeCsvBytesSafely(buf);
       const sep = detectCsvDelimiter(csvText);
-      wb = XLSX.read(csvText, { type: 'string', FS: sep, raw: false });
-    } else {
-      wb = XLSX.read(buf, { type: 'array', codepage: 65001, raw: false });
+      rawRows = parseCsvToObjects(csvText, sep);
+      productsSheetUsed = PRODUCTS_SHEET_NAME;
+    } catch (err) {
+      return {
+        rows: [],
+        categoryRows: [],
+        productsSheetUsed: null,
+        categoriesSheetUsed: null,
+        errors: [`تعذر قراءة ملف CSV (${file.name}): ${(err as Error).message || 'ملف تالف أو غير صالح'}`],
+        format,
+      };
     }
-  } catch (err) {
-    return {
-      rows: [],
-      categoryRows: [],
-      productsSheetUsed: null,
-      categoriesSheetUsed: null,
-      errors: [`تعذر قراءة الملف (${file.name}): ${(err as Error).message || 'ملف تالف أو غير صالح'}`],
-      format,
-    };
-  }
+    if (rawRows.length === 0) {
+      return {
+        rows: [],
+        categoryRows: [],
+        productsSheetUsed: PRODUCTS_SHEET_NAME,
+        categoriesSheetUsed: null,
+        errors: ['ملف CSV فارغ أو لا يحتوي على صفوف منتجات بعد صف العناوين.'],
+        format,
+      };
+    }
+  } else {
+    let wb: XLSX.WorkBook;
+    try {
+      wb = XLSX.read(buf, { type: 'array', codepage: 65001, raw: false });
+    } catch (err) {
+      return {
+        rows: [],
+        categoryRows: [],
+        productsSheetUsed: null,
+        categoriesSheetUsed: null,
+        errors: [`تعذر قراءة الملف (${file.name}): ${(err as Error).message || 'ملف تالف أو غير صالح'}`],
+        format,
+      };
+    }
 
-  if (!wb.SheetNames || wb.SheetNames.length === 0) {
-    return {
-      rows: [],
-      categoryRows: [],
-      productsSheetUsed: null,
-      categoriesSheetUsed: null,
-      errors: ['ملف البيانات فارغ ولا يحتوي على أوراق عمل.'],
-      format,
-    };
-  }
+    if (!wb.SheetNames || wb.SheetNames.length === 0) {
+      return {
+        rows: [],
+        categoryRows: [],
+        productsSheetUsed: null,
+        categoriesSheetUsed: null,
+        errors: ['ملف البيانات فارغ ولا يحتوي على أوراق عمل.'],
+        format,
+      };
+    }
 
-  const errors: string[] = [];
+    // Read `الأقسام` sheet when present
+    categoriesSheetUsed = findSheetName(wb, [CATEGORIES_SHEET_NAME, 'الاقسام', 'Categories']);
+    if (categoriesSheetUsed && wb.Sheets[categoriesSheetUsed]) {
+      const rawCatRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+        wb.Sheets[categoriesSheetUsed],
+        { defval: '' }
+      );
+      categoryRows = parseCategoryRows(rawCatRows, errors);
+    }
 
-  // Read `الأقسام` sheet when present
-  const categoriesSheetUsed = findSheetName(wb, [CATEGORIES_SHEET_NAME, 'الاقسام', 'Categories']);
-  let categoryRows: ParsedExcelCategoryRow[] = [];
-  if (categoriesSheetUsed && wb.Sheets[categoriesSheetUsed]) {
-    const rawCatRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-      wb.Sheets[categoriesSheetUsed],
+    // Read `المنتجات` first; keep legacy `Products` / `Sample_6_Categories` read-only fallback
+    productsSheetUsed =
+      findSheetName(wb, [PRODUCTS_SHEET_NAME, 'Products', 'Sample_6_Categories']) ||
+      wb.SheetNames.find((s) => s !== categoriesSheetUsed) ||
+      null;
+
+    if (!productsSheetUsed || !wb.Sheets[productsSheetUsed]) {
+      if (categoryRows.length === 0) {
+        errors.push(`لم يتم العثور على ورقة "${PRODUCTS_SHEET_NAME}" أو بيانات صالحة داخل الملف.`);
+      }
+      return { rows: [], categoryRows, productsSheetUsed: null, categoriesSheetUsed, errors, format };
+    }
+
+    rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+      wb.Sheets[productsSheetUsed],
       { defval: '' }
     );
-    categoryRows = parseCategoryRows(rawCatRows, errors);
   }
-
-  // Read `المنتجات` first; keep legacy `Products` / `Sample_6_Categories` read-only fallback
-  const productsSheetUsed =
-    findSheetName(wb, [PRODUCTS_SHEET_NAME, 'Products', 'Sample_6_Categories']) ||
-    wb.SheetNames.find((s) => s !== categoriesSheetUsed) ||
-    null;
-
-  if (!productsSheetUsed || !wb.Sheets[productsSheetUsed]) {
-    if (categoryRows.length === 0) {
-      errors.push(`لم يتم العثور على ورقة "${PRODUCTS_SHEET_NAME}" أو بيانات صالحة داخل الملف.`);
-    }
-    return { rows: [], categoryRows, productsSheetUsed: null, categoriesSheetUsed, errors, format };
-  }
-
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-    wb.Sheets[productsSheetUsed],
-    { defval: '' }
-  );
 
   const rows: ParsedExcelProductRow[] = [];
 
@@ -606,9 +823,6 @@ export async function parseProductsSpreadsheetFile(file: File): Promise<ParsedSp
 
     const variantsRaw = pick(row, ['الخيارات المتعددة', 'الخيارات', 'المتغيرات', 'variants_json', 'variants']);
     const parsedVariants = parseVariantsCell(variantsRaw);
-    if (parsedVariants.error) {
-      errors.push(`ورقة "${productsSheetUsed}" - الصف ${excelRowNum} (${name}): ${parsedVariants.error}`);
-    }
     let variants = parsedVariants.variants;
 
     // Legacy single-variant column fallback when `الخيارات المتعددة` is absent

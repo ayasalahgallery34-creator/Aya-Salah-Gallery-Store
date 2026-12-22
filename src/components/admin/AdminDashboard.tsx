@@ -2013,23 +2013,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               : { slug: existingCat?.slug || slugBase || `cat-${Date.now()}-${i + 1}` }),
           };
 
-          const { data: catData, error: catErr } = await supabase.rpc('admin_upsert_category', {
-            p_token: session.token,
-            p_data: catPayload,
-          });
-          const catLogicErr = extractRpcError(catData);
-          if (catErr || catLogicErr) {
-            catSyncErrors.push(
-              formatDbError(
-                catErr || new Error(catLogicErr || 'تعذر حفظ القسم'),
-                `تعذر حفظ القسم "${crow.name}"`
-              )
-            );
-            continue;
-          }
+          try {
+            const { data: catData, error: catErr } = await supabase.rpc('admin_upsert_category', {
+              p_token: session.token,
+              p_data: catPayload,
+            });
+            const catLogicErr = extractRpcError(catData);
+            if (catErr || catLogicErr) {
+              catSyncErrors.push(
+                formatDbError(
+                  catErr || new Error(catLogicErr || 'تعذر حفظ القسم'),
+                  `تعذر حفظ القسم "${crow.name}"`
+                )
+              );
+              continue;
+            }
 
-          const savedCatId = (existingInDb && existingCat ? existingCat.id : '') || extractRpcId(catData);
-          syncedCats += 1;
+            const savedCatId = (existingInDb && existingCat ? existingCat.id : '') || extractRpcId(catData);
+            syncedCats += 1;
 
           if (savedCatId) {
             const updatedCatObj: Category = {
@@ -2118,32 +2119,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }
             }
           }
+          } catch (catRowErr) {
+            catSyncErrors.push(
+              formatDbError(catRowErr, `تعذر مزامنة القسم "${crow.name}"`)
+            );
+          }
         }
 
         if (categoryMetaDirty) {
-          const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
-          const livePm = await loadLatestPaymentMethodsMap();
-          const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
-            __category_images__: nextImagesMap,
-            __category_meta__: nextMetaMap,
-          });
-          const { data: setRpcData, error: setErr } = await supabase.rpc('admin_update_settings', {
-            p_token: session.token,
-            p_data: {
-              payment_methods: updatedPaymentMethods,
-              updated_at: new Date().toISOString(),
-            },
-          });
-          const setLogicErr = extractRpcError(setRpcData);
-          if (setErr || setLogicErr) {
+          try {
+            const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+            const livePm = await loadLatestPaymentMethodsMap();
+            const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
+              __category_images__: nextImagesMap,
+              __category_meta__: nextMetaMap,
+            });
+            const { data: setRpcData, error: setErr } = await supabase.rpc('admin_update_settings', {
+              p_token: session.token,
+              p_payment_methods: updatedPaymentMethods,
+            });
+            const setLogicErr = extractRpcError(setRpcData);
+            if (setErr || setLogicErr) {
+              catSyncErrors.push(
+                formatDbError(
+                  setErr || new Error(setLogicErr || 'تعذر حفظ بيانات الأقسام'),
+                  'تعذر حفظ صور/بيانات الأقسام (admin_update_settings)'
+                )
+              );
+            } else {
+              setCategoryImages(nextImagesMap);
+            }
+          } catch (metaErr) {
             catSyncErrors.push(
-              formatDbError(
-                setErr || new Error(setLogicErr || 'تعذر حفظ بيانات الأقسام'),
-                'تعذر حفظ صور/بيانات الأقسام (admin_update_settings)'
-              )
+              formatDbError(metaErr, 'تعذر حفظ صور/بيانات الأقسام (admin_update_settings)')
             );
-          } else {
-            setCategoryImages(nextImagesMap);
           }
         }
       }
@@ -3902,10 +3911,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ) : (
                         <Upload className="h-4 w-4 shrink-0" />
                       )}
-                      <span>رفع وتحديث من Excel</span>
+                      <span>رفع وتحديث (Excel / CSV)</span>
                       <input
                         type="file"
-                        accept=".xlsx,.xls,.csv"
+                        accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                         disabled={busy}
                         className="hidden"
                         onChange={(e) => void handleExcelImport(e.target.files?.[0], e.currentTarget)}
