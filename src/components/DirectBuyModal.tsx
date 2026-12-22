@@ -296,12 +296,16 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
 
       const persistedSubtotal = Number(rawRecord.subtotal ?? directSummary.subtotal);
       const persistedDiscount = Number(rawRecord.discount_total ?? directSummary.discountTotal);
-      const persistedShipping = shippingStopped
-        ? 0
-        : Number(rawRecord.shipping_fee ?? directSummary.shipping.fee);
-      const persistedTotal = shippingStopped
-        ? persistedSubtotal
-        : Number(rawRecord.total_amount ?? persistedSubtotal + persistedShipping);
+      const persistedShipping =
+        rawRecord.shipping_fee !== undefined && rawRecord.shipping_fee !== null
+          ? Number(rawRecord.shipping_fee)
+          : shippingStopped
+          ? 0
+          : directSummary.shipping.fee;
+      const persistedTotal =
+        rawRecord.total_amount !== undefined && rawRecord.total_amount !== null
+          ? Number(rawRecord.total_amount)
+          : persistedSubtotal + persistedShipping;
 
       const createdOrder: Order = {
         id: String(rawRecord.id || rawRecord.order_id || ''),

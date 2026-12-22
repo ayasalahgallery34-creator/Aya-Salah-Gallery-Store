@@ -13,11 +13,12 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={install}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer"
+        aria-label="تثبيت تطبيق المتجر"
+        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer sm:px-3"
         title="تثبيت تطبيق المتجر"
       >
-        <Download className="h-3.5 w-3.5" />
-        <span>تثبيت المتجر</span>
+        <Download className="h-4 w-4 shrink-0" />
+        <span className="hidden sm:inline">تثبيت المتجر</span>
       </button>
     );
   }
@@ -28,9 +29,10 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="تثبيت تطبيق المتجر"
+          className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/30 bg-white/10 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer sm:px-3"
         >
-          <Download className="h-3.5 w-3.5" />
+          <Download className="h-4 w-4 shrink-0" />
           <span className="hidden sm:inline">تثبيت المتجر</span>
         </button>
 

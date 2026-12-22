@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ShoppingBag,
   Scale,
@@ -56,6 +56,232 @@ interface StorefrontCatalogProps {
   onOpenAdmin: () => void;
 }
 
+interface ProductCardImageFrameProps {
+  product: Product;
+  productImages: string[];
+  fallbackImg: string | null;
+  isWishlisted: boolean;
+  hasDiscount: boolean;
+  discountPercent: number;
+  onOpenProduct: (product: Product) => void;
+  onToggleWishlist: (productId: string) => void;
+}
+
+const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
+  product,
+  productImages,
+  fallbackImg,
+  isWishlisted,
+  hasDiscount,
+  discountPercent,
+  onOpenProduct,
+  onToggleWishlist,
+}) => {
+  const [imgIdx, setImgIdx] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipedRef = useRef(false);
+
+  const count = productImages.length;
+  const safeImgIdx = count > 0 ? imgIdx % count : 0;
+  const img = productImages[safeImgIdx] || fallbackImg;
+  const dotCount = Math.min(5, Math.max(1, count));
+  const activeDotIdx = count > 1 ? Math.min(safeImgIdx, dotCount - 1) : 0;
+
+  // Reset index when product images list changes
+  useEffect(() => {
+    setImgIdx(0);
+  }, [product.id, count]);
+
+  // Gentle auto-cycle for products with 2+ images (paused on hover/touch/focus)
+  useEffect(() => {
+    if (count < 2 || isPaused) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setImgIdx((prev) => (prev + 1) % count);
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [count, isPaused]);
+
+  const handleMouseMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (count < 2 || e.pointerType !== 'mouse') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const rel = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+    const nextIdx = Math.floor(rel * count);
+    if (nextIdx !== safeImgIdx) setImgIdx(nextIdx);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    swipedRef.current = false;
+    if (e.pointerType !== 'mouse') {
+      setIsPaused(true);
+      pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse') return;
+    const start = pointerStartRef.current;
+    pointerStartRef.current = null;
+    if (start && count > 1) {
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(dy)) {
+        swipedRef.current = true;
+        // RTL-friendly horizontal swipe
+        if (dx > 0) {
+          setImgIdx((prev) => (prev + 1) % count);
+        } else {
+          setImgIdx((prev) => (prev - 1 + count) % count);
+        }
+      }
+    }
+    window.setTimeout(() => setIsPaused(false), 1200);
+  };
+
+  const handlePointerCancel = () => {
+    pointerStartRef.current = null;
+    swipedRef.current = false;
+    setIsPaused(false);
+  };
+
+  const handleCardOpen = () => {
+    if (swipedRef.current) {
+      swipedRef.current = false;
+      return;
+    }
+    onOpenProduct(product);
+  };
+
+  return (
+    <div
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      onFocusCapture={() => setIsPaused(true)}
+      onBlurCapture={() => setIsPaused(false)}
+      onPointerMove={handleMouseMove}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      className="relative aspect-[4/3] w-full overflow-hidden border-b border-[#E7DED8]/70 bg-white touch-pan-y select-none"
+    >
+      <button
+        type="button"
+        onClick={handleCardOpen}
+        aria-label={`عرض تفاصيل ${product.name}`}
+        className="flex h-full w-full items-center justify-center p-3 text-right cursor-pointer sm:p-3.5"
+      >
+        {img ? (
+          <img
+            src={img}
+            alt={product.name}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            draggable={false}
+            className="h-full w-full object-contain transition duration-300 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-4 text-center text-[#B8A59E]">
+            <Package className="h-9 w-9" />
+            <span className="line-clamp-2 text-[11px] font-bold text-[#7A6169]">
+              {product.name}
+            </span>
+          </div>
+        )}
+      </button>
+
+      {/* Wishlist heart icon — top-right */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleWishlist(product.id);
+        }}
+        aria-label={isWishlisted ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+        aria-pressed={isWishlisted}
+        title={isWishlisted ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+        className={`absolute right-2.5 top-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full border shadow-xs transition cursor-pointer ${
+          isWishlisted
+            ? 'border-[#4A1525] bg-[#FAF7F5] text-[#4A1525]'
+            : 'border-[#E7DED8] bg-white/95 text-[#5C474E] hover:border-[#4A1525] hover:text-[#4A1525]'
+        }`}
+      >
+        <Heart
+          className={`h-4 w-4 ${isWishlisted ? 'fill-[#4A1525] text-[#4A1525]' : ''}`}
+        />
+      </button>
+
+      {/* Discount badge — top-left */}
+      {hasDiscount && discountPercent > 0 && (
+        <span
+          dir="ltr"
+          className="pointer-events-none absolute left-2.5 top-2.5 z-10 max-w-[calc(100%-3.75rem)] truncate rounded-full bg-[#DC2626] px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-white tabular-nums shadow-xs"
+        >
+          -{discountPercent}%
+        </span>
+      )}
+
+      {/* Featured badge — clear offset below discount badge */}
+      {product.is_featured && (
+        <span
+          className={`pointer-events-none absolute left-2.5 z-10 rounded-md bg-[#D97706] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs ${
+            hasDiscount && discountPercent > 0 ? 'top-10' : 'top-2.5'
+          }`}
+        >
+          مميز
+        </span>
+      )}
+
+      {/* Zoom/inspect lens icon — bottom-right */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenProduct(product);
+        }}
+        aria-label={`تكبير وفحص ${product.name}`}
+        className="absolute bottom-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#4A1525] shadow-xs transition hover:border-[#D97706] hover:text-[#D97706] cursor-pointer"
+      >
+        <ZoomIn className="h-4 w-4" />
+      </button>
+
+      {/* Image indicator dots — centered along bottom edge (NO arrow buttons) */}
+      <div
+        role={count > 1 ? 'tablist' : undefined}
+        aria-label={count > 1 ? `صور ${product.name}` : undefined}
+        className="absolute bottom-2.5 left-1/2 z-10 flex max-w-[calc(100%-5.5rem)] -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#1F1216]/45 px-2 py-1 backdrop-blur-[2px]"
+      >
+        {Array.from({ length: dotCount }).map((_, idx) => {
+          const isActiveDot = idx === activeDotIdx;
+          return (
+            <button
+              key={`${product.id}-dot-${idx}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (count > 1) {
+                  setImgIdx(idx);
+                }
+              }}
+              aria-label={`عرض الصورة ${idx + 1}`}
+              aria-current={isActiveDot ? 'true' : undefined}
+              className={`h-1.5 rounded-full transition-all ${
+                count > 1 ? 'cursor-pointer' : 'pointer-events-none'
+              } ${isActiveDot ? 'w-3 bg-[#FBBF24]' : 'w-1.5 bg-white/70 hover:bg-white'}`}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
   settings,
   products,
@@ -82,7 +308,6 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
   onOpenAdmin,
 }) => {
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
-  const [cardImageIndexes, setCardImageIndexes] = useState<Record<string, number>>({});
 
   const visibleBranches =
     selectedCategoryId === 'all'
@@ -258,14 +483,6 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
           {products.map((product) => {
             const productImages = getProductImages(product);
             const fallbackImg = getPrimaryProductImage(product);
-            const safeImgIdx =
-              productImages.length > 0
-                ? Math.min(cardImageIndexes[product.id] ?? 0, productImages.length - 1)
-                : 0;
-            const img = productImages[safeImgIdx] || fallbackImg;
-            const dotCount = Math.min(5, Math.max(1, productImages.length));
-            const activeDotIdx =
-              productImages.length > 1 ? Math.min(safeImgIdx, dotCount - 1) : 0;
             const variants = getProductVariants(product);
             const activeVariant =
               variants.find((v) => v.id === selectedVariants[product.id]) || variants[0] || null;
@@ -285,124 +502,22 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
             return (
               <article
                 key={product.id}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-[#E7DED8] bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-[#D97706] hover:shadow-lg"
+                className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#E7DED8] bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-[#D97706] hover:shadow-lg"
               >
                 {/* Product image */}
-                <div className="relative aspect-[4/3] w-full overflow-hidden border-b border-[#E7DED8]/70 bg-white">
-                  <button
-                    type="button"
-                    onClick={() => onOpenProduct(product)}
-                    aria-label={`عرض تفاصيل ${product.name}`}
-                    className="block h-full w-full text-right cursor-pointer"
-                  >
-                    {img ? (
-                      <img
-                        src={img}
-                        alt={product.name}
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        className="h-full w-full object-contain p-3 transition duration-300 group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-4 text-center text-[#B8A59E]">
-                        <Package className="h-9 w-9" />
-                        <span className="line-clamp-2 text-[11px] font-bold text-[#7A6169]">
-                          {product.name}
-                        </span>
-                      </div>
-                    )}
-                  </button>
-
-                  {/* Wishlist heart icon — top-right */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleWishlist(product.id);
-                    }}
-                    aria-label={isWishlisted ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
-                    aria-pressed={isWishlisted}
-                    title={isWishlisted ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
-                    className={`absolute right-2.5 top-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full border shadow-xs transition cursor-pointer ${
-                      isWishlisted
-                        ? 'border-[#4A1525] bg-[#FAF7F5] text-[#4A1525]'
-                        : 'border-[#E7DED8] bg-white/95 text-[#5C474E] hover:border-[#4A1525] hover:text-[#4A1525]'
-                    }`}
-                  >
-                    <Heart
-                      className={`h-4 w-4 ${
-                        isWishlisted ? 'fill-[#4A1525] text-[#4A1525]' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {/* Discount badge — top-left */}
-                  {pricing.hasDiscount && pricing.discountPercent > 0 && (
-                    <span
-                      dir="ltr"
-                      className="pointer-events-none absolute left-2.5 top-2.5 z-10 rounded-full bg-[#DC2626] px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-white tabular-nums shadow-xs"
-                    >
-                      -{pricing.discountPercent}%
-                    </span>
-                  )}
-
-                  {product.is_featured && (
-                    <span
-                      className={`pointer-events-none absolute left-2.5 z-10 rounded-md bg-[#D97706] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs ${
-                        pricing.hasDiscount && pricing.discountPercent > 0 ? 'top-9' : 'top-2.5'
-                      }`}
-                    >
-                      مميز
-                    </span>
-                  )}
-
-                  {/* Zoom/inspect lens icon — bottom-right */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenProduct(product);
-                    }}
-                    aria-label={`تكبير وفحص ${product.name}`}
-                    className="absolute bottom-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#4A1525] shadow-xs transition hover:border-[#D97706] hover:text-[#D97706] cursor-pointer"
-                  >
-                    <ZoomIn className="h-4 w-4" />
-                  </button>
-
-                  {/* Image indicator dots — centered along bottom edge */}
-                  <div
-                    role={productImages.length > 1 ? 'tablist' : undefined}
-                    aria-label={productImages.length > 1 ? `صور ${product.name}` : undefined}
-                    className="absolute bottom-2.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#1F1216]/45 px-2 py-1 backdrop-blur-[2px]"
-                  >
-                    {Array.from({ length: dotCount }).map((_, idx) => {
-                      const isActiveDot = idx === activeDotIdx;
-                      return (
-                        <button
-                          key={`${product.id}-dot-${idx}`}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (productImages.length > 1) {
-                              setCardImageIndexes((prev) => ({
-                                ...prev,
-                                [product.id]: idx,
-                              }));
-                            }
-                          }}
-                          aria-label={`عرض الصورة ${idx + 1}`}
-                          aria-current={isActiveDot ? 'true' : undefined}
-                          className={`h-1.5 rounded-full transition-all ${
-                            productImages.length > 1 ? 'cursor-pointer' : 'pointer-events-none'
-                          } ${isActiveDot ? 'w-3 bg-[#FBBF24]' : 'w-1.5 bg-white/70 hover:bg-white'}`}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
+                <ProductCardImageFrame
+                  product={product}
+                  productImages={productImages}
+                  fallbackImg={fallbackImg}
+                  isWishlisted={isWishlisted}
+                  hasDiscount={pricing.hasDiscount}
+                  discountPercent={pricing.discountPercent}
+                  onOpenProduct={onOpenProduct}
+                  onToggleWishlist={onToggleWishlist}
+                />
 
                 {/* Info */}
-                <div className="flex flex-1 flex-col p-4">
+                <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-4">
                   {/* Savings pill matching 9999.png (non-green coral/amber tone) */}
                   {pricing.hasDiscount && pricing.discountAmount > 0 && (
                     <div className="mb-2 flex items-center justify-start">
@@ -499,25 +614,25 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       </div>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-2 gap-2">
+                    <div className="mt-3 grid grid-cols-2 gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         disabled={outOfStock}
                         onClick={() => onBuyNow(product, activeVariant)}
-                        className="flex items-center justify-center gap-1 rounded-xl bg-gradient-to-l from-[#D97706] to-[#FBBF24] px-2 py-2.5 text-xs font-extrabold text-[#1F1216] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        className="flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl bg-gradient-to-l from-[#D97706] to-[#FBBF24] px-1.5 py-2 text-center text-[11px] font-extrabold leading-tight text-[#1F1216] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:px-2 sm:text-xs"
                       >
                         <Zap className="h-3.5 w-3.5 shrink-0" />
-                        <span>اشترِ الآن</span>
+                        <span className="leading-tight">اشترِ الآن</span>
                       </button>
 
                       <button
                         type="button"
                         disabled={outOfStock}
                         onClick={() => onAddToCart(product, activeVariant)}
-                        className="flex items-center justify-center gap-1 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-2 py-2.5 text-xs font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        className="flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-1.5 py-2 text-center text-[11px] font-bold leading-tight text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:px-2 sm:text-xs"
                       >
                         <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-                        <span>إضافة إلى السلة</span>
+                        <span className="leading-tight">إضافة إلى السلة</span>
                       </button>
                     </div>
 

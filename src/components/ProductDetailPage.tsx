@@ -927,10 +927,10 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
       </div>
 
       {/* Sticky Bottom Purchase Bar (per 66778.png) */}
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#E7DED8] bg-white/95 px-4 py-2.5 shadow-[0_-4px_16px_rgba(74,21,37,0.08)] backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E7DED8] bg-[#FAF7F5]">
+      <div className="fixed inset-x-0 bottom-0 z-40 max-w-full overflow-x-clip border-t border-[#E7DED8] bg-white/95 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(74,21,37,0.08)] backdrop-blur-sm sm:px-4">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E7DED8] bg-[#FAF7F5] sm:h-11 sm:w-11">
               {activeImg ? (
                 <img
                   src={activeImg}
@@ -942,11 +942,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <Package className="h-5 w-5 text-[#7A6169]" />
               )}
             </div>
-            <div className="min-w-0">
-              <p className="truncate text-xs font-extrabold text-[#1F1216] max-w-[180px] sm:max-w-xs">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-extrabold text-[#1F1216] sm:max-w-xs">
                 {product.name}
               </p>
-              <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="font-mono text-sm font-extrabold text-[#4A1525] tabular-nums">
                   {formatCurrency(pricing.finalPrice)}
                 </span>
@@ -959,7 +959,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:shrink-0">
             <div className="hidden items-center overflow-hidden rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] sm:inline-flex">
               <button
                 type="button"
@@ -988,7 +988,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               type="button"
               disabled={outOfStock}
               onClick={handleBuyNowClick}
-              className="rounded-xl bg-[#FBBF24] px-4 py-2.5 text-xs font-extrabold text-[#1F1216] transition hover:bg-[#F59E0B] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] min-w-0 rounded-xl bg-[#FBBF24] px-3 py-2 text-center text-xs font-extrabold leading-tight text-[#1F1216] transition hover:bg-[#F59E0B] disabled:opacity-50 cursor-pointer sm:px-4 sm:whitespace-nowrap"
             >
               اشترِ الآن
             </button>
@@ -996,7 +996,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               type="button"
               disabled={outOfStock}
               onClick={() => onAddToCart(product, activeVariant, quantity)}
-              className="rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-4 py-2.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] min-w-0 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-3 py-2 text-center text-xs font-bold leading-tight text-white transition hover:brightness-110 disabled:opacity-50 cursor-pointer sm:px-4 sm:whitespace-nowrap"
             >
               إضافة للسلة
             </button>

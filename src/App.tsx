@@ -269,34 +269,44 @@ export default function App() {
   );
 
   const loadCatalog = useCallback(
-    async (force = false) => {
+    async (force = false): Promise<string | null> => {
       let hasCached = false;
       try {
-        const cached = await readCatalogCache();
-        if (cached) {
-          hasCached = true;
-          applySnapshot(cached);
-          setLoading(false);
-          setCatalogError(null);
-        }
+        if (!force) {
+          const cached = await readCatalogCache();
+          if (cached) {
+            hasCached = true;
+            applySnapshot(cached);
+            setLoading(false);
+            setCatalogError(null);
+          }
 
-        const remotePulse = await fetchStorePulse();
-        const shouldFetchFresh =
-          force || !cached || !remotePulse || remotePulse.seq !== cached.pulse;
+          const remotePulse = await fetchStorePulse();
+          const shouldFetchFresh =
+            !cached || !remotePulse || remotePulse.seq !== cached.pulse;
 
-        if (shouldFetchFresh) {
+          if (shouldFetchFresh) {
+            const fresh = await fetchPublicCatalog(remotePulse?.seq);
+            applySnapshot(fresh);
+            setCatalogError(null);
+            await writeCatalogCache(fresh);
+          }
+        } else {
+          const remotePulse = await fetchStorePulse();
           const fresh = await fetchPublicCatalog(remotePulse?.seq);
           applySnapshot(fresh);
           setCatalogError(null);
           await writeCatalogCache(fresh);
         }
+        return null;
       } catch (err) {
         const msg = (err as Error).message || 'تعذر تحميل بيانات المتجر';
         console.error('[catalog] loadCatalog error:', msg);
-        if (!hasCached) {
+        if (!hasCached && !force) {
           setCatalogError(msg);
         }
         if (force) showToast(msg);
+        return msg;
       } finally {
         setLoading(false);
       }
@@ -685,7 +695,12 @@ export default function App() {
       showToast(`تعذر حفظ صورة القسم: ${msg}`);
       return;
     }
-    await loadCatalog(true);
+    broadcastCatalogInvalidation({ notifySameTab: false });
+    const refreshErr = await loadCatalog(true);
+    if (refreshErr) {
+      showToast(`تم الحفظ لكن تعذر تحديث العرض: ${refreshErr}`);
+      return;
+    }
     showToast('تم حفظ صورة القسم في قاعدة البيانات بنجاح.');
   };
 

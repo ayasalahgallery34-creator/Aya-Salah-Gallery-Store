@@ -58,6 +58,7 @@ import {
   mergeNestedMetaKeys,
   supabase,
 } from '../../lib/supabase';
+import { broadcastCatalogInvalidation } from '../../lib/realtimeSync';
 import {
   extractCategoryImageOverrides,
   extractHeaderBanners,
@@ -112,7 +113,7 @@ interface AdminDashboardProps {
   governorates: Governorate[];
   onClose: () => void;
   onLogout: () => void;
-  onRefreshCatalog: () => Promise<void>;
+  onRefreshCatalog: () => Promise<string | null | void>;
 }
 
 type AdminTab =
@@ -326,6 +327,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [adminLoadErrors, setAdminLoadErrors] = useState<string[]>([]);
+  const [headerRefreshing, setHeaderRefreshing] = useState(false);
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
   const [orderPrintPreset, setOrderPrintPreset] = useState<PrintPaperPreset>('80mm');
   const [orderPrintCustomW, setOrderPrintCustomW] = useState(80);
@@ -720,9 +722,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return { list, costs };
   };
 
+  const SCOPE_ERROR_MARKERS: Record<Exclude<RefreshScope, 'all'>, string> = {
+    orders: 'تعذر تحميل الأوردرات',
+    expenses: 'تعذر تحميل المصاريف',
+    logs: 'تعذر تحميل سجل النشاط',
+    staff: 'تعذر تحميل قائمة الموظفين',
+    shipping: 'تعذر تحميل المحافظات',
+    products: 'تعذر تحميل المنتجات',
+    offers: 'تعذر تحميل العروض',
+  };
+
+  const syncCatalogAfterMutation = useCallback(async (): Promise<string | null | void> => {
+    broadcastCatalogInvalidation({ notifySameTab: false });
+    return await onRefreshCatalog();
+  }, [onRefreshCatalog]);
+
   const refreshAdminProducts = useCallback(async (): Promise<{
     products: Product[];
     costs: Record<string, number>;
+    errors: string[];
   }> => {
     const prodRes = await supabase.rpc('admin_get_products', { p_token: session.token });
 
@@ -747,15 +765,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setProductCostsMap(nextCosts);
     }
 
-    if (errs.length > 0) {
-      setAdminLoadErrors((prev) => Array.from(new Set([...prev, ...errs])));
-    }
+    setAdminLoadErrors((prev) => {
+      const filtered = prev.filter((msg) => !msg.includes('تعذر تحميل المنتجات'));
+      return errs.length > 0 ? Array.from(new Set([...filtered, ...errs])) : filtered;
+    });
 
-    return { products: nextProducts, costs: nextCosts };
+    return { products: nextProducts, costs: nextCosts, errors: errs };
   }, [adminProducts, adminProductsLoaded, products, session.token]);
 
   const loadAdminTables = useCallback(
-    async (scope: RefreshScope = 'all') => {
+    async (scope: RefreshScope = 'all'): Promise<string[]> => {
       const want = (s: RefreshScope) => scope === 'all' || scope === s;
       const shouldOrders = want('orders') && (can('orders') || can('reports'));
       const shouldExpenses = want('expenses') && (can('expenses') || can('reports'));
@@ -925,9 +944,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       if (scope === 'all') {
         setAdminLoadErrors(errs);
-      } else if (errs.length > 0) {
-        setAdminLoadErrors((prev) => Array.from(new Set([...prev, ...errs])));
+      } else {
+        const marker = SCOPE_ERROR_MARKERS[scope];
+        setAdminLoadErrors((prev) => {
+          const filtered = prev.filter((msg) => !msg.includes(marker));
+          return errs.length > 0 ? Array.from(new Set([...filtered, ...errs])) : filtered;
+        });
       }
+      return errs;
     },
     [can, session.token]
   );
@@ -1086,7 +1110,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setSettingsForm(nextForm);
       setSavedBaselineJson(JSON.stringify(nextForm));
 
-      await onRefreshCatalog();
+      await syncCatalogAfterMutation();
       setSaveStatus({ type: 'success', message: 'تم الحفظ ومزامنة طرق الدفع بنجاح' });
       notify('تم الحفظ');
     } catch (err) {
@@ -1155,7 +1179,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         free_shipping_enabled: persistedEnabled,
         free_shipping_threshold: persistedThreshold,
       }));
-      await onRefreshCatalog();
+      await syncCatalogAfterMutation();
       notify(
         stopShipping
           ? 'تم إيقاف حساب الشحن على المتجر بالكامل وحفظه في قاعدة البيانات (الشحن = 0 في السلة والفاتورة).'
@@ -1214,7 +1238,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         free_shipping_enabled: persistedEnabled,
         free_shipping_threshold: persistedThreshold,
       }));
-      await onRefreshCatalog();
+      await syncCatalogAfterMutation();
       notify('تم حفظ إعدادات الشحن المجاني بنجاح.');
     } catch (err) {
       notify((err as Error).message || 'تعذر الحفظ');
@@ -1274,7 +1298,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     setCategoryImages(nextMap);
-    await onRefreshCatalog();
+    await syncCatalogAfterMutation();
     notify('تم تحديث صورة القسم بنجاح.');
   };
 
@@ -1558,7 +1582,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const wasEdit = Boolean(prodDraft.id);
       setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
       setWarrantyCustomMode(false);
-      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+      await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
       notify(wasEdit ? 'تم حفظ تعديلات المنتج ومزامنته مباشرة مع المتجر وExcel.' : 'تم إضافة المنتج ومزامنته مباشرة مع المتجر وExcel.');
     } catch (err) {
       notify((err as Error).message || 'تعذر حفظ المنتج');
@@ -1587,7 +1611,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
         setWarrantyCustomMode(false);
       }
-      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+      await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
       notify(`تم حذف المنتج "${p.name}".`);
     } catch (err) {
       notify((err as Error).message || 'تعذر حذف المنتج');
@@ -1790,7 +1814,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? reportedCount
         : preparedRows.length;
 
-      await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
+      await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
       notify(
         `تم استيراد ومزامنة ${syncedCount} منتج من Excel عبر الخادم بنجاح.`
       );
@@ -1950,7 +1974,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const savedId = editingCatId || extractRpcId(catData);
       if (!savedId) {
         notify('تم حفظ القسم لكن لم يُعد معرف القسم من admin_upsert_category.');
-        await onRefreshCatalog();
+        await syncCatalogAfterMutation();
         return;
       }
 
@@ -1994,14 +2018,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             'تم حفظ القسم لكن تعذر حفظ الصور/بيانات الهيرو (admin_update_settings)'
           )
         );
-        await onRefreshCatalog();
+        await syncCatalogAfterMutation();
         return;
       }
 
       setCategoryImages(nextImagesMap);
       const wasEdit = Boolean(editingCatId);
       resetCategoryForm();
-      await onRefreshCatalog();
+      await syncCatalogAfterMutation();
       notify(wasEdit ? 'تم حفظ تعديلات القسم بنجاح.' : 'تم إضافة القسم بنجاح.');
     } finally {
       setCatSaving(false);
@@ -2030,7 +2054,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
     }
     setBranchName('');
-    await onRefreshCatalog();
+    await syncCatalogAfterMutation();
     notify('تم إضافة الفرع.');
   };
 
@@ -2203,7 +2227,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setOfferScopeSearch('');
       setOfferImgError(null);
       setOfferDraft(makeEmptyOfferDraft());
-      await Promise.all([loadAdminTables('offers'), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('offers'), syncCatalogAfterMutation()]);
       notify(wasEdit ? 'تم حفظ تعديلات العرض ونشرها.' : 'تم حفظ ونشر العرض بنجاح.');
     } catch (err) {
       notify((err as Error).message || 'تعذر حفظ العرض');
@@ -2234,7 +2258,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (error || togLogicErr) {
         throw error || new Error(togLogicErr || 'تعذر تحديث حالة العرض');
       }
-      await Promise.all([loadAdminTables('offers'), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('offers'), syncCatalogAfterMutation()]);
       notify(!o.is_active ? 'تم تشغيل العرض.' : 'تم إيقاف العرض مؤقتاً.');
     } catch (err) {
       notify(formatDbError(err, 'تعذر تحديث حالة العرض (admin_upsert_offer)'));
@@ -2286,7 +2310,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setEditingOfferId(null);
         setOfferDraft(makeEmptyOfferDraft());
       }
-      await Promise.all([loadAdminTables('offers'), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('offers'), syncCatalogAfterMutation()]);
       notify('تم حذف العرض.');
     } catch (err) {
       notify((err as Error).message || 'تعذر حذف العرض');
@@ -2341,7 +2365,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
         return;
       }
-      await onRefreshCatalog();
+      await syncCatalogAfterMutation();
       notify('تم حفظ إعدادات بانر العد التنازلي بنجاح.');
     } finally {
       setPromoBannerSaving(false);
@@ -2402,7 +2426,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setNewGovName('');
       setNewGovFee('70');
       setNewGovActive(true);
-      await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('shipping'), syncCatalogAfterMutation()]);
       notify('تم إضافة المحافظة بنجاح.');
     } catch (err) {
       notify(formatDbError(err, 'تعذر إضافة المحافظة (admin_upsert_governorate)'));
@@ -2441,7 +2465,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         throw error || new Error(govLogicErr || 'تعذر تعديل المحافظة');
       }
       setEditingGovId(null);
-      await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('shipping'), syncCatalogAfterMutation()]);
       notify('تم حفظ تعديلات المحافظة.');
     } catch (err) {
       notify(formatDbError(err, 'تعذر تعديل المحافظة (admin_upsert_governorate)'));
@@ -2462,7 +2486,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         throw error || new Error(delLogicErr || 'تعذر حذف المحافظة');
       }
       if (editingGovId === gov.id) setEditingGovId(null);
-      await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
+      await Promise.all([loadAdminTables('shipping'), syncCatalogAfterMutation()]);
       notify(`تم حذف ${gov.name}.`);
     } catch (err) {
       notify(formatDbError(err, 'تعذر حذف المحافظة (admin_delete_governorate)'));
@@ -2543,15 +2567,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
           <button
             type="button"
-            onClick={() => {
-              void onRefreshCatalog();
-              void loadAdminTables();
+            disabled={headerRefreshing}
+            onClick={async () => {
+              setHeaderRefreshing(true);
+              try {
+                const [tableErrs, catalogErr] = await Promise.all([
+                  loadAdminTables('all'),
+                  onRefreshCatalog(),
+                ]);
+                const allErrs = [
+                  ...tableErrs,
+                  ...(typeof catalogErr === 'string' && catalogErr ? [catalogErr] : []),
+                ];
+                if (allErrs.length > 0) {
+                  notify(allErrs[0]);
+                } else {
+                  notify('تم تحديث بيانات اللوحة والمتجر بنجاح.');
+                }
+              } catch (err) {
+                notify((err as Error).message || 'تعذر تحديث البيانات.');
+              } finally {
+                setHeaderRefreshing(false);
+              }
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs font-bold text-[#350D19] cursor-pointer hover:border-[#D97706]"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs font-bold text-[#350D19] cursor-pointer hover:border-[#D97706] disabled:cursor-not-allowed disabled:opacity-60"
             title="تحديث البيانات"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">تحديث</span>
+            <RefreshCw className={`h-3.5 w-3.5 ${headerRefreshing ? 'animate-spin' : ''}`} />
+            <span className="hidden md:inline">{headerRefreshing ? 'جاري التحديث...' : 'تحديث'}</span>
           </button>
           <button
             type="button"
@@ -2824,8 +2867,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
 
                         {/* Items Table */}
-                        <div className="overflow-x-auto px-4 py-3">
-                          <table className="w-full min-w-[560px] text-right text-xs">
+                        <div className="max-w-full min-w-0 overflow-x-auto px-3 py-3 sm:px-4">
+                          <table className="w-full min-w-[440px] text-right text-xs">
                             <thead>
                               <tr className="border-b border-[#E7DED8] text-[#6E565E]">
                                 <th className="py-2 font-bold">الكود</th>
@@ -2896,21 +2939,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </strong>
                                 </span>
                               )}
-                              {!shippingStopped && (
-                                <span className="text-[#5C474E]">
-                                  الشحن:{' '}
-                                  <strong className="font-mono text-[#3B242B] tabular-nums">
-                                    {ord.shipping_fee > 0 ? formatCurrency(ord.shipping_fee) : 'مجاني'}
-                                  </strong>
-                                </span>
-                              )}
+                              <span className="text-[#5C474E]">
+                                الشحن:{' '}
+                                <strong className="font-mono text-[#3B242B] tabular-nums">
+                                  {Number(ord.shipping_fee || 0) > 0
+                                    ? formatCurrency(Number(ord.shipping_fee || 0))
+                                    : 'مجاني'}
+                                </strong>
+                              </span>
                               <span className="text-sm font-extrabold text-[#6B1D34]">
                                 الإجمالي:{' '}
                                 <span className="font-mono tabular-nums">
                                   {formatCurrency(
-                                    shippingStopped
-                                      ? Math.max(0, Number(ord.subtotal || 0))
-                                      : ord.total_amount
+                                    ord.total_amount ??
+                                      Math.max(0, Number(ord.subtotal || 0)) +
+                                        Math.max(0, Number(ord.shipping_fee || 0))
                                   )}
                                 </span>
                               </span>
@@ -3265,7 +3308,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     return;
                                   }
                                   if (editingCatId === c.id) resetCategoryForm();
-                                  await onRefreshCatalog();
+                                  await syncCatalogAfterMutation();
                                   notify(`تم حذف القسم "${c.name}".`);
                                 }}
                                 aria-label="حذف القسم"
@@ -3346,7 +3389,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 );
                                 return;
                               }
-                              await onRefreshCatalog();
+                              await syncCatalogAfterMutation();
                             }}
                             aria-label="حذف الفرع"
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#E11D48] hover:bg-[#FFF1F2] cursor-pointer"
@@ -3422,12 +3465,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || excelBusy !== null}
                       onClick={async () => {
                         setExcelBusy('refresh');
-                        await Promise.all([refreshAdminProducts(), onRefreshCatalog()]);
-                        setExcelBusy(null);
-                        notify('تم تحديث قائمة المنتجات الحية من قاعدة البيانات.');
+                        try {
+                          const [prodResult, catalogErr] = await Promise.all([
+                            refreshAdminProducts(),
+                            onRefreshCatalog(),
+                          ]);
+                          const syncErrors = [
+                            ...prodResult.errors,
+                            ...(typeof catalogErr === 'string' && catalogErr ? [catalogErr] : []),
+                          ];
+                          if (syncErrors.length > 0) {
+                            notify(syncErrors[0]);
+                          } else {
+                            notify('تم تحديث قائمة المنتجات الحية من قاعدة البيانات.');
+                          }
+                        } catch (err) {
+                          notify((err as Error).message || 'تعذر تحديث قائمة المنتجات.');
+                        } finally {
+                          setExcelBusy(null);
+                        }
                       }}
                       className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2.5 text-xs font-bold text-[#3B242B] transition hover:bg-[#F0E9E4] disabled:opacity-60 sm:w-auto cursor-pointer"
                       title="تحديث من قاعدة البيانات"
@@ -5874,12 +5933,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const rawSubtotal = Math.max(0, Number(printOrder.subtotal || 0));
         const discountTotal = Math.max(0, Number(printOrder.discount_total || 0));
         const originalSubtotal = rawSubtotal + discountTotal;
-        const effectiveShipping = shippingStopped
-          ? 0
-          : Math.max(0, Number(printOrder.shipping_fee || 0));
-        const effectiveTotal = shippingStopped
-          ? rawSubtotal
-          : Math.max(0, Number(printOrder.total_amount ?? rawSubtotal + effectiveShipping));
+        const effectiveShipping = Math.max(0, Number(printOrder.shipping_fee || 0));
+        const effectiveTotal = Math.max(
+          0,
+          Number(printOrder.total_amount ?? rawSubtotal + effectiveShipping)
+        );
         const invoicePaymentLabel = getPaymentMethodLabel(
           printOrder.payment_method,
           printOrder.payment_channel,
@@ -6114,14 +6172,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <dt>المجموع الفرعي</dt>
                       <dd className="font-mono tabular-nums">{formatCurrency(rawSubtotal)}</dd>
                     </div>
-                    {!shippingStopped && (
-                      <div className="flex justify-between">
-                        <dt>الشحن</dt>
-                        <dd className="font-mono tabular-nums">
-                          {effectiveShipping > 0 ? formatCurrency(effectiveShipping) : 'مجاني'}
-                        </dd>
-                      </div>
-                    )}
+                    <div className="flex justify-between">
+                      <dt>الشحن</dt>
+                      <dd className="font-mono tabular-nums">
+                        {effectiveShipping > 0 ? formatCurrency(effectiveShipping) : 'مجاني'}
+                      </dd>
+                    </div>
                     <div className="flex justify-between border-t border-[#D6C7BE] pt-1.5 text-xs font-extrabold text-[#4A1525]">
                       <dt>الإجمالي المستحق</dt>
                       <dd className="font-mono tabular-nums">{formatCurrency(effectiveTotal)}</dd>

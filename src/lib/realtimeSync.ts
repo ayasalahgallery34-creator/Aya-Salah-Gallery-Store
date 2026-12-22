@@ -5,7 +5,8 @@ import { supabase } from './supabase';
 const CHANNEL_NAME = `${CACHE_NAMESPACE}-catalog-sync`;
 const WINDOW_EVENT = 'aya-salah-gallery:catalog-invalidate';
 
-export function broadcastCatalogInvalidation(): void {
+export function broadcastCatalogInvalidation(options?: { notifySameTab?: boolean }): void {
+  const notifySameTab = options?.notifySameTab ?? true;
   void clearCatalogCache();
   try {
     if (typeof BroadcastChannel !== 'undefined') {
@@ -16,10 +17,12 @@ export function broadcastCatalogInvalidation(): void {
   } catch {
     // ignore unsupported BroadcastChannel
   }
-  try {
-    window.dispatchEvent(new CustomEvent(WINDOW_EVENT));
-  } catch {
-    // ignore
+  if (notifySameTab) {
+    try {
+      window.dispatchEvent(new CustomEvent(WINDOW_EVENT));
+    } catch {
+      // ignore
+    }
   }
 }
 

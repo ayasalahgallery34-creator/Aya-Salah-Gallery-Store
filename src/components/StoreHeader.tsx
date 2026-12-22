@@ -86,14 +86,14 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
         </div>
 
         {/* Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <PWAInstallButton />
 
           {compareCount > 0 && (
             <button
               type="button"
               onClick={onOpenCompare}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
+              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-xl border border-white/25 bg-white/10 px-2 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:px-3 sm:gap-1.5"
               title="مقارنة المنتجات"
             >
               <Scale className="h-4 w-4 text-[#FBBF24]" />
@@ -104,7 +104,8 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenAdmin}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-2.5 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:px-3"
+            aria-label={isAdminLoggedIn ? 'لوحة الإدارة' : 'الإدارة'}
             title={isAdminLoggedIn ? 'لوحة الإدارة' : 'الإدارة'}
           >
             <Lock className="h-4 w-4 text-[#FDE68A]" />
@@ -114,7 +115,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenWishlist}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
+            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-xl border border-white/25 bg-white/10 px-2 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:gap-1.5 sm:px-3"
             aria-label="المفضلة"
             title="المفضلة"
           >
@@ -131,7 +132,7 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenCart}
-            className="inline-flex items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-[#4A1525] shadow-sm transition hover:bg-[#FAF7F5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 py-2 text-xs font-extrabold text-[#4A1525] shadow-sm transition hover:bg-[#FAF7F5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24] sm:gap-2 sm:px-3.5"
             aria-label="سلة التسوق"
           >
             <ShoppingBag className="h-4 w-4 text-[#D97706]" />
