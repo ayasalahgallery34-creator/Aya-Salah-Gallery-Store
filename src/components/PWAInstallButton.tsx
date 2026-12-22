@@ -17,7 +17,7 @@ export const PWAInstallButton: React.FC = () => {
         title="تثبيت تطبيق المتجر"
       >
         <Download className="h-3.5 w-3.5" />
-        <span>تثبيت التطبيق</span>
+        <span>تثبيت المتجر</span>
       </button>
     );
   }
@@ -31,7 +31,7 @@ export const PWAInstallButton: React.FC = () => {
           className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">تثبيت التطبيق</span>
+          <span className="hidden sm:inline">تثبيت المتجر</span>
         </button>
 
         {showIOSGuide && (

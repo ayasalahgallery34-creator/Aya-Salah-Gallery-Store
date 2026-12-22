@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Heart, Package, ShoppingBag, X } from 'lucide-react';
 import type {
   AuthSession,
   Branch,
@@ -22,6 +22,8 @@ import { readCatalogCache, writeCatalogCache } from './lib/catalogCache';
 import { fetchPublicCatalog, fetchStorePulse, supabase } from './lib/supabase';
 import { broadcastCatalogInvalidation, subscribeCatalogSync } from './lib/realtimeSync';
 import { filterAndSortProducts, type ProductSortKey } from './lib/storeFilters';
+import { computeEffectivePrice, formatCurrency } from './lib/pricing';
+import { getPrimaryProductImage } from './lib/productMedia';
 import { TopCategoryBar } from './components/TopCategoryBar';
 import { StoreHeader } from './components/StoreHeader';
 import { HeaderBannerCarousel } from './components/HeaderBannerCarousel';
@@ -174,6 +176,7 @@ export default function App() {
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [wishlistOpen, setWishlistOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -533,6 +536,11 @@ export default function App() {
     [products, compareIds]
   );
 
+  const wishlistedProducts = useMemo(
+    () => products.filter((p) => wishlistIds.includes(p.id)),
+    [products, wishlistIds]
+  );
+
   const cartCount = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
     [cartItems]
@@ -688,8 +696,10 @@ export default function App() {
         onSearchChange={setSearchQuery}
         cartCount={cartCount}
         compareCount={compareIds.length}
+        wishlistCount={wishlistIds.length}
         onOpenCart={() => setCartOpen(true)}
         onOpenCompare={() => setCompareOpen(true)}
+        onOpenWishlist={() => setWishlistOpen(true)}
         onOpenAdmin={handleOpenAdmin}
         isAdminLoggedIn={Boolean(adminSession)}
       />
@@ -761,6 +771,7 @@ export default function App() {
             sortBy={sortBy}
             discountedOnly={discountedOnly}
             compareIds={compareIds}
+            wishlistIds={wishlistIds}
             loading={loading}
             onBranchChange={setSelectedBranchId}
             onSortChange={setSortBy}
@@ -775,6 +786,7 @@ export default function App() {
             onOpenProduct={handleOpenProductPage}
             onAddToCart={(p, v) => handleAddToCart(p, v, 1)}
             onToggleCompare={handleToggleCompare}
+            onToggleWishlist={handleToggleWishlist}
             onOpenAdmin={handleOpenAdmin}
           />
         </main>
@@ -825,6 +837,121 @@ export default function App() {
         onRemove={(id) => setCompareIds((prev) => prev.filter((x) => x !== id))}
         onAddToCart={(p) => handleAddToCart(p, null)}
       />
+
+      {wishlistOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="المفضلة"
+        >
+          <div className="fixed inset-y-0 left-0 flex h-full w-full max-w-md flex-col border-r border-[#D6C7BE] bg-[#FAF7F5] text-[#1F1216] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#D97706]/35 bg-gradient-to-l from-[#350D19] via-[#4A1525] to-[#6B1D34] px-5 py-4 text-white">
+              <div className="flex items-center gap-2">
+                <Heart className="h-5 w-5 text-white" />
+                <div>
+                  <h2 className="font-display text-base font-extrabold text-white">المفضلة</h2>
+                  <p className="text-[11px] text-white/80 tabular-nums">
+                    {wishlistedProducts.length} منتج محفوظ
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWishlistOpen(false)}
+                aria-label="إغلاق المفضلة"
+                className="rounded-lg p-1.5 text-white/90 hover:bg-white/15 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {wishlistedProducts.length === 0 ? (
+                <div className="py-16 text-center">
+                  <Heart className="mx-auto h-11 w-11 text-[#B8A59E]" />
+                  <p className="mt-3 font-display text-base font-bold text-[#1F1216]">
+                    قائمة المفضلة فارغة
+                  </p>
+                  <p className="mt-1 text-xs text-[#5C474E]">
+                    اضغطي على أيقونة القلب في أي منتج لحفظه هنا.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {wishlistedProducts.map((p) => {
+                    const img = getPrimaryProductImage(p);
+                    const pricing = computeEffectivePrice(p, offers, null, categories, branches);
+                    const outOfStock = Number(p.stock_quantity || 0) <= 0;
+                    return (
+                      <div
+                        key={p.id}
+                        className="flex gap-3 rounded-xl border border-[#E7DED8] bg-white p-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWishlistOpen(false);
+                            handleOpenProductPage(p);
+                          }}
+                          className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[#E7DED8] bg-[#FAF7F5] cursor-pointer"
+                        >
+                          {img ? (
+                            <img
+                              src={img}
+                              alt={p.name}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-contain"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-[#D6C7BE]">
+                              <Package className="h-5 w-5" />
+                            </div>
+                          )}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWishlistOpen(false);
+                              handleOpenProductPage(p);
+                            }}
+                            className="block w-full truncate text-right font-display text-xs font-bold text-[#1F1216] hover:text-[#4A1525] cursor-pointer"
+                          >
+                            {p.name}
+                          </button>
+                          <p className="mt-1 font-mono text-xs font-bold text-[#4A1525] tabular-nums">
+                            {formatCurrency(pricing.finalPrice)}
+                          </p>
+                          <div className="mt-2 flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={outOfStock}
+                              onClick={() => handleAddToCart(p, null, 1)}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-gradient-to-l from-[#350D19] to-[#4A1525] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                            >
+                              <ShoppingBag className="h-3 w-3" />
+                              <span>أضف للسلة</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleWishlist(p.id)}
+                              aria-label="إزالة من المفضلة"
+                              className="inline-flex items-center justify-center rounded-lg border border-[#D6C7BE] p-1.5 text-[#5C474E] hover:border-[#4A1525] hover:text-[#4A1525] cursor-pointer"
+                            >
+                              <Heart className="h-3.5 w-3.5 fill-[#4A1525] text-[#4A1525]" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <CartDrawer
         open={cartOpen}

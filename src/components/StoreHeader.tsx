@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, Search, ShoppingBag, Scale, X } from 'lucide-react';
+import { Heart, Lock, Search, ShoppingBag, Scale, X } from 'lucide-react';
 import type { StoreSettings } from '../types';
 import { BRAND_LOGO_URL, BRAND_NAME } from '../lib/brand';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -10,8 +10,10 @@ interface StoreHeaderProps {
   onSearchChange: (q: string) => void;
   cartCount: number;
   compareCount: number;
+  wishlistCount: number;
   onOpenCart: () => void;
   onOpenCompare: () => void;
+  onOpenWishlist: () => void;
   onOpenAdmin: () => void;
   isAdminLoggedIn: boolean;
 }
@@ -22,8 +24,10 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
   onSearchChange,
   cartCount,
   compareCount,
+  wishlistCount,
   onOpenCart,
   onOpenCompare,
+  onOpenWishlist,
   onOpenAdmin,
   isAdminLoggedIn,
 }) => {
@@ -103,10 +107,27 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
             type="button"
             onClick={onOpenAdmin}
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
-            title={isAdminLoggedIn ? 'لوحة الإدارة' : 'دخول الإدارة'}
+            title={isAdminLoggedIn ? 'لوحة الإدارة' : 'الإدارة'}
           >
             <Lock className="h-4 w-4 text-[#FDE68A]" />
-            <span className="hidden sm:inline">{isAdminLoggedIn ? 'الإدارة' : 'دخول'}</span>
+            <span className="hidden sm:inline">الإدارة</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenWishlist}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
+            aria-label="المفضلة"
+            title="المفضلة"
+          >
+            <Heart
+              className={`h-4 w-4 ${
+                wishlistCount > 0 ? 'fill-white/85 text-white' : 'text-white/90'
+              }`}
+            />
+            <span className="rounded-md bg-white/20 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+              {wishlistCount}
+            </span>
           </button>
 
           <button
