@@ -15,6 +15,9 @@ import {
   Truck,
   Award,
   Sparkles,
+  ChevronLeft,
+  ChevronRight,
+  Hand,
 } from 'lucide-react';
 import type {
   Branch,
@@ -71,22 +74,110 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const variants = useMemo(() => getProductVariants(product), [product]);
   const [selectedVariantId, setSelectedVariantId] = useState<string>(variants[0]?.id || '');
   const [activeImgIdx, setActiveImgIdx] = useState(0);
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [zoomOrigin, setZoomOrigin] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<ProductTabKey>('description');
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [shareFeedback, setShareFeedback] = useState<string>('');
   const tabsRef = useRef<HTMLDivElement | null>(null);
+  const thumbRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    swiped: boolean;
+  }>({ active: false, startX: 0, startY: 0, swiped: false });
 
   useEffect(() => {
     setSelectedVariantId(variants[0]?.id || '');
     setActiveImgIdx(0);
+    setIsZoomed(false);
+    setZoomOrigin({ x: 50, y: 50 });
     setQuantity(1);
     setActiveTab('description');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product.id, variants]);
 
   const images = useMemo(() => getProductImages(product), [product]);
-  const activeImg = images[activeImgIdx] || images[0] || null;
+  const safeActiveIdx = images.length > 0 ? Math.min(activeImgIdx, images.length - 1) : 0;
+  const activeImg = images[safeActiveIdx] || images[0] || null;
+
+  useEffect(() => {
+    const thumbEl = thumbRefs.current[safeActiveIdx];
+    if (thumbEl) {
+      thumbEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+  }, [safeActiveIdx]);
+
+  const goNextImage = () => {
+    if (images.length <= 1) return;
+    setIsZoomed(false);
+    setActiveImgIdx((prev) => (prev + 1) % images.length);
+  };
+
+  const goPrevImage = () => {
+    if (images.length <= 1) return;
+    setIsZoomed(false);
+    setActiveImgIdx((prev) => (prev - 1 + images.length) % images.length);
+  };
+
+  const updateZoomOrigin = (clientX: number, clientY: number, rect: DOMRect) => {
+    if (!rect.width || !rect.height) return;
+    const x = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
+    setZoomOrigin({ x, y });
+  };
+
+  const handleGalleryPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      swiped: false,
+    };
+  };
+
+  const handleGalleryPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isZoomed) {
+      updateZoomOrigin(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+      return;
+    }
+    const state = dragStateRef.current;
+    if (!state.active || state.swiped || images.length <= 1) return;
+    const deltaX = e.clientX - state.startX;
+    const deltaY = e.clientY - state.startY;
+    if (Math.abs(deltaX) > 45 && Math.abs(deltaX) > Math.abs(deltaY) * 1.25) {
+      state.swiped = true;
+      // Exact required directional mapping:
+      // Swipe/drag RIGHT (deltaX > 0) -> next image toward the LEFT
+      // Swipe/drag LEFT (deltaX < 0) -> previous image toward the RIGHT
+      if (deltaX > 0) {
+        goNextImage();
+      } else {
+        goPrevImage();
+      }
+    }
+  };
+
+  const handleGalleryPointerEnd = () => {
+    dragStateRef.current.active = false;
+  };
+
+  const handleGalleryClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (dragStateRef.current.swiped) {
+      dragStateRef.current.swiped = false;
+      return;
+    }
+    if (!activeImg) return;
+    if (!isZoomed) {
+      updateZoomOrigin(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+      setIsZoomed(true);
+    } else {
+      setIsZoomed(false);
+    }
+  };
   const activeVariant =
     variants.find((v) => v.id === selectedVariantId) || variants[0] || null;
   const pricing = computeEffectivePrice(product, offers, activeVariant, categories, branches);
@@ -230,27 +321,67 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         {/* Main Product Card (per 6677.png & 66778.png in burgundy/amber palette) */}
         <section className="rounded-2xl border border-[#E7DED8] bg-white p-4 shadow-sm sm:p-6 lg:p-8">
           <div className="grid gap-6 lg:grid-cols-12 lg:gap-10">
-            {/* RIGHT COLUMN (RTL start): Product Image + Discount Badge */}
+            {/* RIGHT COLUMN (RTL start): Product Image Gallery matching Image 2 */}
             <div className="lg:col-span-6">
-              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[#E7DED8] bg-[#FAF7F5] lg:aspect-square">
+              <div
+                onPointerDown={handleGalleryPointerDown}
+                onPointerMove={handleGalleryPointerMove}
+                onPointerUp={handleGalleryPointerEnd}
+                onPointerCancel={handleGalleryPointerEnd}
+                onPointerLeave={handleGalleryPointerEnd}
+                onClick={handleGalleryClick}
+                className={`relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[#E7DED8] bg-white select-none lg:aspect-square ${
+                  isZoomed ? 'cursor-zoom-out touch-none' : 'cursor-zoom-in touch-pan-y'
+                }`}
+              >
                 {pricing.hasDiscount && pricing.discountPercent > 0 && (
-                  <span className="absolute right-3.5 top-3.5 z-10 rounded-lg bg-[#E11D48] px-3 py-1 font-mono text-xs font-extrabold text-white shadow-sm tabular-nums">
+                  <span
+                    dir="ltr"
+                    className="pointer-events-none absolute right-3.5 top-3.5 z-10 rounded-lg bg-[#E11D48] px-3 py-1 font-mono text-xs font-extrabold text-white shadow-sm tabular-nums"
+                  >
                     -{pricing.discountPercent}%
                   </span>
                 )}
                 {product.is_featured && (
-                  <span className="absolute left-3.5 top-3.5 z-10 rounded-lg bg-[#D97706] px-2.5 py-1 text-[11px] font-bold text-white shadow-xs">
+                  <span className="pointer-events-none absolute left-3.5 top-3.5 z-10 rounded-lg bg-[#D97706] px-2.5 py-1 text-[11px] font-bold text-white shadow-xs">
                     مميز
                   </span>
                 )}
 
-                {activeImg ? (
-                  <img
-                    src={activeImg}
-                    alt={product.name}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-contain p-4"
-                  />
+                {images.length > 0 ? (
+                  isZoomed ? (
+                    <img
+                      src={activeImg || images[0]}
+                      alt={product.name}
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      style={{
+                        transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
+                        transform: 'scale(2)',
+                      }}
+                      className="h-full w-full object-contain p-4 transition-transform duration-100"
+                    />
+                  ) : (
+                    <div
+                      style={{ transform: `translateX(${safeActiveIdx * 100}%)` }}
+                      className="flex h-full w-full transition-transform duration-300 ease-out"
+                    >
+                      {images.map((imgUrl, idx) => (
+                        <div
+                          key={`${product.id}-slide-${idx}`}
+                          className="h-full w-full shrink-0"
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={`${product.name} ${idx + 1}`}
+                            draggable={false}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-contain p-4"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )
                 ) : (
                   <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center text-[#A89298]">
                     <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#EFE8E3]">
@@ -261,25 +392,90 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                     </span>
                   </div>
                 )}
+
+                {/* Navigation arrows: Right arrow -> next image toward LEFT; Left arrow -> previous image toward RIGHT */}
+                {images.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        goNextImage();
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      aria-label="الصورة التالية"
+                      className="absolute right-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#1F1216] shadow-sm transition hover:border-[#D97706] hover:text-[#4A1525] cursor-pointer"
+                    >
+                      <ChevronRight className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        goPrevImage();
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      aria-label="الصورة السابقة"
+                      className="absolute left-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#1F1216] shadow-sm transition hover:border-[#D97706] hover:text-[#4A1525] cursor-pointer"
+                    >
+                      <ChevronLeft className="h-5 w-5" />
+                    </button>
+                  </>
+                )}
+
+                {/* Bottom-right counter badge (1/N) */}
+                {images.length > 0 && (
+                  <span
+                    dir="ltr"
+                    className="pointer-events-none absolute bottom-3 right-3 z-10 rounded-full bg-[#1F1216]/85 px-2.5 py-1 font-mono text-[11px] font-bold text-white tabular-nums shadow-xs"
+                  >
+                    {safeActiveIdx + 1}/{images.length}
+                  </span>
+                )}
+
+                {/* Bottom-left zoom/inspect pill */}
+                {activeImg && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsZoomed((z) => !z);
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#E7DED8] bg-white/95 px-3 py-1 text-[11px] font-bold text-[#4A1525] shadow-xs transition hover:border-[#D97706] cursor-pointer"
+                  >
+                    <Hand className="h-3.5 w-3.5 text-[#D97706]" />
+                    <span>{isZoomed ? 'اضغط لإلغاء التكبير' : 'اضغط للتكبير أو اسحب للفحص'}</span>
+                  </button>
+                )}
               </div>
 
+              {/* Horizontal thumbnail strip below main image */}
               {images.length > 1 && (
-                <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                <div className="mt-3 flex gap-2.5 overflow-x-auto pb-2 scroll-smooth">
                   {images.map((img, i) => (
                     <button
                       key={`${product.id}-thumb-${i}`}
+                      ref={(el) => {
+                        thumbRefs.current[i] = el;
+                      }}
                       type="button"
-                      onClick={() => setActiveImgIdx(i)}
+                      onClick={() => {
+                        setIsZoomed(false);
+                        setActiveImgIdx(i);
+                      }}
                       aria-label={`عرض صورة ${i + 1}`}
-                      className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl border-2 bg-[#FAF7F5] p-1 transition cursor-pointer ${
-                        i === activeImgIdx
-                          ? 'border-[#4A1525] ring-2 ring-[#D97706]/35'
+                      aria-current={i === safeActiveIdx ? 'true' : undefined}
+                      className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl border-2 bg-white p-1 transition sm:h-[84px] sm:w-[84px] cursor-pointer ${
+                        i === safeActiveIdx
+                          ? 'border-[#1F1216] ring-2 ring-[#D97706]/35'
                           : 'border-[#E7DED8] hover:border-[#D97706]'
                       }`}
                     >
                       <img
                         src={img}
                         alt={`${product.name} ${i + 1}`}
+                        draggable={false}
                         referrerPolicy="no-referrer"
                         className="h-full w-full object-contain"
                       />
