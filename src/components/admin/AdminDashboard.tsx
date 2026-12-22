@@ -2236,9 +2236,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           return {
             ...row,
+            name: row.name,
+            product_name: row.name,
             product_code: finalCode,
             category_id: catId,
+            category_name: row.category_name ?? null,
             branch_id: brId,
+            branch_name: row.branch_name ?? null,
+            sale_price: row.sale_price,
+            before_discount_price: row.before_discount_price ?? null,
+            cost_price: row.cost_price ?? null,
+            stock_quantity: row.stock_quantity,
+            warranty: row.warranty ?? null,
+            description: row.description ?? null,
             ...(row.sort_order !== undefined ? { sort_order: row.sort_order } : {}),
             images: safeImages,
             extra_specs: extraSpecs,
@@ -2275,17 +2285,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         syncedCount = Number.isFinite(reportedCount) && reportedCount >= 0
           ? reportedCount
           : preparedRows.length;
+
+        if (syncedCount === 0 && preparedRows.length > 0) {
+          const skipDetails: string[] = [];
+          if (rpcObj) {
+            if (rpcObj.skipped_count !== undefined && rpcObj.skipped_count !== null) {
+              skipDetails.push(`تم تجاهل ${String(rpcObj.skipped_count)} صف`);
+            }
+            if (typeof rpcObj.message === 'string' && rpcObj.message.trim()) {
+              skipDetails.push(rpcObj.message.trim());
+            }
+            if (Array.isArray(rpcObj.errors) && rpcObj.errors.length > 0) {
+              skipDetails.push(rpcObj.errors.slice(0, 3).map((e) => String(e)).join(' | '));
+            }
+            if (Array.isArray(rpcObj.warnings) && rpcObj.warnings.length > 0) {
+              skipDetails.push(rpcObj.warnings.slice(0, 3).map((w) => String(w)).join(' | '));
+            }
+          }
+          console.warn('[admin] admin_bulk_import_excel returned 0 synced rows', {
+            sentCount: preparedRows.length,
+            firstRowKeys: Object.keys(preparedRows[0]),
+            rpcResponse: bulkRpcData,
+          });
+          catSyncErrors.push(
+            skipDetails.length > 0
+              ? `admin_bulk_import_excel: ${skipDetails.join(' — ')}`
+              : `admin_bulk_import_excel أعادت 0/${preparedRows.length} منتج بدون رسالة خطأ`
+          );
+        }
       }
 
       await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
       const summaryParts: string[] = [];
-      if (rows.length > 0) summaryParts.push(`${syncedCount} منتج`);
+      if (rows.length > 0) {
+        summaryParts.push(
+          syncedCount < rows.length
+            ? `${syncedCount}/${rows.length} منتج`
+            : `${syncedCount} منتج`
+        );
+      }
       if (syncedCats > 0) summaryParts.push(`${syncedCats} قسم`);
       if (syncedBranches > 0) summaryParts.push(`${syncedBranches} فرع`);
       const allWarnings = [...catSyncErrors, ...rowErrors];
       notify(
         allWarnings.length > 0
-          ? `تمت المزامنة (${summaryParts.join(' · ') || '0'}) مع تنبيهات (${allWarnings.length}): ${allWarnings.slice(0, 2).join(' | ')}`
+          ? `تمت المزامنة (${summaryParts.join(' · ') || '0'}) مع تنبيهات (${allWarnings.length}): ${allWarnings.slice(0, 3).join(' | ')}`
           : `تم استيراد ومزامنة ${summaryParts.join(' · ')} (${parsed.format.toUpperCase()}) عبر الخادم بنجاح.`
       );
     } catch (err) {
