@@ -5,12 +5,16 @@ import { resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 interface FloatingWhatsAppButtonProps {
   settings: StoreSettings;
+  hasBottomBar?: boolean;
 }
 
 const BTN_MARGIN = 12;
 const DRAG_THRESHOLD_PX = 6;
 
-export const FloatingWhatsAppButton: React.FC<FloatingWhatsAppButtonProps> = ({ settings }) => {
+export const FloatingWhatsAppButton: React.FC<FloatingWhatsAppButtonProps> = ({
+  settings,
+  hasBottomBar = false,
+}) => {
   const intl = resolveStoreWhatsAppNumber(settings);
   const href = `https://wa.me/${intl}`;
 
@@ -141,9 +145,15 @@ export const FloatingWhatsAppButton: React.FC<FloatingWhatsAppButtonProps> = ({ 
         WebkitUserSelect: 'none',
         ...(position
           ? { left: `${position.x}px`, top: `${position.y}px`, bottom: 'auto', right: 'auto' }
-          : { left: '20px', bottom: '20px' }),
+          : { left: '20px' }),
       }}
-      className={`fixed z-30 inline-flex items-center gap-2 rounded-full border-2 border-white bg-[#25D366] px-4 py-3 text-sm font-bold text-white shadow-xl transition-shadow hover:bg-[#1ebe5d] hover:shadow-2xl ${
+      className={`fixed z-[45] inline-flex items-center gap-2 rounded-full border-2 border-white bg-[#25D366] px-4 py-3 text-sm font-bold text-white shadow-xl transition-shadow hover:bg-[#1ebe5d] hover:shadow-2xl ${
+        !position
+          ? hasBottomBar
+            ? 'bottom-[calc(8.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-24'
+            : 'bottom-5'
+          : ''
+      } ${
         isDragging ? 'cursor-grabbing scale-105 shadow-2xl' : 'cursor-grab animate-wa-float'
       }`}
     >

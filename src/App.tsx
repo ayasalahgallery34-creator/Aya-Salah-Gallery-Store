@@ -858,7 +858,7 @@ export default function App() {
       )}
 
       <Footer settings={settings} onOpenAdmin={handleOpenAdmin} />
-      <FloatingWhatsAppButton settings={settings} />
+      <FloatingWhatsAppButton settings={settings} hasBottomBar={Boolean(activeProduct)} />
       <OfflineIndicator />
 
       {toast && (
