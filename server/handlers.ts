@@ -128,14 +128,47 @@ function extractPermissionsFromValue(raw: unknown): string[] {
   return [];
 }
 
+function isPermissionDeniedDbError(err: { code?: string | null; message?: string | null }): boolean {
+  const code = String(err.code || '').trim();
+  const msg = String(err.message || '').toLowerCase();
+  if (
+    msg.includes('permission denied for function') ||
+    msg.includes('permission denied for table') ||
+    msg.includes('permission denied for relation') ||
+    msg.includes('permission denied for schema')
+  ) {
+    return false;
+  }
+  const hasSessionWords =
+    msg.includes('جلسة') ||
+    msg.includes('انتهت') ||
+    msg.includes('session') ||
+    msg.includes('token') ||
+    msg.includes('expired');
+  if (hasSessionWords) return false;
+  return (
+    code === '42501' ||
+    (code === 'P0001' &&
+      (msg.includes('ليس لديك') ||
+        msg.includes('غير مصرح') ||
+        msg.includes('غير مسموح') ||
+        msg.includes('permission') ||
+        msg.includes('forbidden') ||
+        msg.includes('not allowed') ||
+        msg.includes('access denied') ||
+        msg.includes('unauthorized')))
+  );
+}
+
 function isInvalidSessionDbError(err: { code?: string | null; message?: string | null }): boolean {
   const code = String(err.code || '').trim();
   const msg = String(err.message || '').toLowerCase();
+  if (isPermissionDeniedDbError(err)) return false;
   return (
     code === '28000' ||
     (code === 'P0001' &&
       (msg.includes('جلسة') ||
-        msg.includes('صلاحية') ||
+        msg.includes('انتهت') ||
         msg.includes('session') ||
         msg.includes('token') ||
         msg.includes('expired') ||
@@ -143,14 +176,124 @@ function isInvalidSessionDbError(err: { code?: string | null; message?: string |
   );
 }
 
+function getSupabaseVerifyFallbackClient(): SupabaseClient | null {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const key = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  if (!url || !key) return null;
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+const READONLY_VERIFY_RPC_MAP: Record<string, string> = {
+  staff: 'admin_get_staff',
+  products: 'admin_get_products',
+  orders: 'admin_get_orders',
+  expenses: 'admin_get_expenses',
+  logs: 'admin_get_activity_logs',
+};
+
+const READONLY_VERIFY_RPCS = [
+  'admin_get_staff',
+  'admin_get_products',
+  'admin_get_orders',
+  'admin_get_expenses',
+  'admin_get_activity_logs',
+];
+
+function extractRpcBodyError(data: unknown): { code?: string | null; message?: string | null } | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const obj = data as Record<string, unknown>;
+  if (obj.ok === false || obj.valid === false || obj.success === false) {
+    return {
+      code: obj.code ? String(obj.code) : 'P0001',
+      message: String(obj.error || obj.message || 'Invalid session'),
+    };
+  }
+  if (typeof obj.error === 'string' && obj.error.trim()) {
+    return {
+      code: obj.code ? String(obj.code) : 'P0001',
+      message: obj.error.trim(),
+    };
+  }
+  return null;
+}
+
+async function verifySessionViaReadOnlyRpcs(
+  sb: SupabaseClient,
+  token: string,
+  requiredPermission?: string
+): Promise<{ ok: true; actorType: string; actorName: string; permissions: string[] } | HandlerResult | null> {
+  const rpcsToTry = requiredPermission
+    ? READONLY_VERIFY_RPC_MAP[requiredPermission]
+      ? [READONLY_VERIFY_RPC_MAP[requiredPermission]]
+      : []
+    : READONLY_VERIFY_RPCS;
+
+  if (rpcsToTry.length === 0) return null;
+
+  let sawPermissionDenied = false;
+  let lastError: { code?: string | null; message?: string | null } | null = null;
+
+  for (const rpcName of rpcsToTry) {
+    try {
+      const { data, error } = await sb.rpc(rpcName, { p_token: token });
+      const bodyErr = error ? null : extractRpcBodyError(data);
+      const effectiveErr = error || bodyErr;
+
+      if (effectiveErr) {
+        if (isInvalidSessionDbError(effectiveErr)) {
+          return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
+        }
+        if (isPermissionDeniedDbError(effectiveErr)) {
+          sawPermissionDenied = true;
+          continue;
+        }
+        lastError = effectiveErr;
+        console.warn(`[verifyAdminSession] ${rpcName} error:`, effectiveErr.code, effectiveErr.message);
+        continue;
+      }
+
+      const granted = requiredPermission ? [requiredPermission] : ['verified'];
+      return {
+        ok: true,
+        actorType: rpcName === 'admin_get_staff' ? 'admin' : 'staff',
+        actorName: rpcName === 'admin_get_staff' ? 'Admin' : 'Staff',
+        permissions: granted,
+      };
+    } catch (err) {
+      lastError = { code: 'RPC_EXCEPTION', message: (err as Error).message };
+      console.warn(`[verifyAdminSession] ${rpcName} exception:`, (err as Error).message);
+    }
+  }
+
+  if (sawPermissionDenied) {
+    return { status: 403, body: { error: 'ليس لديك صلاحية تنفيذ هذا الإجراء' } };
+  }
+  if (lastError) {
+    return {
+      status: 503,
+      body: {
+        error: `تعذر التحقق من الجلسة على الخادم (${lastError.code || 'DB_ERROR'}: ${lastError.message || 'خطأ في قاعدة البيانات'})`,
+      },
+    };
+  }
+  return null;
+}
+
 export async function verifyAdminSession(
   authHeader: string | undefined,
   requiredPermission?: string
 ): Promise<{ ok: true; actorType: string; actorName: string; permissions: string[] } | HandlerResult> {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!authHeader || !/^Bearer\s+/i.test(authHeader.trim())) {
     return { status: 401, body: { error: 'مطلوب تسجيل الدخول كمدير' } };
   }
-  const token = authHeader.slice('Bearer '.length).trim();
+  const token = authHeader.trim().replace(/^Bearer\s+/i, '').trim();
   if (!token || token.length < 16) {
     return { status: 401, body: { error: 'جلسة غير صالحة' } };
   }
@@ -159,10 +302,21 @@ export async function verifyAdminSession(
   try {
     sb = getSupabaseAdmin();
   } catch {
+    const fallbackClient = getSupabaseVerifyFallbackClient();
+    if (!fallbackClient) {
+      return { status: 503, body: { error: 'إعدادات قاعدة البيانات على الخادم غير مكتملة' } };
+    }
+    const fallbackAuth = await verifySessionViaReadOnlyRpcs(
+      fallbackClient,
+      token,
+      requiredPermission
+    );
+    if (fallbackAuth) return fallbackAuth;
     return { status: 503, body: { error: 'إعدادات قاعدة البيانات على الخادم غير مكتملة' } };
   }
 
   let session: Record<string, unknown> | null = null;
+  let scalarVerified = false;
   let lastDbError: { code?: string | null; message?: string | null } | null = null;
 
   // 1. Primary lookup via Supabase SECURITY DEFINER verify_session RPC (matches DB hashing/expiry logic)
@@ -179,7 +333,13 @@ export async function verifyAdminSession(
       if (candidate === false) {
         return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
       }
-      if (candidate && typeof candidate === 'object') {
+      if (candidate === true) {
+        scalarVerified = true;
+      } else if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        scalarVerified = true;
+      } else if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+        scalarVerified = true;
+      } else if (candidate && typeof candidate === 'object') {
         const obj = candidate as Record<string, unknown>;
         if (obj.ok === false || obj.valid === false) {
           return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
@@ -188,6 +348,7 @@ export async function verifyAdminSession(
       }
     }
   } catch (err) {
+    lastDbError = { code: 'RPC_EXCEPTION', message: (err as Error).message };
     console.warn('[verifyAdminSession] verify_session call failed:', (err as Error).message);
   }
 
@@ -227,6 +388,16 @@ export async function verifyAdminSession(
     }
 
     if (!session) {
+      // Scalar true/id from verify_session is enough when no specific permission is requested
+      if (scalarVerified && !requiredPermission) {
+        return { ok: true, actorType: 'verified', actorName: 'Admin', permissions: ['verified'] };
+      }
+
+      // 3. Authoritative fallback via existing SECURITY DEFINER read-only RPCs
+      // (uses Postgres's own exact session hash, expiry, revocation, and permission checks)
+      const rpcFallback = await verifySessionViaReadOnlyRpcs(sb, token, requiredPermission);
+      if (rpcFallback) return rpcFallback;
+
       if (!hadSuccessfulQuery && lastDbError) {
         return {
           status: 503,
@@ -661,9 +832,14 @@ export async function handleUploadImage(
     };
     const rawUrl = String(json.data?.display_url || json.data?.url || '').trim();
     if (!res.ok || !json.success || !rawUrl) {
+      const upstreamMsg = String(json.error?.message || '').trim();
+      const safeMsg =
+        upstreamMsg && !/imgbb|ibb\.co/i.test(upstreamMsg)
+          ? upstreamMsg
+          : 'فشل رفع الصورة، يرجى المحاولة مجدداً';
       return {
         status: 502,
-        body: { error: json.error?.message || 'فشل رفع الصورة، يرجى المحاولة مجدداً' },
+        body: { error: safeMsg },
       };
     }
     const normalizedUrl = rawUrl.replace(/^http:\/\//i, 'https://');

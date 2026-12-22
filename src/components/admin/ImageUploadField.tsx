@@ -23,10 +23,16 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
+    const cleanToken = String(sessionToken || '').trim();
+    if (!cleanToken) {
+      setError('يرجى تسجيل الدخول كمدير لرفع الصور');
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
     setError(null);
     setUploading(true);
     try {
-      const url = await uploadImageViaProxy(file, sessionToken);
+      const url = await uploadImageViaProxy(file, cleanToken);
       onChange(url);
     } catch (err) {
       setError((err as Error).message || 'فشل رفع الصورة');

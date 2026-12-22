@@ -45,7 +45,8 @@ export async function uploadImageViaProxy(
   file: File,
   sessionToken: string
 ): Promise<string> {
-  if (!sessionToken) {
+  const cleanToken = String(sessionToken || '').trim();
+  if (!cleanToken) {
     throw new Error('يرجى تسجيل الدخول كمدير لرفع الصور');
   }
   const { base64, mimeType } = await compressImageToJpegBase64(file);
@@ -53,7 +54,7 @@ export async function uploadImageViaProxy(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${sessionToken}`,
+      Authorization: `Bearer ${cleanToken}`,
     },
     body: JSON.stringify({
       imageBase64: base64,
