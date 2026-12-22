@@ -551,11 +551,11 @@ export default function App() {
   const handleSaveCategoryCardImage = async (catId: string, url: string) => {
     const cleanUrl = url.trim();
     if (cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:')) {
-      showToast('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع ImgBB أو رابط HTTPS.');
+      showToast('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع الصورة أو رابط HTTPS.');
       return;
     }
     if (cleanUrl && !isValidHttpsImageUrl(cleanUrl)) {
-      showToast('يجب أن يكون رابط الصورة رابط HTTPS صالحاً (مثال: https://i.ibb.co/...).');
+      showToast('يجب أن يكون رابط الصورة رابط HTTPS صالحاً.');
       return;
     }
 
@@ -573,19 +573,30 @@ export default function App() {
       delete nextMap[catId];
       if (dbCat) delete nextMap[dbCat.id];
     }
+    if (!adminSession?.token) {
+      showToast('انتهت الجلسة، يرجى تسجيل الدخول كمدير أولاً.');
+      return;
+    }
     const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
-    const { error: settingsErr } = await supabase
-      .from('store_settings')
-      .update({
+    const { data: rpcData, error: settingsErr } = await supabase.rpc('admin_update_settings', {
+      p_token: adminSession.token,
+      p_data: {
         payment_methods: {
           ...existingPm,
           __category_images__: nextMap,
         },
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', 1);
-    if (settingsErr) {
-      showToast(`تعذر حفظ صورة القسم (تحقق من صلاحيات RLS أو الـ RPC): ${settingsErr.message}`);
+      },
+    });
+    if (
+      settingsErr ||
+      (rpcData && typeof rpcData === 'object' && (rpcData as { ok?: boolean }).ok === false)
+    ) {
+      const msg =
+        settingsErr?.message ||
+        (rpcData as { error?: string } | null)?.error ||
+        'تعذر حفظ صورة القسم في قاعدة البيانات';
+      showToast(`تعذر حفظ صورة القسم: ${msg}`);
       return;
     }
     await loadCatalog(true);
@@ -736,7 +747,7 @@ export default function App() {
               تعديل صورة قسم: {editingCategoryImage.name}
             </h3>
             <ImageUploadField
-              label="صورة القسم (ImgBB أو رابط)"
+              label="صورة القسم"
               value={getCategoryCardImageUrl(editingCategoryImage, categoryImageOverrides)}
               sessionToken={adminSession.token}
               onChange={(url) => void handleSaveCategoryCardImage(editingCategoryImage.id, url)}

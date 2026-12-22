@@ -118,6 +118,31 @@ function getSiteOrigin(fallbackOrigin?: string): string {
   return configured.replace(/\/+$/, '');
 }
 
+function extractPermissionsFromValue(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map(String);
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw as Record<string, unknown>)
+      .filter(([, v]) => Boolean(v))
+      .map(([k]) => k);
+  }
+  return [];
+}
+
+function isInvalidSessionDbError(err: { code?: string | null; message?: string | null }): boolean {
+  const code = String(err.code || '').trim();
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === '28000' ||
+    (code === 'P0001' &&
+      (msg.includes('جلسة') ||
+        msg.includes('صلاحية') ||
+        msg.includes('session') ||
+        msg.includes('token') ||
+        msg.includes('expired') ||
+        msg.includes('invalid')))
+  );
+}
+
 export async function verifyAdminSession(
   authHeader: string | undefined,
   requiredPermission?: string
@@ -137,13 +162,84 @@ export async function verifyAdminSession(
     return { status: 503, body: { error: 'إعدادات قاعدة البيانات على الخادم غير مكتملة' } };
   }
 
-  const { data: session, error } = await sb
-    .from('auth_sessions')
-    .select('*')
-    .eq('token', token)
-    .maybeSingle();
+  let session: Record<string, unknown> | null = null;
+  let lastDbError: { code?: string | null; message?: string | null } | null = null;
 
-  if (error || !session) {
+  // 1. Primary lookup via Supabase SECURITY DEFINER verify_session RPC (matches DB hashing/expiry logic)
+  try {
+    const { data: rpcData, error: rpcErr } = await sb.rpc('verify_session', { p_token: token });
+    if (rpcErr) {
+      if (isInvalidSessionDbError(rpcErr)) {
+        return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
+      }
+      lastDbError = rpcErr;
+      console.warn('[verifyAdminSession] verify_session RPC fallback:', rpcErr.code, rpcErr.message);
+    } else if (rpcData !== null && rpcData !== undefined) {
+      const candidate = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+      if (candidate === false) {
+        return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
+      }
+      if (candidate && typeof candidate === 'object') {
+        const obj = candidate as Record<string, unknown>;
+        if (obj.ok === false || obj.valid === false) {
+          return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
+        }
+        session = obj;
+      }
+    }
+  } catch (err) {
+    console.warn('[verifyAdminSession] verify_session call failed:', (err as Error).message);
+  }
+
+  // 2. Direct auth_sessions lookup supporting token, token_hash (sha256 hex), and session_token schemas
+  if (!session) {
+    const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+    const candidates: { column: string; value: string }[] = [
+      { column: 'token', value: token },
+      { column: 'token_hash', value: tokenHash },
+      { column: 'session_token', value: token },
+    ];
+
+    let hadSuccessfulQuery = false;
+    for (const c of candidates) {
+      const { data: row, error } = await sb
+        .from('auth_sessions')
+        .select('*')
+        .eq(c.column, c.value)
+        .maybeSingle();
+
+      if (error) {
+        if (error.code === '42703') {
+          // Column does not exist on this schema; try the next column name
+          continue;
+        }
+        lastDbError = error;
+        console.error('[verifyAdminSession] auth_sessions query error:', error.code, error.message);
+        continue;
+      }
+
+      hadSuccessfulQuery = true;
+      if (row && typeof row === 'object') {
+        session = row as Record<string, unknown>;
+        lastDbError = null;
+        break;
+      }
+    }
+
+    if (!session) {
+      if (!hadSuccessfulQuery && lastDbError) {
+        return {
+          status: 503,
+          body: {
+            error: `تعذر التحقق من الجلسة على الخادم (${lastDbError.code || 'DB_ERROR'}: ${lastDbError.message || 'خطأ في قاعدة البيانات'})`,
+          },
+        };
+      }
+      return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
+    }
+  }
+
+  if (session.revoked_at || session.is_revoked === true || session.is_active === false) {
     return { status: 401, body: { error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً' } };
   }
 
@@ -151,29 +247,27 @@ export async function verifyAdminSession(
     return { status: 401, body: { error: 'انتهت صلاحية الجلسة' } };
   }
 
-  const actorType = String(session.actor_type || 'admin');
-  const actorName = String(session.actor_name || 'Admin');
-  let permissions: string[] = [];
+  const actorType = String(session.actor_type || session.role || 'admin').toLowerCase();
+  const actorName = String(session.actor_name || session.full_name || 'Admin');
+  let permissions: string[] = extractPermissionsFromValue(session.permissions);
 
-  if (actorType === 'admin') {
+  if (actorType === 'admin' || actorType === 'owner' || actorType === 'super_admin') {
     permissions = ['all'];
   } else if (session.staff_id) {
-    const { data: staff } = await sb
+    const { data: staff, error: staffErr } = await sb
       .from('staff_accounts')
       .select('id, is_active, permissions, full_name')
       .eq('id', session.staff_id)
       .maybeSingle();
 
+    if (staffErr) {
+      console.error('[verifyAdminSession] staff_accounts lookup error:', staffErr.code, staffErr.message);
+      return { status: 503, body: { error: 'تعذر التحقق من صلاحيات الموظف حالياً' } };
+    }
     if (!staff || staff.is_active === false) {
       return { status: 403, body: { error: 'حساب الموظف غير نشط' } };
     }
-    if (Array.isArray(staff.permissions)) {
-      permissions = staff.permissions.map(String);
-    } else if (staff.permissions && typeof staff.permissions === 'object') {
-      permissions = Object.entries(staff.permissions as Record<string, unknown>)
-        .filter(([, v]) => Boolean(v))
-        .map(([k]) => k);
-    }
+    permissions = extractPermissionsFromValue(staff.permissions);
   }
 
   if (
@@ -535,7 +629,7 @@ export async function handleUploadImage(
 
   const imgbbKey = (process.env.IMGBB_API_KEY || '').trim();
   if (!imgbbKey) {
-    return { status: 503, body: { error: 'مفتاح رفع الصور (IMGBB_API_KEY) غير مضبوط على الخادم' } };
+    return { status: 503, body: { error: 'خدمة رفع الصور غير مهيأة على الخادم حالياً' } };
   }
 
   const rawBase64 = String(body.imageBase64 || '').replace(/^data:image\/[a-z+]+;base64,/i, '').trim();
@@ -569,7 +663,7 @@ export async function handleUploadImage(
     if (!res.ok || !json.success || !rawUrl) {
       return {
         status: 502,
-        body: { error: json.error?.message || 'فشل رفع الصورة إلى ImgBB' },
+        body: { error: json.error?.message || 'فشل رفع الصورة، يرجى المحاولة مجدداً' },
       };
     }
     const normalizedUrl = rawUrl.replace(/^http:\/\//i, 'https://');
@@ -584,13 +678,13 @@ export async function handleUploadImage(
     if (!validHost) {
       return {
         status: 502,
-        body: { error: 'الرابط العائد من ImgBB غير صالح (يجب أن يكون https://i.ibb.co/...)' },
+        body: { error: 'الرابط العائد من خدمة رفع الصور غير صالح' },
       };
     }
     return { status: 200, body: { url: normalizedUrl } };
   } catch (err) {
     console.error('[upload-image] error:', (err as Error).message);
-    return { status: 502, body: { error: 'تعذر الاتصال بخدمة ImgBB' } };
+    return { status: 502, body: { error: 'تعذر الاتصال بخدمة رفع الصور' } };
   }
 }
 

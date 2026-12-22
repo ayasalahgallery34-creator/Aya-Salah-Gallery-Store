@@ -15,7 +15,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
   value,
   sessionToken,
   onChange,
-  placeholder = 'https://i.ibb.co/... أو /header-1.jpeg',
+  placeholder = 'https://... أو /header-1.jpeg',
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -78,7 +78,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
               const v = e.target.value;
               const trimmed = v.trim().toLowerCase();
               if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
-                setError('لا يُسمح بحفظ صور base64 أو blob مباشرة، استخدم الرفع عبر ImgBB أو رابط HTTPS.');
+                setError('لا يُسمح بحفظ صور base64 أو blob مباشرة، استخدم زر رفع الصورة أو رابط HTTPS.');
                 return;
               }
               if (trimmed.startsWith('http://')) {
@@ -111,7 +111,7 @@ export const ImageUploadField: React.FC<ImageUploadFieldProps> = ({
               ) : (
                 <Upload className="h-4 w-4" />
               )}
-              <span className="truncate">{uploading ? 'جاري الرفع...' : 'رفع صورة (ImgBB)'}</span>
+              <span className="truncate">{uploading ? 'جاري الرفع...' : 'رفع الصورة'}</span>
             </button>
           </div>
         </div>

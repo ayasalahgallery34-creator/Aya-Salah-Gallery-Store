@@ -173,6 +173,42 @@ const formatDbError = (err: unknown, context: string): string => {
   return `${context}: ${exact}`;
 };
 
+const extractRpcError = (raw: unknown): string | null => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as { ok?: boolean; error?: string; message?: string };
+  if (obj.ok === false) {
+    return String(obj.error || obj.message || 'تم رفض العملية من قاعدة البيانات');
+  }
+  return null;
+};
+
+const extractRpcRows = <T,>(raw: unknown, preferredKeys: string[] = []): T[] => {
+  if (Array.isArray(raw)) return raw as T[];
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    for (const key of [...preferredKeys, 'rows', 'data', 'items']) {
+      if (Array.isArray(obj[key])) return obj[key] as T[];
+    }
+  }
+  return [];
+};
+
+const extractRpcId = (raw: unknown): string => {
+  if (!raw) return '';
+  if (typeof raw === 'string' || typeof raw === 'number') return String(raw);
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (obj.id) return String(obj.id);
+    if (obj.data && typeof obj.data === 'object' && (obj.data as Record<string, unknown>).id) {
+      return String((obj.data as Record<string, unknown>).id);
+    }
+    if (obj.row && typeof obj.row === 'object' && (obj.row as Record<string, unknown>).id) {
+      return String((obj.row as Record<string, unknown>).id);
+    }
+  }
+  return '';
+};
+
 type RefreshScope =
   | 'all'
   | 'orders'
@@ -377,10 +413,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [savedBaselineJson, setSavedBaselineJson] = useState(() =>
     JSON.stringify(buildSettingsForm(settings))
   );
+  const [currentAdminPassword, setCurrentAdminPassword] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
 
   const isSettingsDirty =
-    JSON.stringify(settingsForm) !== savedBaselineJson || Boolean(newAdminPassword.trim());
+    JSON.stringify(settingsForm) !== savedBaselineJson ||
+    Boolean(newAdminPassword.trim()) ||
+    Boolean(currentAdminPassword.trim());
 
   // Re-sync settings form from latest Supabase settings when there are no unsaved edits
   useEffect(() => {
@@ -680,34 +719,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     window.setTimeout(() => setToast(null), 3200);
   };
 
+  const parseProductsAndCostsRpc = (
+    raw: unknown
+  ): { list: Product[]; costs: Record<string, number> } => {
+    const list = extractRpcRows<Product & { cost_price?: number | string | null }>(raw, [
+      'products',
+    ]);
+    const costs: Record<string, number> = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const obj = raw as Record<string, unknown>;
+      const rawCosts = obj.product_costs ?? obj.costs;
+      if (Array.isArray(rawCosts)) {
+        for (const row of rawCosts as { product_id?: string; cost_price?: number }[]) {
+          if (row.product_id) {
+            costs[String(row.product_id)] = Number(row.cost_price ?? 0);
+          }
+        }
+      } else if (rawCosts && typeof rawCosts === 'object') {
+        for (const [pid, val] of Object.entries(rawCosts as Record<string, unknown>)) {
+          const num = Number(val);
+          if (pid && Number.isFinite(num)) costs[pid] = num;
+        }
+      }
+    }
+    for (const row of list) {
+      if (row.id && row.cost_price !== undefined && row.cost_price !== null) {
+        const num = Number(row.cost_price);
+        if (Number.isFinite(num)) costs[String(row.id)] = num;
+      }
+    }
+    return { list, costs };
+  };
+
   const refreshAdminProducts = useCallback(async (): Promise<{
     products: Product[];
     costs: Record<string, number>;
   }> => {
-    const [prodRes, costRes] = await Promise.all([
-      supabase.from('products').select('*').order('created_at', { ascending: false }),
-      supabase.from('product_costs').select('product_id, cost_price'),
-    ]);
+    const prodRes = await supabase.rpc('admin_get_products', { p_token: session.token });
 
     const errs: string[] = [];
     let nextProducts: Product[] = adminProductsLoaded ? adminProducts : products;
-    if (prodRes.error) {
-      errs.push(formatDbError(prodRes.error, 'تعذر تحميل المنتجات'));
-    } else if (Array.isArray(prodRes.data)) {
-      nextProducts = prodRes.data as Product[];
+    let nextCosts: Record<string, number> = {};
+
+    const rpcErrMsg = extractRpcError(prodRes.data);
+    if (prodRes.error || rpcErrMsg) {
+      errs.push(
+        formatDbError(
+          prodRes.error || new Error(rpcErrMsg || 'خطأ في تحميل المنتجات'),
+          'تعذر تحميل المنتجات (admin_get_products)'
+        )
+      );
+    } else {
+      const parsed = parseProductsAndCostsRpc(prodRes.data);
+      nextProducts = parsed.list;
+      nextCosts = parsed.costs;
       setAdminProducts(nextProducts);
       setAdminProductsLoaded(true);
-    }
-
-    const nextCosts: Record<string, number> = {};
-    if (costRes.error) {
-      errs.push(formatDbError(costRes.error, 'تعذر تحميل تكلفة المنتجات (product_costs)'));
-    } else if (Array.isArray(costRes.data)) {
-      for (const row of costRes.data as { product_id?: string; cost_price?: number }[]) {
-        if (row.product_id) {
-          nextCosts[String(row.product_id)] = Number(row.cost_price ?? 0);
-        }
-      }
       setProductCostsMap(nextCosts);
     }
 
@@ -716,7 +783,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     return { products: nextProducts, costs: nextCosts };
-  }, [adminProducts, adminProductsLoaded, products]);
+  }, [adminProducts, adminProductsLoaded, products, session.token]);
 
   const loadAdminTables = useCallback(
     async (scope: RefreshScope = 'all') => {
@@ -729,119 +796,117 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const shouldProducts = want('products') && (can('products') || can('reports'));
       const shouldOffers = want('offers') && can('offers');
 
-      const [ordRes, expRes, logRes, stfRes, govRes, prodRes, costRes, offRes] =
-        await Promise.all([
-          shouldOrders
-            ? supabase
-                .from('orders')
-                .select('*')
-                .order('created_at', { ascending: false })
-                .limit(200)
-            : Promise.resolve(null),
-          shouldExpenses
-            ? supabase
-                .from('expenses')
-                .select('*')
-                .order('expense_date', { ascending: false })
-                .limit(200)
-            : Promise.resolve(null),
-          shouldLogs
-            ? supabase
-                .from('activity_logs')
-                .select('*')
-                .order('created_at', { ascending: false })
-                .limit(150)
-            : Promise.resolve(null),
-          shouldStaff
-            ? supabase
-                .from('staff_accounts')
-                .select(
-                  'id, full_name, phone, role, permissions, is_active, created_at, last_login_at'
-                )
-            : Promise.resolve(null),
-          shouldShipping
-            ? supabase
-                .from('governorates')
-                .select('id, name, shipping_fee, is_active, sort_order')
-                .order('sort_order', { ascending: true })
-            : Promise.resolve(null),
-          shouldProducts
-            ? supabase.from('products').select('*').order('created_at', { ascending: false })
-            : Promise.resolve(null),
-          shouldProducts
-            ? supabase.from('product_costs').select('product_id, cost_price')
-            : Promise.resolve(null),
-          shouldOffers
-            ? supabase
-                .from('offers')
-                .select(
-                  'id, title, description, discount_type, discount_value, target_type, target_ids, starts_at, ends_at, is_active, created_at'
-                )
-                .order('created_at', { ascending: false })
-            : Promise.resolve(null),
-        ]);
+      const [ordRes, expRes, logRes, stfRes, govRes, prodRes, offRes] = await Promise.all([
+        shouldOrders
+          ? supabase.rpc('admin_get_orders', { p_token: session.token })
+          : Promise.resolve(null),
+        shouldExpenses
+          ? supabase.rpc('admin_get_expenses', { p_token: session.token })
+          : Promise.resolve(null),
+        shouldLogs
+          ? supabase.rpc('admin_get_activity_logs', { p_token: session.token })
+          : Promise.resolve(null),
+        shouldStaff
+          ? supabase.rpc('admin_get_staff', { p_token: session.token })
+          : Promise.resolve(null),
+        shouldShipping
+          ? supabase
+              .from('governorates')
+              .select('id, name, shipping_fee, is_active, sort_order')
+              .order('sort_order', { ascending: true })
+          : Promise.resolve(null),
+        shouldProducts
+          ? supabase.rpc('admin_get_products', { p_token: session.token })
+          : Promise.resolve(null),
+        shouldOffers
+          ? supabase
+              .from('offers')
+              .select(
+                'id, title, description, discount_type, discount_value, target_type, target_ids, starts_at, ends_at, is_active, created_at'
+              )
+              .order('created_at', { ascending: false })
+          : Promise.resolve(null),
+      ]);
 
       const errs: string[] = [];
 
       if (ordRes) {
-        if (ordRes.error) {
-          errs.push(formatDbError(ordRes.error, 'تعذر تحميل الأوردرات'));
+        const ordLogicErr = extractRpcError(ordRes.data);
+        if (ordRes.error || ordLogicErr) {
+          errs.push(
+            formatDbError(
+              ordRes.error || new Error(ordLogicErr || 'خطأ في تحميل الأوردرات'),
+              'تعذر تحميل الأوردرات (admin_get_orders)'
+            )
+          );
         } else {
-          const loadedOrders = (ordRes.data || []) as Order[];
-          if (loadedOrders.length > 0) {
-            const orderIds = loadedOrders.map((o) => o.id).filter(Boolean);
-            const { data: itemsData, error: itemsErr } = await supabase
-              .from('order_items')
-              .select('*')
-              .in('order_id', orderIds);
-            if (itemsErr) {
-              errs.push(formatDbError(itemsErr, 'تعذر تحميل بنود الأوردرات'));
-            } else if (Array.isArray(itemsData)) {
-              const grouped: Record<string, OrderItem[]> = {};
-              for (const row of itemsData as OrderItem[]) {
+          const loadedOrders = extractRpcRows<Order & { order_items?: OrderItem[] }>(ordRes.data, [
+            'orders',
+          ]);
+          const embeddedItems: Record<string, OrderItem[]> = {};
+          if (ordRes.data && typeof ordRes.data === 'object' && !Array.isArray(ordRes.data)) {
+            const rawItems = (ordRes.data as Record<string, unknown>).order_items;
+            if (Array.isArray(rawItems)) {
+              for (const row of rawItems as OrderItem[]) {
                 const oid = String(row.order_id || '');
                 if (!oid) continue;
-                if (!grouped[oid]) grouped[oid] = [];
-                grouped[oid].push(row);
-              }
-              for (const ord of loadedOrders) {
-                if (grouped[ord.id]?.length) {
-                  ord.items = grouped[ord.id];
-                }
+                if (!embeddedItems[oid]) embeddedItems[oid] = [];
+                embeddedItems[oid].push(row);
               }
             }
           }
-          setOrders(loadedOrders);
+          const normalizedOrders: Order[] = loadedOrders.map((ord) => {
+            const items = Array.isArray(ord.items) && ord.items.length > 0
+              ? ord.items
+              : Array.isArray(ord.order_items) && ord.order_items.length > 0
+              ? ord.order_items
+              : embeddedItems[ord.id] || [];
+            return { ...ord, items };
+          });
+          setOrders(normalizedOrders);
         }
       }
 
       if (expRes) {
-        if (expRes.error) {
-          errs.push(formatDbError(expRes.error, 'تعذر تحميل المصاريف'));
+        const expLogicErr = extractRpcError(expRes.data);
+        if (expRes.error || expLogicErr) {
+          errs.push(
+            formatDbError(
+              expRes.error || new Error(expLogicErr || 'خطأ في تحميل المصاريف'),
+              'تعذر تحميل المصاريف (admin_get_expenses)'
+            )
+          );
         } else {
-          setExpenses((expRes.data || []) as Expense[]);
+          setExpenses(extractRpcRows<Expense>(expRes.data, ['expenses']));
         }
       }
 
       if (logRes) {
-        if (logRes.error) {
-          errs.push(formatDbError(logRes.error, 'تعذر تحميل سجل النشاط'));
+        const logLogicErr = extractRpcError(logRes.data);
+        if (logRes.error || logLogicErr) {
+          errs.push(
+            formatDbError(
+              logRes.error || new Error(logLogicErr || 'خطأ في تحميل سجل النشاط'),
+              'تعذر تحميل سجل النشاط (admin_get_activity_logs)'
+            )
+          );
         } else {
-          setLogs((logRes.data || []) as ActivityLog[]);
+          setLogs(extractRpcRows<ActivityLog>(logRes.data, ['logs', 'activity_logs']));
         }
       }
 
       if (stfRes) {
-        if (stfRes.error) {
-          console.error('[staff_accounts] loadAdminTables error:', {
-            code: stfRes.error.code,
-            message: stfRes.error.message,
-            details: stfRes.error.details,
-            hint: stfRes.error.hint,
-          });
-          errs.push(formatDbError(stfRes.error, 'تعذر تحميل قائمة الموظفين (staff_accounts)'));
+        const stfLogicErr = extractRpcError(stfRes.data);
+        if (stfRes.error || stfLogicErr) {
+          console.error('[staff_accounts] admin_get_staff error:', stfRes.error || stfLogicErr);
+          errs.push(
+            formatDbError(
+              stfRes.error || new Error(stfLogicErr || 'خطأ في تحميل قائمة الموظفين'),
+              'تعذر تحميل قائمة الموظفين (admin_get_staff)'
+            )
+          );
         } else {
-          setStaffList((stfRes.data || []) as StaffMember[]);
+          setStaffList(extractRpcRows<StaffMember>(stfRes.data, ['staff', 'staff_accounts']));
         }
       }
 
@@ -855,25 +920,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
 
       if (prodRes) {
-        if (prodRes.error) {
-          errs.push(formatDbError(prodRes.error, 'تعذر تحميل المنتجات'));
-        } else if (Array.isArray(prodRes.data)) {
-          setAdminProducts(prodRes.data as Product[]);
+        const prodLogicErr = extractRpcError(prodRes.data);
+        if (prodRes.error || prodLogicErr) {
+          errs.push(
+            formatDbError(
+              prodRes.error || new Error(prodLogicErr || 'خطأ في تحميل المنتجات'),
+              'تعذر تحميل المنتجات (admin_get_products)'
+            )
+          );
+        } else {
+          const parsed = parseProductsAndCostsRpc(prodRes.data);
+          setAdminProducts(parsed.list);
           setAdminProductsLoaded(true);
-        }
-      }
-
-      if (costRes) {
-        if (costRes.error) {
-          errs.push(formatDbError(costRes.error, 'تعذر تحميل تكلفة المنتجات (product_costs)'));
-        } else if (Array.isArray(costRes.data)) {
-          const costs: Record<string, number> = {};
-          for (const row of costRes.data as { product_id?: string; cost_price?: number }[]) {
-            if (row.product_id) {
-              costs[String(row.product_id)] = Number(row.cost_price ?? 0);
-            }
-          }
-          setProductCostsMap(costs);
+          setProductCostsMap(parsed.costs);
         }
       }
 
@@ -892,7 +951,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setAdminLoadErrors((prev) => Array.from(new Set([...prev, ...errs])));
       }
     },
-    [can]
+    [can, session.token]
   );
 
   useEffect(() => {
@@ -952,46 +1011,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         },
       };
 
-      const { data: savedRow, error } = await supabase
-        .from('store_settings')
-        .update({
-          store_name: settingsForm.store_name.trim(),
-          brand_subtitle: settingsForm.brand_subtitle.trim(),
-          hero_welcome_text: settingsForm.hero_welcome_text.trim(),
-          logo_url: settingsForm.logo_url.trim(),
-          header_banner_url: settingsForm.header_slot_1.trim(),
-          address: settingsForm.address.trim(),
-          whatsapp_number: settingsForm.whatsapp_number.trim(),
-          whatsapp_intl: settingsForm.whatsapp_intl.trim(),
-          facebook_url: settingsForm.facebook_url.trim(),
-          instagram_url: settingsForm.instagram_url.trim(),
-          free_shipping_enabled: settingsForm.free_shipping_enabled,
-          free_shipping_threshold: Number(settingsForm.free_shipping_threshold) || 0,
-          payment_methods: updatedPaymentMethods,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', 1)
-        .select('*')
-        .single();
+      if (newAdminPassword.trim() && !currentAdminPassword.trim()) {
+        throw new Error('يرجى إدخال كلمة المرور الحالية لتأكيد تغيير كلمة مرور المدير.');
+      }
 
-      if (error) throw error;
-      if (!savedRow) {
-        throw new Error('لم يتم تأكيد الحفظ من قاعدة البيانات');
+      const settingsPayload = {
+        store_name: settingsForm.store_name.trim(),
+        brand_subtitle: settingsForm.brand_subtitle.trim(),
+        hero_welcome_text: settingsForm.hero_welcome_text.trim(),
+        logo_url: settingsForm.logo_url.trim(),
+        header_banner_url: settingsForm.header_slot_1.trim(),
+        address: settingsForm.address.trim(),
+        whatsapp_number: settingsForm.whatsapp_number.trim(),
+        whatsapp_intl: settingsForm.whatsapp_intl.trim(),
+        facebook_url: settingsForm.facebook_url.trim(),
+        instagram_url: settingsForm.instagram_url.trim(),
+        free_shipping_enabled: settingsForm.free_shipping_enabled,
+        free_shipping_threshold: Number(settingsForm.free_shipping_threshold) || 0,
+        payment_methods: updatedPaymentMethods,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { data: rpcSettingsData, error } = await supabase.rpc('admin_update_settings', {
+        p_token: session.token,
+        p_data: settingsPayload,
+      });
+
+      const rpcLogicErr = extractRpcError(rpcSettingsData);
+      if (error || rpcLogicErr) {
+        throw new Error(
+          formatDbError(
+            error || new Error(rpcLogicErr || 'تعذر حفظ الإعدادات'),
+            'تعذر حفظ الإعدادات (admin_update_settings)'
+          )
+        );
       }
 
       if (newAdminPassword.trim()) {
-        const { error: pwErr } = await supabase.rpc('admin_change_password', {
+        const { data: pwData, error: pwErr } = await supabase.rpc('admin_change_admin_password', {
           p_token: session.token,
+          p_current_password: currentAdminPassword.trim(),
           p_new_password: newAdminPassword.trim(),
         });
-        if (pwErr) {
-          throw new Error(formatDbError(pwErr, 'تعذر تغيير كلمة مرور المدير'));
+        const pwLogicErr = extractRpcError(pwData);
+        if (pwErr || pwLogicErr) {
+          throw new Error(
+            formatDbError(
+              pwErr || new Error(pwLogicErr || 'تعذر تغيير كلمة مرور المدير'),
+              'تعذر تغيير كلمة مرور المدير (admin_change_admin_password)'
+            )
+          );
         }
+        setCurrentAdminPassword('');
         setNewAdminPassword('');
       }
 
-      // Re-sync local state directly from the persisted Supabase row
-      const normalizedSaved = normalizeStoreSettings(savedRow as Partial<StoreSettings>);
+      // Re-sync local state directly from the persisted payload / returned row
+      const savedObj =
+        rpcSettingsData &&
+        typeof rpcSettingsData === 'object' &&
+        !Array.isArray(rpcSettingsData) &&
+        ('store_name' in (rpcSettingsData as Record<string, unknown>) ||
+          'payment_methods' in (rpcSettingsData as Record<string, unknown>))
+          ? (rpcSettingsData as Partial<StoreSettings>)
+          : ({ ...settings, ...settingsPayload } as Partial<StoreSettings>);
+      const normalizedSaved = normalizeStoreSettings(savedObj);
       const nextForm = buildSettingsForm(normalizedSaved);
       setSettingsForm(nextForm);
       setSavedBaselineJson(JSON.stringify(nextForm));
@@ -1136,11 +1220,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveCategoryImage = async (catId: string, url: string) => {
     const cleanUrl = url.trim();
     if (cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:')) {
-      notify('لا يُسمح بحفظ صور base64 أو blob في قاعدة البيانات، استخدم رفع ImgBB فقط.');
+      notify('لا يُسمح بحفظ صور base64 أو blob في قاعدة البيانات، استخدم رفع الصورة فقط.');
       return;
     }
     if (cleanUrl && !isValidHttpsImageUrl(cleanUrl)) {
-      notify('يجب أن يكون رابط الصورة رابط HTTPS صالحاً (مثال: https://i.ibb.co/...).');
+      notify('يجب أن يكون رابط الصورة رابط HTTPS صالحاً.');
       return;
     }
 
@@ -1160,19 +1244,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
-    const { error } = await supabase
-      .from('store_settings')
-      .update({
+    const { data: rpcData, error } = await supabase.rpc('admin_update_settings', {
+      p_token: session.token,
+      p_data: {
         payment_methods: {
           ...existingPm,
           __category_images__: nextMap,
         },
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', 1);
+      },
+    });
+    const logicErr = extractRpcError(rpcData);
 
-    if (error) {
-      notify(formatDbError(error, 'تعذر حفظ صورة القسم في إعدادات المتجر'));
+    if (error || logicErr) {
+      notify(
+        formatDbError(
+          error || new Error(logicErr || 'تعذر حفظ صورة القسم'),
+          'تعذر حفظ صورة القسم (admin_update_settings)'
+        )
+      );
       return;
     }
 
@@ -1400,7 +1490,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const images = rawImages.filter(isSafeMediaUrl);
 
       if (unsafeCount > 0) {
-        notify('تم تجاهل روابط صور غير صالحة (لا يُسمح بـ base64 أو blob، استخدم ImgBB أو روابط https).');
+        notify('تم تجاهل روابط صور غير صالحة (لا يُسمح بـ base64 أو blob، استخدم رفع الصورة أو روابط HTTPS).');
       }
 
       const usedCodes = new Set<string>();
@@ -1432,45 +1522,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         updated_at: new Date().toISOString(),
       };
 
-      let savedId = prodDraft.id;
-      if (prodDraft.id) {
-        const { error } = await supabase.from('products').update(payload).eq('id', prodDraft.id);
-        if (error) throw new Error(formatDbError(error, 'تعذر تعديل المنتج'));
-      } else {
-        const { data, error } = await supabase.from('products').insert(payload).select('id').single();
-        if (error) throw new Error(formatDbError(error, 'تعذر إضافة المنتج'));
-        savedId = data?.id || '';
-      }
+      const rpcPayload = {
+        ...payload,
+        ...(prodDraft.id ? { id: prodDraft.id } : {}),
+        ...(parsedCost !== undefined
+          ? { cost_price: parsedCost }
+          : prodDraft.id && productCostsMap[prodDraft.id] !== undefined
+          ? { cost_price: null }
+          : {}),
+      };
 
-      if (savedId) {
-        if (parsedCost !== undefined) {
-          const { error: costErr } = await supabase.from('product_costs').upsert({
-            product_id: savedId,
-            cost_price: parsedCost,
-            updated_at: new Date().toISOString(),
-          });
-          if (costErr) {
-            throw new Error(
-              formatDbError(
-                costErr,
-                'تم حفظ بيانات المنتج لكن تعذر حفظ تكلفة الشراء (product_costs)'
-              )
-            );
-          }
-        } else if (prodDraft.id && productCostsMap[prodDraft.id] !== undefined) {
-          const { error: costDelErr } = await supabase
-            .from('product_costs')
-            .delete()
-            .eq('product_id', savedId);
-          if (costDelErr) {
-            throw new Error(
-              formatDbError(
-                costDelErr,
-                'تم حفظ بيانات المنتج لكن تعذر حذف تكلفة الشراء السابقة (product_costs)'
-              )
-            );
-          }
-        }
+      const { data: saveData, error: saveErr } = await supabase.rpc('admin_upsert_product', {
+        p_token: session.token,
+        p_data: rpcPayload,
+      });
+      const saveLogicErr = extractRpcError(saveData);
+      if (saveErr || saveLogicErr) {
+        throw new Error(
+          formatDbError(
+            saveErr || new Error(saveLogicErr || 'تعذر حفظ المنتج'),
+            prodDraft.id
+              ? 'تعذر تعديل المنتج (admin_upsert_product)'
+              : 'تعذر إضافة المنتج (admin_upsert_product)'
+          )
+        );
       }
 
       const wasEdit = Boolean(prodDraft.id);
@@ -1488,12 +1563,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleDeleteProduct = async (p: Product) => {
     setBusy(true);
     try {
-      const { error } = await supabase.from('products').delete().eq('id', p.id);
-      if (error) throw new Error(formatDbError(error, 'تعذر حذف المنتج'));
-      const { error: costErr } = await supabase.from('product_costs').delete().eq('product_id', p.id);
-      if (costErr) {
+      const { data: delData, error } = await supabase.rpc('admin_delete_product', {
+        p_token: session.token,
+        p_id: p.id,
+      });
+      const delLogicErr = extractRpcError(delData);
+      if (error || delLogicErr) {
         throw new Error(
-          formatDbError(costErr, `تم حذف "${p.name}" لكن تعذر حذف سجل التكلفة (product_costs)`)
+          formatDbError(
+            error || new Error(delLogicErr || 'تعذر حذف المنتج'),
+            'تعذر حذف المنتج (admin_delete_product)'
+          )
         );
       }
       if (prodDraft.id === p.id) {
@@ -1757,13 +1837,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleOrderStatus = async (orderId: string, nextStatus: OrderStatus) => {
     setBusy(true);
     try {
-      const { error } = await supabase.rpc('admin_update_order_status', {
+      const { data: stData, error } = await supabase.rpc('admin_update_order_status', {
         p_token: session.token,
         p_order_id: orderId,
-        p_status: nextStatus,
+        p_new_status: nextStatus,
       });
-      if (error) {
-        throw new Error(formatDbError(error, 'تعذر تحديث حالة الطلب عبر admin_update_order_status'));
+      const stLogicErr = extractRpcError(stData);
+      if (error || stLogicErr) {
+        throw new Error(
+          formatDbError(
+            error || new Error(stLogicErr || 'تعذر تحديث حالة الطلب'),
+            'تعذر تحديث حالة الطلب (admin_update_order_status)'
+          )
+        );
       }
       await loadAdminTables('orders');
       notify(
@@ -1820,7 +1906,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const url = await uploadImageViaProxy(file, session.token);
       if (!isValidHttpsImageUrl(url)) {
-        throw new Error('يجب أن يعيد الرفع رابط HTTPS صالحاً (مثل https://i.ibb.co/...).');
+        throw new Error('يجب أن يعيد الرفع رابط HTTPS صالحاً.');
       }
       if (target === 'card') setCatCardImgUrl(url);
       else setCatHeroImgUrl(url);
@@ -1871,30 +1957,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         is_active: catIsActive,
       };
 
-      let savedId = editingCatId || '';
-      if (editingCatId) {
-        const { error } = await supabase
-          .from('categories')
-          .update(corePayload)
-          .eq('id', editingCatId);
-        if (error) {
-          notify(formatDbError(error, 'تعذر تعديل القسم'));
-          return;
-        }
-      } else {
-        const { data, error } = await supabase
-          .from('categories')
-          .insert({
-            ...corePayload,
-            slug: slugBase || `cat-${Date.now()}`,
-          })
-          .select('id')
-          .single();
-        if (error || !data?.id) {
-          notify(formatDbError(error || new Error('لم يُعاد معرف القسم'), 'تعذر إضافة القسم'));
-          return;
-        }
-        savedId = String(data.id);
+      const { data: catData, error: catErr } = await supabase.rpc('admin_upsert_category', {
+        p_token: session.token,
+        p_data: {
+          ...corePayload,
+          ...(editingCatId
+            ? { id: editingCatId }
+            : { slug: slugBase || `cat-${Date.now()}` }),
+        },
+      });
+      const catLogicErr = extractRpcError(catData);
+      if (catErr || catLogicErr) {
+        notify(
+          formatDbError(
+            catErr || new Error(catLogicErr || 'تعذر حفظ القسم'),
+            editingCatId
+              ? 'تعذر تعديل القسم (admin_upsert_category)'
+              : 'تعذر إضافة القسم (admin_upsert_category)'
+          )
+        );
+        return;
+      }
+      const savedId = editingCatId || extractRpcId(catData);
+      if (!savedId) {
+        notify('تم حفظ القسم لكن لم يُعد معرف القسم من admin_upsert_category.');
+        await onRefreshCatalog();
+        return;
       }
 
       // Persist optional images & hero metadata safely inside store_settings.payment_methods
@@ -1913,20 +2001,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       else delete nextMetaMap[savedId];
 
       const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
-      const { error: settingsErr } = await supabase
-        .from('store_settings')
-        .update({
-          payment_methods: {
-            ...existingPm,
-            __category_images__: nextImagesMap,
-            __category_meta__: nextMetaMap,
+      const { data: setRpcData, error: settingsErr } = await supabase.rpc(
+        'admin_update_settings',
+        {
+          p_token: session.token,
+          p_data: {
+            payment_methods: {
+              ...existingPm,
+              __category_images__: nextImagesMap,
+              __category_meta__: nextMetaMap,
+            },
+            updated_at: new Date().toISOString(),
           },
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', 1);
+        }
+      );
+      const setLogicErr = extractRpcError(setRpcData);
 
-      if (settingsErr) {
-        notify(formatDbError(settingsErr, 'تم حفظ القسم لكن تعذر حفظ الصور/بيانات الهيرو'));
+      if (settingsErr || setLogicErr) {
+        notify(
+          formatDbError(
+            settingsErr || new Error(setLogicErr || 'تعذر حفظ الصور'),
+            'تم حفظ القسم لكن تعذر حفظ الصور/بيانات الهيرو (admin_update_settings)'
+          )
+        );
         await onRefreshCatalog();
         return;
       }
@@ -1944,13 +2041,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleAddBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!branchName.trim()) return;
-    const { error } = await supabase.from('branches').insert({
-      name: branchName.trim(),
-      category_id: branchCatId || null,
-      sort_order: branches.length + 1,
-      is_active: true,
+    const { data: brData, error } = await supabase.rpc('admin_upsert_branch', {
+      p_token: session.token,
+      p_data: {
+        name: branchName.trim(),
+        category_id: branchCatId || null,
+        sort_order: branches.length + 1,
+        is_active: true,
+      },
     });
-    if (error) return notify(formatDbError(error, 'تعذر إضافة الفرع'));
+    const brLogicErr = extractRpcError(brData);
+    if (error || brLogicErr) {
+      return notify(
+        formatDbError(
+          error || new Error(brLogicErr || 'تعذر إضافة الفرع'),
+          'تعذر إضافة الفرع (admin_upsert_branch)'
+        )
+      );
+    }
     setBranchName('');
     await onRefreshCatalog();
     notify('تم إضافة الفرع.');
@@ -1966,7 +2074,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         throw new Error('تم رفض رابط الصورة (لا يُسمح بـ base64 أو blob).');
       }
       setOfferDraft((prev) => ({ ...prev, image_url: url }));
-      notify('تم رفع صورة العرض عبر ImgBB بنجاح.');
+      notify('تم رفع صورة العرض بنجاح.');
     } catch (err) {
       setOfferImgError((err as Error).message || 'تعذر رفع الصورة');
     } finally {
@@ -2046,7 +2154,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     const cleanImgUrl = offerDraft.image_url.trim();
     if (cleanImgUrl && !isSafeMediaUrl(cleanImgUrl)) {
-      setOfferImgError('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع ImgBB أو رابط https خارجي.');
+      setOfferImgError('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع الصورة أو رابط HTTPS خارجي.');
       return;
     }
     if (offerDraft.target_type !== 'all' && offerDraft.target_ids.length === 0) {
@@ -2068,19 +2176,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         is_active: Boolean(offerDraft.is_active),
       };
 
-      let savedOfferId = editingOfferId || '';
-      if (editingOfferId) {
-        const { error } = await supabase.from('offers').update(payload).eq('id', editingOfferId);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase
-          .from('offers')
-          .insert(payload)
-          .select('id')
-          .single();
-        if (error) throw error;
-        savedOfferId = String(data?.id || '');
+      const { data: offData, error: offErr } = await supabase.rpc('admin_upsert_offer', {
+        p_token: session.token,
+        p_data: {
+          ...payload,
+          ...(editingOfferId ? { id: editingOfferId } : {}),
+        },
+      });
+      const offLogicErr = extractRpcError(offData);
+      if (offErr || offLogicErr) {
+        throw new Error(
+          formatDbError(
+            offErr || new Error(offLogicErr || 'تعذر حفظ العرض'),
+            'تعذر حفظ العرض (admin_upsert_offer)'
+          )
+        );
       }
+      const savedOfferId = editingOfferId || extractRpcId(offData);
 
       // Persist optional promo card image inside existing store_settings.payment_methods.__offer_images__ (zero schema changes)
       if (savedOfferId) {
@@ -2090,19 +2202,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           const nextMap = { ...offerImageOverrides };
           if (cleanImgUrl) nextMap[savedOfferId] = cleanImgUrl;
           else delete nextMap[savedOfferId];
-          const { error: imgSettingsErr } = await supabase
-            .from('store_settings')
-            .update({
-              payment_methods: {
-                ...existingPm,
-                __offer_images__: nextMap,
+          const { data: imgSetData, error: imgSettingsErr } = await supabase.rpc(
+            'admin_update_settings',
+            {
+              p_token: session.token,
+              p_data: {
+                payment_methods: {
+                  ...existingPm,
+                  __offer_images__: nextMap,
+                },
+                updated_at: new Date().toISOString(),
               },
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', 1);
-          if (imgSettingsErr) {
+            }
+          );
+          const imgSetLogicErr = extractRpcError(imgSetData);
+          if (imgSettingsErr || imgSetLogicErr) {
             throw new Error(
-              formatDbError(imgSettingsErr, 'تم حفظ العرض لكن تعذر حفظ صورة العرض في store_settings')
+              formatDbError(
+                imgSettingsErr || new Error(imgSetLogicErr || 'تعذر حفظ صورة العرض'),
+                'تم حفظ العرض لكن تعذر حفظ صورة العرض (admin_update_settings)'
+              )
             );
           }
         }
@@ -2125,15 +2244,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleToggleOfferActive = async (o: Offer) => {
     setBusy(true);
     try {
-      const { error } = await supabase
-        .from('offers')
-        .update({ is_active: !o.is_active })
-        .eq('id', o.id);
-      if (error) throw error;
+      const { data: togData, error } = await supabase.rpc('admin_upsert_offer', {
+        p_token: session.token,
+        p_data: {
+          id: o.id,
+          title: o.title,
+          description: o.description ?? null,
+          discount_type: o.discount_type,
+          discount_value: o.discount_value,
+          target_type: o.target_type,
+          target_ids: o.target_ids,
+          starts_at: o.starts_at ?? null,
+          ends_at: o.ends_at ?? null,
+          is_active: !o.is_active,
+        },
+      });
+      const togLogicErr = extractRpcError(togData);
+      if (error || togLogicErr) {
+        throw error || new Error(togLogicErr || 'تعذر تحديث حالة العرض');
+      }
       await Promise.all([loadAdminTables('offers'), onRefreshCatalog()]);
       notify(!o.is_active ? 'تم تشغيل العرض.' : 'تم إيقاف العرض مؤقتاً.');
     } catch (err) {
-      notify(formatDbError(err, 'تعذر تحديث حالة العرض'));
+      notify(formatDbError(err, 'تعذر تحديث حالة العرض (admin_upsert_offer)'));
     } finally {
       setBusy(false);
     }
@@ -2142,24 +2275,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleDeleteOffer = async (o: Offer) => {
     setBusy(true);
     try {
-      const { error } = await supabase.from('offers').delete().eq('id', o.id);
-      if (error) throw error;
+      const { data: delData, error } = await supabase.rpc('admin_delete_offer', {
+        p_token: session.token,
+        p_id: o.id,
+      });
+      const delLogicErr = extractRpcError(delData);
+      if (error || delLogicErr) {
+        throw error || new Error(delLogicErr || 'تعذر حذف العرض');
+      }
       if (offerImageOverrides[o.id]) {
         const existingPm = (settings.payment_methods || {}) as Record<string, unknown>;
         const nextMap = { ...offerImageOverrides };
         delete nextMap[o.id];
-        const { error: imgDelErr } = await supabase
-          .from('store_settings')
-          .update({
-            payment_methods: {
-              ...existingPm,
-              __offer_images__: nextMap,
+        const { data: imgDelData, error: imgDelErr } = await supabase.rpc(
+          'admin_update_settings',
+          {
+            p_token: session.token,
+            p_data: {
+              payment_methods: {
+                ...existingPm,
+                __offer_images__: nextMap,
+              },
+              updated_at: new Date().toISOString(),
             },
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', 1);
-        if (imgDelErr) {
-          throw new Error(formatDbError(imgDelErr, 'تم حذف العرض لكن تعذر تحديث store_settings'));
+          }
+        );
+        const imgDelLogicErr = extractRpcError(imgDelData);
+        if (imgDelErr || imgDelLogicErr) {
+          throw new Error(
+            formatDbError(
+              imgDelErr || new Error(imgDelLogicErr || 'تعذر تحديث الإعدادات'),
+              'تم حذف العرض لكن تعذر تحديث إعدادات الصور (admin_update_settings)'
+            )
+          );
         }
       }
       if (editingOfferId === o.id) {
@@ -2183,9 +2331,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const endsAtIso = promoBannerDraft.ends_at_local
         ? new Date(promoBannerDraft.ends_at_local).toISOString()
         : '';
-      const { error } = await supabase
-        .from('store_settings')
-        .update({
+      const { data: bannerData, error } = await supabase.rpc('admin_update_settings', {
+        p_token: session.token,
+        p_data: {
           payment_methods: {
             ...existingPm,
             __promo_banner__: {
@@ -2197,10 +2345,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             },
           },
           updated_at: new Date().toISOString(),
-        })
-        .eq('id', 1);
-      if (error) {
-        notify(formatDbError(error, 'تعذر حفظ بانر العد التنازلي'));
+        },
+      });
+      const bannerLogicErr = extractRpcError(bannerData);
+      if (error || bannerLogicErr) {
+        notify(
+          formatDbError(
+            error || new Error(bannerLogicErr || 'تعذر حفظ بانر العد التنازلي'),
+            'تعذر حفظ بانر العد التنازلي (admin_update_settings)'
+          )
+        );
         return;
       }
       await onRefreshCatalog();
@@ -2213,14 +2367,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!expDraft.title.trim()) return;
-    const { error } = await supabase.from('expenses').insert({
-      title: expDraft.title.trim(),
-      category: expDraft.category,
-      amount: Number(expDraft.amount) || 0,
-      expense_date: expDraft.expense_date,
-      notes: expDraft.notes.trim() || null,
+    const { data: expData, error } = await supabase.rpc('admin_upsert_expense', {
+      p_token: session.token,
+      p_data: {
+        title: expDraft.title.trim(),
+        category: expDraft.category,
+        amount: Number(expDraft.amount) || 0,
+        expense_date: expDraft.expense_date,
+        notes: expDraft.notes.trim() || null,
+      },
     });
-    if (error) return notify(formatDbError(error, 'تعذر تسجيل المصروف'));
+    const expLogicErr = extractRpcError(expData);
+    if (error || expLogicErr) {
+      return notify(
+        formatDbError(
+          error || new Error(expLogicErr || 'تعذر تسجيل المصروف'),
+          'تعذر تسجيل المصروف (admin_upsert_expense)'
+        )
+      );
+    }
     setExpDraft({
       title: '',
       category: 'عام',
@@ -2237,20 +2402,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!newGovName.trim()) return;
     setBusy(true);
     try {
-      const { error } = await supabase.from('governorates').insert({
-        name: newGovName.trim(),
-        shipping_fee: Math.max(0, Number(newGovFee) || 0),
-        is_active: newGovActive,
-        sort_order: allGovernorates.length + 1,
+      const { data: govData, error } = await supabase.rpc('admin_upsert_governorate', {
+        p_token: session.token,
+        p_data: {
+          name: newGovName.trim(),
+          shipping_fee: Math.max(0, Number(newGovFee) || 0),
+          is_active: newGovActive,
+          sort_order: allGovernorates.length + 1,
+        },
       });
-      if (error) throw error;
+      const govLogicErr = extractRpcError(govData);
+      if (error || govLogicErr) {
+        throw error || new Error(govLogicErr || 'تعذر إضافة المحافظة');
+      }
       setNewGovName('');
       setNewGovFee('70');
       setNewGovActive(true);
       await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
       notify('تم إضافة المحافظة بنجاح.');
     } catch (err) {
-      notify(formatDbError(err, 'تعذر إضافة المحافظة'));
+      notify(formatDbError(err, 'تعذر إضافة المحافظة (admin_upsert_governorate)'));
     } finally {
       setBusy(false);
     }
@@ -2272,20 +2443,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     setBusy(true);
     try {
-      const { error } = await supabase
-        .from('governorates')
-        .update({
+      const { data: govData, error } = await supabase.rpc('admin_upsert_governorate', {
+        p_token: session.token,
+        p_data: {
+          id: govId,
           name: editingGovDraft.name.trim(),
           shipping_fee: Math.max(0, Number(editingGovDraft.shipping_fee) || 0),
           is_active: editingGovDraft.is_active,
-        })
-        .eq('id', govId);
-      if (error) throw error;
+        },
+      });
+      const govLogicErr = extractRpcError(govData);
+      if (error || govLogicErr) {
+        throw error || new Error(govLogicErr || 'تعذر تعديل المحافظة');
+      }
       setEditingGovId(null);
       await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
       notify('تم حفظ تعديلات المحافظة.');
     } catch (err) {
-      notify(formatDbError(err, 'تعذر تعديل المحافظة'));
+      notify(formatDbError(err, 'تعذر تعديل المحافظة (admin_upsert_governorate)'));
     } finally {
       setBusy(false);
     }
@@ -2294,29 +2469,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleDeleteGov = async (gov: Governorate) => {
     setBusy(true);
     try {
-      const { error } = await supabase.from('governorates').delete().eq('id', gov.id);
-      if (error) throw error;
+      const { data: delData, error } = await supabase.rpc('admin_delete_governorate', {
+        p_token: session.token,
+        p_id: gov.id,
+      });
+      const delLogicErr = extractRpcError(delData);
+      if (error || delLogicErr) {
+        throw error || new Error(delLogicErr || 'تعذر حذف المحافظة');
+      }
       if (editingGovId === gov.id) setEditingGovId(null);
       await Promise.all([loadAdminTables('shipping'), onRefreshCatalog()]);
       notify(`تم حذف ${gov.name}.`);
     } catch (err) {
-      notify(formatDbError(err, 'تعذر حذف المحافظة'));
+      notify(formatDbError(err, 'تعذر حذف المحافظة (admin_delete_governorate)'));
     } finally {
       setBusy(false);
     }
   };
 
   const handleMarkAllLogsRead = async () => {
-    const { error } = await supabase
-      .from('activity_logs')
-      .update({ is_read: true })
-      .eq('is_read', false);
-    if (error) {
-      notify(formatDbError(error, 'تعذر تحديث السجلات'));
-      return;
+    try {
+      const { data, error } = await supabase.rpc('admin_mark_logs_read', {
+        p_token: session.token,
+      });
+      if (error) {
+        notify(formatDbError(error, 'تعذر تحديث السجلات (admin_mark_logs_read)'));
+        return;
+      }
+      if (data && typeof data === 'object' && (data as { ok?: boolean }).ok === false) {
+        notify(
+          String((data as { error?: string }).error || 'تعذر تحديث السجلات في قاعدة البيانات')
+        );
+        return;
+      }
+      setLogs((prev) => prev.map((lg) => ({ ...lg, is_read: true })));
+      await loadAdminTables('logs');
+      notify('تم تحديد جميع السجلات كمقروءة.');
+    } catch (err) {
+      notify(formatDbError(err, 'تعذر تحديث السجلات'));
     }
-    await loadAdminTables('logs');
-    notify('تم تحديد جميع السجلات كمقروءة.');
   };
 
   const shippingStopped = isStoreShippingStopped(settings);
@@ -3072,12 +3263,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  const { error } = await supabase
-                                    .from('categories')
-                                    .delete()
-                                    .eq('id', c.id);
-                                  if (error) {
-                                    notify(formatDbError(error, 'تعذر حذف القسم'));
+                                  const { data: delData, error } = await supabase.rpc(
+                                    'admin_delete_category',
+                                    {
+                                      p_token: session.token,
+                                      p_id: c.id,
+                                    }
+                                  );
+                                  const delLogicErr = extractRpcError(delData);
+                                  if (error || delLogicErr) {
+                                    notify(
+                                      formatDbError(
+                                        error || new Error(delLogicErr || 'تعذر حذف القسم'),
+                                        'تعذر حذف القسم (admin_delete_category)'
+                                      )
+                                    );
                                     return;
                                   }
                                   if (editingCatId === c.id) resetCategoryForm();
@@ -3145,12 +3345,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={async () => {
-                              const { error } = await supabase
-                                .from('branches')
-                                .delete()
-                                .eq('id', b.id);
-                              if (error) {
-                                notify(formatDbError(error, 'تعذر حذف الفرع'));
+                              const { data: delData, error } = await supabase.rpc(
+                                'admin_delete_branch',
+                                {
+                                  p_token: session.token,
+                                  p_id: b.id,
+                                }
+                              );
+                              const delLogicErr = extractRpcError(delData);
+                              if (error || delLogicErr) {
+                                notify(
+                                  formatDbError(
+                                    error || new Error(delLogicErr || 'تعذر حذف الفرع'),
+                                    'تعذر حذف الفرع (admin_delete_branch)'
+                                  )
+                                );
                                 return;
                               }
                               await onRefreshCatalog();
@@ -3513,7 +3722,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
                       <ImageIcon className="h-4 w-4 shrink-0" />
-                      <span>3. صور المنتج (حتى 4 صور — ImgBB / روابط آمنة فقط)</span>
+                      <span>3. صور المنتج (حتى 4 صور — رفع مباشر أو روابط آمنة فقط)</span>
                     </div>
                     <span className="text-[11px] text-[#6E565E]">
                       لا يُحفظ أي Base64 أو Blob في قاعدة البيانات
@@ -4113,7 +4322,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onChange={(e) => {
                           const val = e.target.value;
                           if (val.startsWith('data:') || val.startsWith('blob:')) {
-                            setOfferImgError('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع ImgBB أو رابط https.');
+                            setOfferImgError('لا يُسمح بحفظ صور base64 أو blob، استخدم رفع الصورة أو رابط HTTPS.');
                             return;
                           }
                           setOfferImgError(null);
@@ -5170,19 +5379,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {logs.length === 0 ? (
                   <p className="p-8 text-center text-xs text-[#6E565E]">لا توجد سجلات.</p>
                 ) : (
-                  logs.map((lg) => (
-                    <div key={lg.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3 text-xs">
-                      <div>
-                        <p className="font-bold">{lg.action}</p>
-                        <p className="text-[#6E565E]">
-                          {lg.actor_name || lg.actor_type || 'نظام'} · {lg.entity_type || ''}
-                        </p>
+                  logs.map((lg) => {
+                    const isUnread = lg.is_read === false;
+                    const summary = (lg as ActivityLog & { summary?: string | null }).summary;
+                    return (
+                      <div
+                        key={lg.id}
+                        className={`flex flex-wrap items-start justify-between gap-2 px-4 py-3 text-xs transition-colors ${
+                          isUnread
+                            ? 'border-r-4 border-r-[#D97706] bg-[#FFFBEB]'
+                            : 'bg-white opacity-85'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isUnread && (
+                              <span
+                                aria-label="غير مقروء"
+                                className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#D97706]"
+                              />
+                            )}
+                            <p className={isUnread ? 'font-extrabold text-[#350D19]' : 'font-semibold text-[#5C474E]'}>
+                              {summary || lg.action}
+                            </p>
+                            {isUnread && (
+                              <span className="rounded-md bg-[#4A1525] px-2 py-0.5 text-[10px] font-bold text-[#FBBF24]">
+                                جديد
+                              </span>
+                            )}
+                          </div>
+                          <p className={isUnread ? 'text-[#5C474E] font-medium' : 'text-[#8C737B]'}>
+                            {lg.actor_name || lg.actor_type || 'نظام'} · {lg.entity_type || ''}
+                            {summary ? ` · ${lg.action}` : ''}
+                          </p>
+                        </div>
+                        <span dir="ltr" className={`font-mono text-[10px] shrink-0 ${isUnread ? 'font-bold text-[#4A1525]' : 'text-[#8C737B]'}`}>
+                          {new Date(lg.created_at).toLocaleString('ar-EG')}
+                        </span>
                       </div>
-                      <span dir="ltr" className="font-mono text-[10px] text-[#8C737B]">
-                        {new Date(lg.created_at).toLocaleString('ar-EG')}
-                      </span>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -5687,20 +5923,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="border-t border-[#D6C7BE] pt-4">
-                  <label className="mb-1 block text-xs font-bold text-[#1F1216]">
+                <div className="space-y-3 border-t border-[#D6C7BE] pt-4">
+                  <p className="text-xs font-extrabold text-[#1F1216]">
                     تغيير كلمة مرور المدير (اختياري)
-                  </label>
-                  <input
-                    type="password"
-                    value={newAdminPassword}
-                    onChange={(e) => {
-                      setSaveStatus(null);
-                      setNewAdminPassword(e.target.value);
-                    }}
-                    placeholder="اتركه فارغاً لعدم التغيير"
-                    className="w-full max-w-sm rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
-                  />
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2 max-w-2xl">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-[#1F1216]">
+                        كلمة المرور الحالية {newAdminPassword.trim() ? <span className="text-[#E11D48]">*</span> : null}
+                      </label>
+                      <input
+                        type="password"
+                        required={Boolean(newAdminPassword.trim())}
+                        value={currentAdminPassword}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setCurrentAdminPassword(e.target.value);
+                        }}
+                        placeholder="مطلوبة عند تغيير كلمة المرور"
+                        className="w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-[#1F1216]">
+                        كلمة المرور الجديدة
+                      </label>
+                      <input
+                        type="password"
+                        value={newAdminPassword}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setNewAdminPassword(e.target.value);
+                        }}
+                        placeholder="اتركه فارغاً لعدم التغيير"
+                        className="w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 

@@ -73,10 +73,10 @@ export async function uploadImageViaProxy(
     const parsed = new URL(returnedUrl);
     const host = parsed.hostname.toLowerCase();
     if (parsed.protocol !== 'https:' || !(host === 'i.ibb.co' || host.endsWith('.ibb.co'))) {
-      throw new Error('الرابط العائد من ImgBB غير صالح (يجب أن يكون https://i.ibb.co/...)');
+      throw new Error('الرابط العائد من خدمة رفع الصور غير صالح');
     }
   } catch (err) {
-    if (err instanceof Error && err.message.includes('ImgBB')) throw err;
+    if (err instanceof Error && err.message.includes('خدمة رفع الصور')) throw err;
     throw new Error('الرابط العائد من خدمة رفع الصور غير صالح');
   }
   return returnedUrl;
