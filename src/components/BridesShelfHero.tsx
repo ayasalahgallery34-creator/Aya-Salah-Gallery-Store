@@ -62,6 +62,57 @@ export const StoreTrustStrip: React.FC<{ settings: StoreSettings }> = ({ setting
   );
 };
 
+export const BottomTrustCards: React.FC = () => {
+  const items = [
+    {
+      title: 'جودة أصلية ومضمونة',
+      sub: 'منتجات مختارة بعناية لبيتك',
+      color: '#4A1525',
+    },
+    {
+      title: 'شحن سريع لكل المحافظات',
+      sub: 'استلام وتوصيل مرن',
+      color: '#D97706',
+    },
+    {
+      title: 'دفع مرن وآمن',
+      sub: 'فودافون كاش · إنستا باي · عند الاستلام',
+      color: '#6B1D34',
+    },
+    {
+      title: 'ضمان ومتابعة مباشرة',
+      sub: 'خدمة عملاء عبر واتساب',
+      color: '#EA580C',
+    },
+  ];
+
+  return (
+    <section className="w-full max-w-full overflow-x-clip border-t border-[#E7DED8] bg-[#FAF7F5] text-[#1F1216]">
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+          {items.map((item) => (
+            <div
+              key={item.title}
+              className="flex min-w-0 flex-col justify-between rounded-2xl border border-[#E7DED8] bg-white p-4 shadow-sm"
+            >
+              <span
+                className="h-1.5 w-10 rounded-full"
+                style={{ backgroundColor: item.color }}
+              />
+              <div className="mt-4 sm:mt-5">
+                <p className="font-display text-sm font-extrabold text-[#1F1216]">
+                  {item.title}
+                </p>
+                <p className="mt-1 text-xs text-[#5C474E]">{item.sub}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};
+
 export const BridesShelfHero: React.FC<BridesShelfHeroProps> = ({
   settings,
   onScrollToCatalog,
@@ -75,12 +126,12 @@ export const BridesShelfHero: React.FC<BridesShelfHeroProps> = ({
       className="relative w-full max-w-full overflow-x-clip border-b border-[#E7DED8] bg-gradient-to-b from-white via-[#FAF7F5] to-[#FAF7F5] text-[#1F1216]"
     >
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:py-12">
-        <div className="grid items-stretch gap-6 sm:gap-8 lg:grid-cols-12">
+        <div className="flex min-w-0 flex-col justify-center">
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35 }}
-            className="flex min-w-0 flex-col justify-center lg:col-span-7"
+            className="flex min-w-0 flex-col justify-center"
           >
             <p className="text-xs font-extrabold tracking-wide text-[#D97706]">
               المنتجات السعودية الأصلية · الأجهزة المنزلية الحديثة
@@ -114,29 +165,6 @@ export const BridesShelfHero: React.FC<BridesShelfHeroProps> = ({
               </a>
             </div>
           </motion.div>
-
-          {/* Store Service Highlights (no duplicate category cards) */}
-          <div className="flex min-w-0 flex-col justify-center lg:col-span-5">
-            <div className="grid h-full grid-cols-1 gap-3 min-[420px]:grid-cols-2">
-              {[
-                { title: 'جودة أصلية ومضمونة', sub: 'منتجات مختارة بعناية لبيتك', color: '#4A1525' },
-                { title: 'شحن سريع لكل المحافظات', sub: freeShippingText, color: '#D97706' },
-                { title: 'دفع مرن وآمن', sub: 'فودافون كاش · إنستا باي · عند الاستلام', color: '#6B1D34' },
-                { title: 'ضمان ومتابعة مباشرة', sub: 'خدمة عملاء عبر واتساب', color: '#EA580C' },
-              ].map((item) => (
-                <div
-                  key={item.title}
-                  className="flex min-w-0 flex-col justify-between rounded-2xl border border-[#E7DED8] bg-white p-4 shadow-sm"
-                >
-                  <span className="h-1.5 w-10 rounded-full" style={{ backgroundColor: item.color }} />
-                  <div className="mt-4 sm:mt-5">
-                    <p className="font-display text-sm font-extrabold text-[#1F1216]">{item.title}</p>
-                    <p className="mt-1 text-xs text-[#5C474E]">{item.sub}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
 
         {/* Full-width trust strip */}

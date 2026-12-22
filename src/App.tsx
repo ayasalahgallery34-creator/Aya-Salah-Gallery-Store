@@ -34,7 +34,7 @@ import { getPrimaryProductImage } from './lib/productMedia';
 import { TopCategoryBar } from './components/TopCategoryBar';
 import { StoreHeader } from './components/StoreHeader';
 import { HeaderBannerCarousel } from './components/HeaderBannerCarousel';
-import { BridesShelfHero, StoreTrustStrip } from './components/BridesShelfHero';
+import { BridesShelfHero, StoreTrustStrip, BottomTrustCards } from './components/BridesShelfHero';
 import { PromoCountdownBanner } from './components/PromoCountdownBanner';
 import { PromoOffersStrip } from './components/PromoOffersStrip';
 import { CategoryCarousel } from './components/CategoryCarousel';
@@ -852,6 +852,8 @@ export default function App() {
             onToggleWishlist={handleToggleWishlist}
             onOpenAdmin={handleOpenAdmin}
           />
+
+          <BottomTrustCards />
         </main>
       )}
 
