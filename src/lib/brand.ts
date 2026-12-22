@@ -368,13 +368,13 @@ export function extractPromoMarqueeConfig(
       ? parsePromoMarqueeLines(String((raw as { text?: unknown }).text))
       : [...DEFAULT_PROMO_MARQUEE.phrases];
   const speedNum = Number(raw.speed_seconds);
-  const rawDuration = Number(raw.duration_seconds);
+  const rawDuration = Math.round(Number(raw.duration_seconds));
   const isTimed =
     raw.visibility_mode === 'timed' &&
     Number.isFinite(rawDuration) &&
-    rawDuration > 0;
+    PROMO_MARQUEE_DURATION_OPTIONS.some((opt) => opt.value > 0 && opt.value === rawDuration);
   const visibilityMode: PromoMarqueeVisibilityMode = isTimed ? 'timed' : 'permanent';
-  const durationSeconds = isTimed ? Math.min(3600, Math.round(rawDuration)) : 0;
+  const durationSeconds = isTimed ? rawDuration : 0;
 
   return {
     enabled: raw.enabled !== false,

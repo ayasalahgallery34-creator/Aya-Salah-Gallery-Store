@@ -2925,10 +2925,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const { data: bannerData, error } = await supabase.rpc('admin_update_settings', {
         p_token: session.token,
-        p_data: {
-          payment_methods: updatedPaymentMethods,
-          updated_at: new Date().toISOString(),
-        },
+        p_payment_methods: updatedPaymentMethods,
       });
       const bannerLogicErr = extractRpcError(bannerData);
       if (error || bannerLogicErr) {
@@ -2958,10 +2955,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         12,
         Math.min(90, Math.round(Number(promoMarqueeDraft.speed_seconds) || 28))
       );
-      const selectedDuration = Math.max(
-        0,
-        Math.min(3600, Math.round(Number(promoMarqueeDraft.duration_seconds) || 0))
+      const rawSelectedDuration = Math.round(Number(promoMarqueeDraft.duration_seconds) || 0);
+      const isAllowedTimed = PROMO_MARQUEE_DURATION_OPTIONS.some(
+        (opt) => opt.value > 0 && opt.value === rawSelectedDuration
       );
+      const selectedDuration = isAllowedTimed ? rawSelectedDuration : 0;
       const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
         __promo_marquee__: {
           enabled: promoMarqueeDraft.enabled,

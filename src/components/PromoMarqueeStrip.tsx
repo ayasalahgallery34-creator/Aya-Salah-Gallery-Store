@@ -50,14 +50,17 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
     return out;
   }, [cleanPhrases]);
 
-  const durationSec = Math.max(12, Math.min(90, Number(speedSeconds) || 28));
+  const cycleDurationSec = Math.max(12, Math.min(90, Number(speedSeconds) || 28));
   const phrasesSignature = cleanPhrases.join('||');
+  const roundedDuration = Math.round(Number(durationSeconds) || 0);
+  const ALLOWED_TIMED_SECONDS = [60, 120, 300, 600, 900, 1800, 3600];
   const effectiveTimedSeconds =
-    visibilityMode === 'timed' && Number.isFinite(durationSeconds) && durationSeconds > 0
-      ? Math.min(3600, Math.round(durationSeconds))
+    visibilityMode === 'timed' && ALLOWED_TIMED_SECONDS.includes(roundedDuration)
+      ? roundedDuration
       : 0;
+  const shouldHide = effectiveTimedSeconds > 0 && hiddenAfterTimeout;
 
-  // Permanent mode: never hide or unmount.
+  // Permanent mode: never hide or unmount across reloads, scroll, touch, or hover.
   // Timed mode: auto-hide only after the exact selected duration elapses.
   useEffect(() => {
     setHiddenAfterTimeout(false);
@@ -75,7 +78,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
   // Drive seamless continuous movement via requestAnimationFrame + GPU translate3d
   // so it never stalls under OS/browser prefers-reduced-motion CSS animation overrides.
   useEffect(() => {
-    if (hiddenAfterTimeout) return;
+    if (shouldHide) return;
     const trackEl = trackRef.current;
     const copyEl = copyRef.current;
     if (!trackEl || !copyEl || halfTrackItems.length === 0) return;
@@ -106,7 +109,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
       lastTime = now;
 
       if (!pausedRef.current && halfWidth > 0) {
-        const pxPerSec = Math.max(36, halfWidth / durationSec);
+        const pxPerSec = Math.max(36, halfWidth / cycleDurationSec);
         let nextOffset = (offsetRef.current ?? -halfWidth) + pxPerSec * dt;
         while (nextOffset >= 0) {
           nextOffset -= halfWidth;
@@ -124,9 +127,9 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
       window.cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
-  }, [halfTrackItems, durationSec, hiddenAfterTimeout]);
+  }, [halfTrackItems, cycleDurationSec, shouldHide]);
 
-  if (cleanPhrases.length === 0 || hiddenAfterTimeout) return null;
+  if (cleanPhrases.length === 0 || shouldHide) return null;
 
   const isProduct = variant === 'product';
 
