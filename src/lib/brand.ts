@@ -1,4 +1,4 @@
-import type { Category, HeaderBannersConfig, PaymentMethodConfig, PromoBannerConfig, StoreSettings } from '../types';
+import type { Category, HeaderBannersConfig, PaymentMethodConfig, PaymentMethodKey, PromoBannerConfig, StoreSettings } from '../types';
 
 export const BRAND_NAME = 'AYA SALAH GALLERY';
 export const BRAND_ARABIC_TAGLINE = 'المنتجات السعودية في بيتك';
@@ -99,6 +99,13 @@ export function getDefaultPaymentMethods(): Record<string, PaymentMethodConfig> 
       account_number: '',
       payment_link: '',
       instructions: 'حوّل المبلغ إلى رقم فودافون كاش ثم أرسل لقطة شاشة التحويل عبر واتساب المتجر.',
+    },
+    easycash: {
+      enabled: false,
+      label: 'إيزي كاش (بطاقات / محافظ / تقسيط)',
+      badge: 'دفع إلكتروني آمن',
+      badge_enabled: false,
+      instructions: 'ادفع إلكترونياً عبر البطاقات البنكية أو المحافظ الإلكترونية أو خطط التقسيط.',
     },
   };
 }
@@ -204,7 +211,7 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
   const defaultPm = getDefaultPaymentMethods();
   const mergedPm: Record<string, unknown> = { ...rawPm };
 
-  (['cod', 'instapay', 'vodafone_cash'] as const).forEach((key) => {
+  (['cod', 'instapay', 'vodafone_cash', 'easycash'] as const).forEach((key) => {
     const rawEntry = rawPm[key];
     const incoming =
       rawEntry && typeof rawEntry === 'object' && !Array.isArray(rawEntry)
@@ -213,7 +220,11 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
     const cleanIncoming: Partial<PaymentMethodConfig> = { ...incoming };
     const rawEnabled = (incoming as Record<string, unknown>).enabled;
     cleanIncoming.enabled =
-      rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0 ? false : true;
+      rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0
+        ? false
+        : rawEnabled === true || rawEnabled === 'true' || rawEnabled === 1
+        ? true
+        : defaultPm[key].enabled;
     if (containsLegacyToken(cleanIncoming.account_name)) {
       cleanIncoming.account_name = BRAND_NAME;
     }
@@ -225,7 +236,6 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
       ...cleanIncoming,
     };
   });
-  delete mergedPm.easycash;
 
   const normalized: StoreSettings = {
     id: raw.id ?? 1,
@@ -424,7 +434,7 @@ export function getCategoryCardImageUrl(
 
 export function getPaymentMethodConfig(
   settings: StoreSettings | null | undefined,
-  key: 'cod' | 'instapay' | 'vodafone_cash'
+  key: PaymentMethodKey
 ): PaymentMethodConfig {
   const defaults = getDefaultPaymentMethods();
   const pm = (settings?.payment_methods ?? {}) as Record<string, unknown>;
@@ -437,7 +447,12 @@ export function getPaymentMethodConfig(
   return {
     ...defaults[key],
     ...current,
-    enabled: rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0 ? false : true,
+    enabled:
+      rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0
+        ? false
+        : rawEnabled === true || rawEnabled === 'true' || rawEnabled === 1
+        ? true
+        : defaults[key].enabled,
   };
 }
 

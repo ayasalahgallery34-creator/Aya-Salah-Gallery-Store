@@ -1,4 +1,30 @@
-export type PaymentMethodKey = 'cod' | 'instapay' | 'vodafone_cash';
+export type PaymentMethodKey = 'cod' | 'instapay' | 'vodafone_cash' | 'easycash';
+
+export type EasyKashGroupKey =
+  | 'bank_cards'
+  | 'apple_pay'
+  | 'meeza'
+  | 'wallets'
+  | 'installments';
+
+export type EasyKashOptionId =
+  | 'card'
+  | 'cards'
+  | 'apple_pay'
+  | 'meeza'
+  | 'mobile_wallets'
+  | 'fawry'
+  | 'aman_cash'
+  | 'valu_direct'
+  | 'valu'
+  | 'souhoola'
+  | 'aman_installments'
+  | 'klivvr'
+  | 'tru'
+  | 'contact'
+  | 'nbe_12m'
+  | 'nbe_18m'
+  | 'unified';
 
 export interface PaymentMethodConfig {
   enabled: boolean;
@@ -11,6 +37,11 @@ export interface PaymentMethodConfig {
   badge_enabled?: boolean;
   api_key?: string;
   merchant_code?: string;
+  installment_min_amount?: number | string;
+  installment_min_amounts?: Record<string, number | string>;
+  group_badges?: Partial<Record<EasyKashGroupKey, string>>;
+  enabled_options?: Partial<Record<string, boolean>>;
+  option_labels?: Partial<Record<string, string>>;
 }
 
 export interface HeaderBannersConfig {

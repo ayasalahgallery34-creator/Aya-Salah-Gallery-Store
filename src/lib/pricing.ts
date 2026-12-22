@@ -323,3 +323,22 @@ export function formatCountdown(endsAt: string | null | undefined, nowMs = Date.
   }
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
 }
+
+export function getEffectiveInstallmentMinimum(
+  settings: StoreSettings | null | undefined,
+  optionId?: string
+): number {
+  const pm = (settings?.payment_methods ?? {}) as Record<string, Record<string, unknown>>;
+  const ek = pm.easycash;
+  if (!ek || typeof ek !== 'object') return 0;
+
+  const perOption = ek.installment_min_amounts as Record<string, unknown> | undefined;
+  if (optionId && perOption && typeof perOption === 'object') {
+    const specific = parseLocalizedNumber(perOption[optionId]);
+    if (specific !== null && specific > 0) return specific;
+  }
+
+  const fallback = parseLocalizedNumber(ek.installment_min_amount);
+  return fallback !== null && fallback > 0 ? fallback : 0;
+}
+
