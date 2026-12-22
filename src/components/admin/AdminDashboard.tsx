@@ -1630,13 +1630,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const resolveDriveBackupUrl = (): string => {
+    const fromVite = (import.meta.env.VITE_DRIVE_BACKUP_URL as string | undefined)?.trim();
     const procEnv =
       typeof globalThis !== 'undefined'
         ? (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
         : undefined;
     const fromNext = procEnv?.NEXT_PUBLIC_DRIVE_BACKUP_URL?.trim();
-    const fromVite = (import.meta.env.VITE_DRIVE_BACKUP_URL as string | undefined)?.trim();
-    return fromNext || fromVite || '';
+    return fromVite || fromNext || '';
+  };
+
+  const isHtmlResponseText = (raw: string): boolean => {
+    const sample = raw.trim().slice(0, 200).toLowerCase();
+    return sample.startsWith('<!doctype html') || sample.startsWith('<html');
   };
 
   const triggerTextDownload = (content: string, filename: string, mimeType: string) => {
@@ -1655,7 +1660,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const endpoint = resolveDriveBackupUrl();
     if (!endpoint) {
       const msg =
-        'لم يتم ضبط رابط النسخ الاحتياطي (NEXT_PUBLIC_DRIVE_BACKUP_URL أو VITE_DRIVE_BACKUP_URL) في متغيرات البيئة.';
+        'لم يتم ضبط رابط النسخ الاحتياطي (VITE_DRIVE_BACKUP_URL أو NEXT_PUBLIC_DRIVE_BACKUP_URL) في متغيرات البيئة.';
+      setDriveStatus({ type: 'error', message: msg });
+      notify(msg);
+      return;
+    }
+    if (!endpoint.startsWith('https://')) {
+      const msg = 'رابط النسخ الاحتياطي غير صالح — يجب أن يبدأ بـ https://';
       setDriveStatus({ type: 'error', message: msg });
       notify(msg);
       return;
@@ -1682,23 +1693,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const catalogCsv = buildCatalogCsvWithBom(latestProducts, meta);
       const manifestJson = buildCatalogManifestJson(latestProducts, meta);
 
+      // Use text/plain to keep Google Apps Script POST a CORS simple request (no OPTIONS preflight)
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ catalogCsv, manifestJson }),
       });
+
+      const rawText = await res.text().catch(() => '');
       if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+        throw new Error(`HTTP ${res.status}${rawText ? `: ${rawText.slice(0, 160)}` : ''}`);
+      }
+      if (isHtmlResponseText(rawText)) {
+        throw new Error(
+          'أعاد Google Apps Script صفحة HTML بدلاً من JSON — تأكد أن صلاحية النشر (Who has access: Anyone) وأنشئ New deployment.'
+        );
       }
 
       let folderUrl: string | undefined;
-      try {
-        const data = (await res.json()) as { folderUrl?: string; folder_url?: string };
+      const trimmed = rawText.trim();
+      if (trimmed.startsWith('{')) {
+        let data: {
+          ok?: boolean;
+          success?: boolean;
+          error?: string;
+          message?: string;
+          folderUrl?: string;
+          folder_url?: string;
+        };
+        try {
+          data = JSON.parse(trimmed) as typeof data;
+        } catch {
+          throw new Error('استجابة غير صالحة من نقطة النسخ الاحتياطي (JSON تالف).');
+        }
+        if (data.ok === false || data.success === false || (data.error && !data.ok && !data.success)) {
+          throw new Error(data.error || data.message || 'رفض الخادم حفظ نسخة Drive.');
+        }
         const candidate = (data.folderUrl || data.folder_url || '').trim();
         if (candidate.startsWith('https://')) folderUrl = candidate;
-      } catch {
-        // non-JSON 200 OK response is valid
       }
 
       const msg = `تم تحديث نسخة Drive بنجاح (${latestProducts.length} منتج + manifest للصور 01..04).`;
@@ -1718,7 +1752,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const endpoint = resolveDriveBackupUrl();
     if (!endpoint) {
       const msg =
-        'لم يتم ضبط رابط النسخ الاحتياطي (NEXT_PUBLIC_DRIVE_BACKUP_URL أو VITE_DRIVE_BACKUP_URL) في متغيرات البيئة.';
+        'لم يتم ضبط رابط النسخ الاحتياطي (VITE_DRIVE_BACKUP_URL أو NEXT_PUBLIC_DRIVE_BACKUP_URL) في متغيرات البيئة.';
+      setDriveStatus({ type: 'error', message: msg });
+      notify(msg);
+      return;
+    }
+    if (!endpoint.startsWith('https://')) {
+      const msg = 'رابط النسخ الاحتياطي غير صالح — يجب أن يبدأ بـ https://';
       setDriveStatus({ type: 'error', message: msg });
       notify(msg);
       return;
@@ -1728,52 +1768,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setExcelBusy('drive_pull');
     setDriveStatus(null);
     try {
-      const res = await fetch(endpoint, { method: 'GET' });
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        redirect: 'follow',
+        cache: 'no-store',
+      });
+      const rawText = await res.text().catch(() => '');
       if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+        throw new Error(`HTTP ${res.status}${rawText ? `: ${rawText.slice(0, 160)}` : ''}`);
+      }
+      if (isHtmlResponseText(rawText)) {
+        throw new Error(
+          'أعاد Google Apps Script صفحة HTML بدلاً من البيانات — تأكد أن صلاحية النشر (Who has access: Anyone) وأنشئ New deployment.'
+        );
       }
 
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      const trimmed = rawText.trim();
       let downloaded = 0;
       let folderUrl: string | undefined;
 
-      if (contentType.includes('application/json')) {
-        const data = (await res.json()) as {
+      // Apps Script may return JSON with text/plain header, so check body prefix too
+      if (contentType.includes('json') || trimmed.startsWith('{')) {
+        let data: {
+          ok?: boolean;
+          success?: boolean;
+          error?: string;
+          message?: string;
           catalogCsv?: string;
+          catalog_csv?: string;
           manifestJson?: unknown;
+          manifest_json?: unknown;
           folderUrl?: string;
           folder_url?: string;
         };
+        try {
+          data = JSON.parse(trimmed) as typeof data;
+        } catch {
+          throw new Error('استجابة غير صالحة من نقطة النسخ الاحتياطي (JSON تالف).');
+        }
+        if (data.ok === false || data.success === false || (data.error && !data.ok && !data.success)) {
+          throw new Error(data.error || data.message || 'لم يتم العثور على نسخة احتياطية صالحة.');
+        }
+
         const candidate = (data.folderUrl || data.folder_url || '').trim();
         if (candidate.startsWith('https://')) folderUrl = candidate;
 
-        if (typeof data.catalogCsv === 'string' && data.catalogCsv.trim()) {
-          const withBom = data.catalogCsv.startsWith('\uFEFF')
+        const csvContent =
+          typeof data.catalogCsv === 'string'
             ? data.catalogCsv
-            : `\uFEFF${data.catalogCsv}`;
+            : typeof data.catalog_csv === 'string'
+            ? data.catalog_csv
+            : '';
+        if (csvContent.trim()) {
+          const withBom = csvContent.startsWith('\uFEFF') ? csvContent : `\uFEFF${csvContent}`;
           triggerTextDownload(withBom, 'aya-salah-catalog.csv', 'text/csv;charset=utf-8;');
           downloaded += 1;
         }
-        if (data.manifestJson !== undefined && data.manifestJson !== null) {
+
+        const manifestValue = data.manifestJson ?? data.manifest_json;
+        if (manifestValue !== undefined && manifestValue !== null) {
           const manifestStr =
-            typeof data.manifestJson === 'string'
-              ? data.manifestJson
-              : JSON.stringify(data.manifestJson, null, 2);
-          triggerTextDownload(
-            manifestStr,
-            'aya-salah-manifest.json',
-            'application/json;charset=utf-8;'
-          );
+            typeof manifestValue === 'string'
+              ? manifestValue
+              : JSON.stringify(manifestValue, null, 2);
+          if (downloaded > 0) {
+            window.setTimeout(() => {
+              triggerTextDownload(
+                manifestStr,
+                'aya-salah-manifest.json',
+                'application/json;charset=utf-8;'
+              );
+            }, 150);
+          } else {
+            triggerTextDownload(
+              manifestStr,
+              'aya-salah-manifest.json',
+              'application/json;charset=utf-8;'
+            );
+          }
           downloaded += 1;
         }
-      } else {
-        const text = await res.text();
-        if (text.trim()) {
-          const withBom = text.startsWith('\uFEFF') ? text : `\uFEFF${text}`;
-          triggerTextDownload(withBom, 'aya-salah-catalog.csv', 'text/csv;charset=utf-8;');
-          downloaded = 1;
-        }
+      } else if (trimmed && (contentType.includes('csv') || trimmed.includes(','))) {
+        const withBom = rawText.startsWith('\uFEFF') ? rawText : `\uFEFF${rawText}`;
+        triggerTextDownload(withBom, 'aya-salah-catalog.csv', 'text/csv;charset=utf-8;');
+        downloaded = 1;
       }
 
       if (downloaded === 0) {
@@ -1814,6 +1893,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       try {
         const res = await fetch('/api/admin/catalog-excel', {
           method: 'POST',
+          cache: 'no-store',
           headers: { Authorization: `Bearer ${session.token}` },
         });
         cloudSynced = res.ok;

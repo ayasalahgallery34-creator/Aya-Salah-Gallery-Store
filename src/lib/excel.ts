@@ -143,6 +143,18 @@ function detectSpreadsheetFormat(fileName: string): 'xlsx' | 'xls' | 'csv' | 'un
 }
 
 function decodeCsvBytesSafely(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  // Handle UTF-16LE / UTF-16BE BOM from legacy Windows Excel Unicode exports
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le', { fatal: false })
+      .decode(buffer)
+      .replace(/^\uFEFF/, '');
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be', { fatal: false })
+      .decode(buffer)
+      .replace(/^\uFEFF/, '');
+  }
   const utf8Text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
   const stripped = utf8Text.replace(/^\uFEFF/, '');
   if (!stripped.includes('\uFFFD')) return stripped;
@@ -154,6 +166,17 @@ function decodeCsvBytesSafely(buffer: ArrayBuffer): string {
   } catch {
     return stripped;
   }
+}
+
+function detectCsvDelimiter(csvText: string): string {
+  const firstLine = csvText.split(/\r?\n/, 1)[0] || '';
+  const counts: [string, number][] = [
+    [',', (firstLine.match(/,/g) || []).length],
+    [';', (firstLine.match(/;/g) || []).length],
+    ['\t', (firstLine.match(/\t/g) || []).length],
+  ];
+  counts.sort((a, b) => b[1] - a[1]);
+  return counts[0][1] > 0 ? counts[0][0] : ',';
 }
 
 export async function parseProductsSpreadsheetFile(file: File): Promise<ParsedSpreadsheetResult> {
@@ -171,9 +194,10 @@ export async function parseProductsSpreadsheetFile(file: File): Promise<ParsedSp
   try {
     if (format === 'csv') {
       const csvText = decodeCsvBytesSafely(buf);
-      wb = XLSX.read(csvText, { type: 'string' });
+      const sep = detectCsvDelimiter(csvText);
+      wb = XLSX.read(csvText, { type: 'string', FS: sep, raw: false });
     } else {
-      wb = XLSX.read(buf, { type: 'array', codepage: 65001 });
+      wb = XLSX.read(buf, { type: 'array', codepage: 65001, raw: false });
     }
   } catch (err) {
     return {
@@ -202,6 +226,7 @@ export async function parseProductsSpreadsheetFile(file: File): Promise<ParsedSp
       .replace(/[أإآ]/g, 'ا')
       .replace(/ة/g, 'ه')
       .replace(/ى/g, 'ي')
+      .replace(/[_-]+/g, ' ')
       .replace(/\s+/g, ' ');
 
   const pick = (row: Record<string, unknown>, keys: string[]): string => {
