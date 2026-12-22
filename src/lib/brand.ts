@@ -366,12 +366,23 @@ export function extractPromoMarqueeConfig(
       duration_seconds: 0,
     };
   }
-  const phrases = Array.isArray(raw.phrases)
+  const enabled = parsePromoEnabledFlag(raw.enabled);
+  const parsedFromArray = Array.isArray(raw.phrases)
     ? raw.phrases.map((p) => String(p || '').trim()).filter(Boolean)
-    : typeof (raw as { text?: unknown }).text === 'string'
+    : [];
+  const parsedFromText =
+    typeof (raw as { text?: unknown }).text === 'string'
       ? parsePromoMarqueeLines(String((raw as { text?: unknown }).text))
-      : [...DEFAULT_PROMO_MARQUEE.phrases];
-  const speedNum = Number(raw.speed_seconds);
+      : [];
+  const phrases =
+    parsedFromArray.length > 0
+      ? parsedFromArray
+      : parsedFromText.length > 0
+        ? parsedFromText
+        : enabled
+          ? [...DEFAULT_PROMO_MARQUEE.phrases]
+          : [];
+  const speedNum = Number(raw.speed_seconds ?? (raw as { speed?: unknown }).speed);
   const rawDuration = Math.round(Number(raw.duration_seconds));
   const isTimed =
     raw.visibility_mode === 'timed' &&
@@ -381,7 +392,7 @@ export function extractPromoMarqueeConfig(
   const durationSeconds = isTimed ? rawDuration : 0;
 
   return {
-    enabled: parsePromoEnabledFlag(raw.enabled),
+    enabled,
     phrases,
     speed_seconds:
       Number.isFinite(speedNum) && speedNum >= 12 && speedNum <= 90

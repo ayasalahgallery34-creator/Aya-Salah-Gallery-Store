@@ -61,6 +61,7 @@ import {
 } from '../../lib/supabase';
 import { broadcastCatalogInvalidation } from '../../lib/realtimeSync';
 import {
+  DEFAULT_PROMO_MARQUEE,
   PROMO_MARQUEE_DURATION_OPTIONS,
   PROMO_MARQUEE_MODE_SPEC_KEY,
   PROMO_MARQUEE_TEXT_SPEC_KEY,
@@ -2970,25 +2971,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               !Array.isArray(localPm.__promo_marquee__)
             ? (localPm.__promo_marquee__ as Record<string, unknown>)
             : {};
-      const phrases = parsePromoMarqueeLines(promoMarqueeDraft.text);
+      const enabled = Boolean(promoMarqueeDraft.enabled);
+      const parsedDraftPhrases = parsePromoMarqueeLines(promoMarqueeDraft.text);
+      const existingRawPhrases = Array.isArray(rawPromoMarquee.phrases)
+        ? rawPromoMarquee.phrases.map((p) => String(p || '').trim()).filter(Boolean)
+        : [];
+      const phrases =
+        parsedDraftPhrases.length > 0
+          ? parsedDraftPhrases
+          : enabled
+            ? existingRawPhrases.length > 0
+              ? existingRawPhrases
+              : [...DEFAULT_PROMO_MARQUEE.phrases]
+            : [];
       const speedSeconds = Math.max(
         12,
-        Math.min(90, Math.round(Number(promoMarqueeDraft.speed_seconds) || 28))
+        Math.min(
+          90,
+          Math.round(
+            Number(promoMarqueeDraft.speed_seconds) ||
+              DEFAULT_PROMO_MARQUEE.speed_seconds ||
+              28
+          )
+        )
       );
       const rawSelectedDuration = Math.round(Number(promoMarqueeDraft.duration_seconds) || 0);
       const isAllowedTimed = PROMO_MARQUEE_DURATION_OPTIONS.some(
         (opt) => opt.value > 0 && opt.value === rawSelectedDuration
       );
       const selectedDuration = isAllowedTimed ? rawSelectedDuration : 0;
+      const nextMarqueePayload: Record<string, unknown> = {
+        ...rawPromoMarquee,
+        enabled,
+        phrases,
+        speed_seconds: speedSeconds,
+        visibility_mode: selectedDuration > 0 ? 'timed' : 'permanent',
+        duration_seconds: selectedDuration,
+      };
+      delete nextMarqueePayload.speed;
       const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
-        __promo_marquee__: {
-          ...rawPromoMarquee,
-          enabled: Boolean(promoMarqueeDraft.enabled),
-          phrases,
-          speed_seconds: speedSeconds,
-          visibility_mode: selectedDuration > 0 ? 'timed' : 'permanent',
-          duration_seconds: selectedDuration,
-        },
+        __promo_marquee__: nextMarqueePayload,
       });
       const { data: marqueeData, error } = await supabase.rpc('admin_update_settings', {
         p_token: session.token,
@@ -3004,6 +3026,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
         return;
       }
+      setPromoMarqueeDraft({
+        enabled,
+        text: phrases.join('\n'),
+        speed_seconds: speedSeconds,
+        duration_seconds: selectedDuration,
+      });
       await syncCatalogAfterMutation();
       notify('تم حفظ إعدادات الشريط الترويجي المتحرك بنجاح.');
     } finally {

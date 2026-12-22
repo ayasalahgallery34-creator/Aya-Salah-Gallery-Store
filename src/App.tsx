@@ -542,6 +542,11 @@ export default function App() {
     [settings]
   );
 
+  const promoMarquee = useMemo(
+    () => extractPromoMarqueeConfig(settings),
+    [settings]
+  );
+
   const storeCategories = useMemo(
     () => resolveStoreCategories(categories),
     [categories]
@@ -726,19 +731,15 @@ export default function App() {
         }}
       />
 
-      {!activeProduct && (() => {
-        const marquee = extractPromoMarqueeConfig(settings);
-        if (!marquee.enabled || marquee.phrases.length === 0) return null;
-        return (
-          <PromoMarqueeStrip
-            phrases={marquee.phrases}
-            speedSeconds={marquee.speed_seconds}
-            visibilityMode={marquee.visibility_mode}
-            durationSeconds={marquee.duration_seconds}
-            variant="global"
-          />
-        );
-      })()}
+      {!activeProduct && promoMarquee.enabled && promoMarquee.phrases.length > 0 && (
+        <PromoMarqueeStrip
+          phrases={promoMarquee.phrases}
+          speedSeconds={promoMarquee.speed_seconds}
+          visibilityMode={promoMarquee.visibility_mode}
+          durationSeconds={promoMarquee.duration_seconds}
+          variant="global"
+        />
+      )}
 
       <StoreHeader
         settings={settings}

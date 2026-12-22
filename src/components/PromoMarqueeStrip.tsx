@@ -23,13 +23,20 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const copyRef = useRef<HTMLDivElement | null>(null);
-  const pausedRef = useRef(false);
+  const hoverPausedRef = useRef(false);
+  const touchPausedRef = useRef(false);
+  const tabHiddenRef = useRef(false);
+  const lastTouchEndMsRef = useRef(0);
   const offsetRef = useRef<number | null>(null);
   const [hiddenAfterTimeout, setHiddenAfterTimeout] = useState(false);
 
+  const phrasesKey = JSON.stringify(
+    phrases.map((p) => String(p || '').trim()).filter(Boolean)
+  );
+
   const cleanPhrases = useMemo(
-    () => phrases.map((p) => String(p || '').trim()).filter(Boolean),
-    [phrases]
+    () => JSON.parse(phrasesKey) as string[],
+    [phrasesKey]
   );
 
   // Repeat enough full phrase cycles per half so each half exceeds wide viewports (zero end-gap)
@@ -51,7 +58,6 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
   }, [cleanPhrases]);
 
   const cycleDurationSec = Math.max(12, Math.min(90, Number(speedSeconds) || 28));
-  const phrasesSignature = cleanPhrases.join('||');
   const roundedDuration = Math.round(Number(durationSeconds) || 0);
   const ALLOWED_TIMED_SECONDS = [60, 120, 300, 600, 900, 1800, 3600];
   const effectiveTimedSeconds =
@@ -73,7 +79,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
     return () => {
       window.clearTimeout(timerId);
     };
-  }, [effectiveTimedSeconds, phrasesSignature]);
+  }, [effectiveTimedSeconds, phrasesKey]);
 
   // Drive seamless continuous movement via requestAnimationFrame + GPU translate3d
   // so it never stalls under OS/browser prefers-reduced-motion CSS animation overrides.
@@ -84,8 +90,13 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
     if (!trackEl || !copyEl || halfTrackItems.length === 0) return;
 
     let halfWidth = copyEl.getBoundingClientRect().width;
-    if (offsetRef.current === null || Math.abs(offsetRef.current) > halfWidth) {
-      offsetRef.current = halfWidth > 0 ? -halfWidth : 0;
+    if (halfWidth > 0) {
+      if (offsetRef.current === null || offsetRef.current < -halfWidth || offsetRef.current >= 0) {
+        offsetRef.current = -halfWidth;
+      }
+      trackEl.style.transform = `translate3d(${offsetRef.current}px, 0, 0)`;
+    } else if (offsetRef.current === null) {
+      offsetRef.current = 0;
     }
 
     const measure = () => {
@@ -95,20 +106,67 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
         if (offsetRef.current === null || offsetRef.current < -halfWidth || offsetRef.current >= 0) {
           offsetRef.current = -halfWidth;
         }
+        trackEl.style.transform = `translate3d(${offsetRef.current}px, 0, 0)`;
       }
     };
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     ro?.observe(copyEl);
 
+    let disposed = false;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!disposed) measure();
+      });
+    }
+
     let rafId = 0;
     let lastTime = performance.now();
+    tabHiddenRef.current = typeof document !== 'undefined' ? document.hidden : false;
+
+    const releaseTouchPause = () => {
+      touchPausedRef.current = false;
+      lastTouchEndMsRef.current = Date.now();
+    };
+
+    const handleVisibilityChange = () => {
+      const hidden = document.hidden;
+      tabHiddenRef.current = hidden;
+      if (!hidden) {
+        hoverPausedRef.current = false;
+        touchPausedRef.current = false;
+        lastTime = performance.now();
+        measure();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      hoverPausedRef.current = false;
+      touchPausedRef.current = false;
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('touchend', releaseTouchPause, { passive: true });
+    window.addEventListener('touchcancel', releaseTouchPause, { passive: true });
+    window.addEventListener('pointerup', releaseTouchPause, { passive: true });
+    window.addEventListener('pointercancel', releaseTouchPause, { passive: true });
 
     const tick = (now: number) => {
       const dt = Math.min(64, Math.max(0, now - lastTime)) / 1000;
       lastTime = now;
 
-      if (!pausedRef.current && halfWidth > 0) {
+      if (halfWidth <= 0) {
+        const nextWidth = copyEl.getBoundingClientRect().width;
+        if (nextWidth > 0) {
+          halfWidth = nextWidth;
+          offsetRef.current = -halfWidth;
+          trackEl.style.transform = `translate3d(${offsetRef.current}px, 0, 0)`;
+        }
+      }
+
+      const isPaused = hoverPausedRef.current || touchPausedRef.current || tabHiddenRef.current;
+      if (!isPaused && halfWidth > 0) {
         const pxPerSec = Math.max(36, halfWidth / cycleDurationSec);
         let nextOffset = (offsetRef.current ?? -halfWidth) + pxPerSec * dt;
         while (nextOffset >= 0) {
@@ -124,8 +182,15 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
+      disposed = true;
       window.cancelAnimationFrame(rafId);
       ro?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('touchend', releaseTouchPause);
+      window.removeEventListener('touchcancel', releaseTouchPause);
+      window.removeEventListener('pointerup', releaseTouchPause);
+      window.removeEventListener('pointercancel', releaseTouchPause);
     };
   }, [halfTrackItems, cycleDurationSec, shouldHide]);
 
@@ -138,33 +203,45 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
       role="region"
       aria-label={label}
       onMouseEnter={() => {
-        pausedRef.current = true;
+        // Ignore synthetic mouseenter fired immediately after touch interactions
+        if (Date.now() - lastTouchEndMsRef.current < 700 || touchPausedRef.current) return;
+        hoverPausedRef.current = true;
       }}
       onMouseLeave={() => {
-        pausedRef.current = false;
+        hoverPausedRef.current = false;
       }}
       onTouchStart={() => {
-        pausedRef.current = true;
+        touchPausedRef.current = true;
       }}
       onTouchEnd={() => {
-        pausedRef.current = false;
+        touchPausedRef.current = false;
+        hoverPausedRef.current = false;
+        lastTouchEndMsRef.current = Date.now();
       }}
       onTouchCancel={() => {
-        pausedRef.current = false;
+        touchPausedRef.current = false;
+        hoverPausedRef.current = false;
+        lastTouchEndMsRef.current = Date.now();
       }}
       onPointerDown={(e) => {
-        if (e.pointerType === 'touch') pausedRef.current = true;
+        if (e.pointerType === 'touch') touchPausedRef.current = true;
       }}
       onPointerUp={(e) => {
-        if (e.pointerType === 'touch') pausedRef.current = false;
+        if (e.pointerType === 'touch') {
+          touchPausedRef.current = false;
+          hoverPausedRef.current = false;
+          lastTouchEndMsRef.current = Date.now();
+        }
       }}
       onPointerCancel={() => {
-        pausedRef.current = false;
+        touchPausedRef.current = false;
+        hoverPausedRef.current = false;
+        lastTouchEndMsRef.current = Date.now();
       }}
       onPointerLeave={() => {
-        pausedRef.current = false;
+        hoverPausedRef.current = false;
       }}
-      className={`promo-marquee-wrapper relative w-full max-w-full overflow-hidden select-none bg-[#ECE2D7] text-[#350D19] ${
+      className={`promo-marquee-wrapper relative block w-full max-w-full shrink-0 min-h-[36px] overflow-hidden select-none bg-[#ECE2D7] text-[#350D19] ${
         isProduct
           ? 'rounded-xl border border-[#DCD0C2]'
           : 'border-b border-[#DCD0C2]'
@@ -173,7 +250,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
       <div
         ref={trackRef}
         dir="ltr"
-        className="promo-marquee-track py-2 text-xs font-bold tracking-wide sm:text-[13px]"
+        className="promo-marquee-track min-h-[36px] shrink-0 items-center py-2 text-xs font-bold tracking-wide sm:text-[13px]"
       >
         {[0, 1].map((copyIdx) => (
           <div
