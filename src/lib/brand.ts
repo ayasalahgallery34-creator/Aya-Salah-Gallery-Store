@@ -294,6 +294,10 @@ export const DEFAULT_PROMO_BANNER: PromoBannerConfig = {
   ends_at: '',
 };
 
+function parsePromoEnabledFlag(value: unknown): boolean {
+  return !(value === false || value === 'false' || value === 0);
+}
+
 export function extractPromoBannerConfig(
   settings: StoreSettings | null | undefined
 ): PromoBannerConfig {
@@ -303,7 +307,7 @@ export function extractPromoBannerConfig(
     return { ...DEFAULT_PROMO_BANNER };
   }
   return {
-    enabled: raw.enabled !== false,
+    enabled: parsePromoEnabledFlag(raw.enabled),
     title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : DEFAULT_PROMO_BANNER.title,
     subtitle: typeof raw.subtitle === 'string' ? raw.subtitle.trim() : DEFAULT_PROMO_BANNER.subtitle,
     cta_label:
@@ -377,7 +381,7 @@ export function extractPromoMarqueeConfig(
   const durationSeconds = isTimed ? rawDuration : 0;
 
   return {
-    enabled: raw.enabled !== false,
+    enabled: parsePromoEnabledFlag(raw.enabled),
     phrases,
     speed_seconds:
       Number.isFinite(speedNum) && speedNum >= 12 && speedNum <= 90

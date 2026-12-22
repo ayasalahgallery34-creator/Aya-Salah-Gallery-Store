@@ -669,8 +669,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   });
   const [promoBannerSaving, setPromoBannerSaving] = useState(false);
 
+  const promoBannerSyncKey = useMemo(
+    () => JSON.stringify(extractPromoBannerConfig(settings)),
+    [settings]
+  );
+
   useEffect(() => {
-    const synced = extractPromoBannerConfig(settings);
+    const synced = JSON.parse(promoBannerSyncKey) as ReturnType<typeof extractPromoBannerConfig>;
     setPromoBannerDraft({
       ...synced,
       ends_at_local: synced.ends_at && !Number.isNaN(Date.parse(synced.ends_at))
@@ -679,7 +684,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             .slice(0, 16)
         : '',
     });
-  }, [settings]);
+  }, [promoBannerSyncKey]);
 
   // Global Promo Marquee Strip draft (stored in existing store_settings.payment_methods.__promo_marquee__)
   const [promoMarqueeDraft, setPromoMarqueeDraft] = useState(() => {
@@ -696,8 +701,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   });
   const [promoMarqueeSaving, setPromoMarqueeSaving] = useState(false);
 
+  const promoMarqueeSyncKey = useMemo(
+    () => JSON.stringify(extractPromoMarqueeConfig(settings)),
+    [settings]
+  );
+
   useEffect(() => {
-    const synced = extractPromoMarqueeConfig(settings);
+    const synced = JSON.parse(promoMarqueeSyncKey) as ReturnType<typeof extractPromoMarqueeConfig>;
     setPromoMarqueeDraft({
       enabled: synced.enabled,
       text: synced.phrases.join('\n'),
@@ -707,7 +717,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           ? synced.duration_seconds
           : 0,
     });
-  }, [settings]);
+  }, [promoMarqueeSyncKey]);
 
   // Activity Logs search, staff filter & delete modal state (Items 3 & 4)
   const [logSearch, setLogSearch] = useState('');
@@ -2916,7 +2926,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
         __promo_banner__: {
           ...rawPromoBanner,
-          enabled: promoBannerDraft.enabled,
+          enabled: Boolean(promoBannerDraft.enabled),
           title: promoBannerDraft.title.trim(),
           subtitle: promoBannerDraft.subtitle.trim(),
           cta_label: promoBannerDraft.cta_label.trim() || 'تسوّق العروض',
@@ -2950,6 +2960,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
       const livePm = await loadLatestPaymentMethodsMap();
+      const rawPromoMarquee =
+        livePm.__promo_marquee__ &&
+        typeof livePm.__promo_marquee__ === 'object' &&
+        !Array.isArray(livePm.__promo_marquee__)
+          ? (livePm.__promo_marquee__ as Record<string, unknown>)
+          : localPm.__promo_marquee__ &&
+              typeof localPm.__promo_marquee__ === 'object' &&
+              !Array.isArray(localPm.__promo_marquee__)
+            ? (localPm.__promo_marquee__ as Record<string, unknown>)
+            : {};
       const phrases = parsePromoMarqueeLines(promoMarqueeDraft.text);
       const speedSeconds = Math.max(
         12,
@@ -2962,7 +2982,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const selectedDuration = isAllowedTimed ? rawSelectedDuration : 0;
       const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
         __promo_marquee__: {
-          enabled: promoMarqueeDraft.enabled,
+          ...rawPromoMarquee,
+          enabled: Boolean(promoMarqueeDraft.enabled),
           phrases,
           speed_seconds: speedSeconds,
           visibility_mode: selectedDuration > 0 ? 'timed' : 'permanent',
