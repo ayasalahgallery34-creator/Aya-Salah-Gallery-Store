@@ -113,24 +113,20 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
   return (
     <section
       aria-label="بانر العد التنازلي للعروض"
-      className="relative overflow-hidden border-b border-[#D97706]/50 bg-gradient-to-l from-[#350D19] via-[#4A1525] to-[#6B1D34] text-white"
+      className="relative w-full max-w-full overflow-hidden border-b border-[#DCD0C2] bg-[#ECE2D7] text-[#350D19]"
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_50%,rgba(217,119,6,0.22),transparent_48%),radial-gradient(circle_at_85%_20%,rgba(234,88,12,0.18),transparent_42%)]"
-      />
       <div className="relative mx-auto flex w-full max-w-7xl min-w-0 flex-col items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6 md:flex-row md:gap-4">
         {/* Title & subtitle */}
         <div className="flex min-w-0 max-w-full items-center gap-2.5 text-center md:text-right">
-          <span className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#EA580C] to-[#D97706] text-white shadow-md ring-1 ring-[#FBBF24]/50">
+          <span className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#EA580C] to-[#D97706] text-white shadow-xs">
             <Flame className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <p className="font-display text-xs font-extrabold leading-tight text-white sm:text-sm line-clamp-2 sm:line-clamp-1">
+            <p className="font-display text-xs font-extrabold leading-tight text-[#350D19] sm:text-sm line-clamp-2 sm:line-clamp-1">
               {displayTitle}
             </p>
             {displaySubtitle && (
-              <p className="mt-0.5 text-[11px] font-medium text-[#FDE68A]/95 line-clamp-1">
+              <p className="mt-0.5 text-[11px] font-semibold text-[#5C474E] line-clamp-1">
                 {displaySubtitle}
               </p>
             )}
@@ -146,18 +142,18 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
           >
             {units.map((unit, idx) => (
               <React.Fragment key={unit.label}>
-                <div className="flex min-w-[44px] flex-col items-center justify-center rounded-lg border border-[#D97706]/55 bg-[#2A0913]/90 px-2 py-1 shadow-inner sm:min-w-[48px]">
-                  <span className="font-mono text-sm font-extrabold leading-none text-[#FBBF24] tabular-nums sm:text-[15px]">
+                <div className="flex min-w-[44px] flex-col items-center justify-center rounded-lg border border-[#DCD0C2] bg-white px-2 py-1 shadow-xs sm:min-w-[48px]">
+                  <span className="font-mono text-sm font-extrabold leading-none text-[#4A1525] tabular-nums sm:text-[15px]">
                     {unit.value}
                   </span>
-                  <span className="mt-0.5 text-[9px] font-bold leading-none text-white/80">
+                  <span className="mt-0.5 text-[9px] font-bold leading-none text-[#5C474E]">
                     {unit.label}
                   </span>
                 </div>
                 {idx < units.length - 1 && (
                   <span
                     aria-hidden="true"
-                    className="font-mono text-xs font-extrabold text-[#F59E0B]/85"
+                    className="font-mono text-xs font-extrabold text-[#B45309]"
                   >
                     :
                   </span>
@@ -169,7 +165,7 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
           <button
             type="button"
             onClick={onShopOffers}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-l from-[#EA580C] to-[#D97706] px-3.5 py-2 text-xs font-extrabold text-white shadow-md ring-1 ring-[#FDE68A]/35 transition hover:brightness-110 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBBF24]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#4A1525] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#350D19] whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706]"
           >
             <span>{displayCta}</span>
             <ArrowLeft className="h-3.5 w-3.5" />

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Sparkles } from 'lucide-react';
 
 interface PromoMarqueeStripProps {
@@ -16,7 +16,10 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
   variant = 'global',
   className = '',
 }) => {
-  const [pausedByTouch, setPausedByTouch] = useState(false);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const copyRef = useRef<HTMLDivElement | null>(null);
+  const pausedRef = useRef(false);
+  const offsetRef = useRef<number | null>(null);
 
   const cleanPhrases = useMemo(
     () => phrases.map((p) => String(p || '').trim()).filter(Boolean),
@@ -41,41 +44,111 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
     return out;
   }, [cleanPhrases]);
 
+  const durationSec = Math.max(12, Math.min(90, Number(speedSeconds) || 28));
+
+  // Drive seamless continuous movement via requestAnimationFrame + GPU translate3d
+  // so it never stalls under OS/browser prefers-reduced-motion CSS animation overrides.
+  useEffect(() => {
+    const trackEl = trackRef.current;
+    const copyEl = copyRef.current;
+    if (!trackEl || !copyEl || halfTrackItems.length === 0) return;
+
+    let halfWidth = copyEl.getBoundingClientRect().width;
+    if (offsetRef.current === null || Math.abs(offsetRef.current) > halfWidth) {
+      offsetRef.current = halfWidth > 0 ? -halfWidth : 0;
+    }
+
+    const measure = () => {
+      const nextWidth = copyEl.getBoundingClientRect().width;
+      if (nextWidth > 0) {
+        halfWidth = nextWidth;
+        if (offsetRef.current === null || offsetRef.current < -halfWidth || offsetRef.current >= 0) {
+          offsetRef.current = -halfWidth;
+        }
+      }
+    };
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(copyEl);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(64, Math.max(0, now - lastTime)) / 1000;
+      lastTime = now;
+
+      if (!pausedRef.current && halfWidth > 0) {
+        const pxPerSec = Math.max(36, halfWidth / durationSec);
+        let nextOffset = (offsetRef.current ?? -halfWidth) + pxPerSec * dt;
+        while (nextOffset >= 0) {
+          nextOffset -= halfWidth;
+        }
+        offsetRef.current = nextOffset;
+        trackEl.style.transform = `translate3d(${nextOffset}px, 0, 0)`;
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [halfTrackItems, durationSec]);
+
   if (cleanPhrases.length === 0) return null;
 
-  const durationSec = Math.max(12, Math.min(90, Number(speedSeconds) || 28));
   const isProduct = variant === 'product';
 
   return (
     <div
       role="region"
       aria-label={label}
-      onTouchStart={() => setPausedByTouch(true)}
-      onTouchEnd={() => setPausedByTouch(false)}
-      onTouchCancel={() => setPausedByTouch(false)}
+      onMouseEnter={() => {
+        pausedRef.current = true;
+      }}
+      onMouseLeave={() => {
+        pausedRef.current = false;
+      }}
+      onTouchStart={() => {
+        pausedRef.current = true;
+      }}
+      onTouchEnd={() => {
+        pausedRef.current = false;
+      }}
+      onTouchCancel={() => {
+        pausedRef.current = false;
+      }}
       onPointerDown={(e) => {
-        if (e.pointerType === 'touch') setPausedByTouch(true);
+        if (e.pointerType === 'touch') pausedRef.current = true;
       }}
       onPointerUp={(e) => {
-        if (e.pointerType === 'touch') setPausedByTouch(false);
+        if (e.pointerType === 'touch') pausedRef.current = false;
       }}
-      onPointerCancel={() => setPausedByTouch(false)}
-      onPointerLeave={() => setPausedByTouch(false)}
-      className={`promo-marquee-wrapper relative w-full max-w-full overflow-hidden select-none ${
+      onPointerCancel={() => {
+        pausedRef.current = false;
+      }}
+      onPointerLeave={() => {
+        pausedRef.current = false;
+      }}
+      className={`promo-marquee-wrapper relative w-full max-w-full overflow-hidden select-none bg-[#ECE2D7] text-[#350D19] ${
         isProduct
-          ? 'rounded-xl border border-[#E2D5C8] bg-[#F4EDE6] text-[#350D19]'
-          : 'border-y border-[#350D19]/15 bg-[#350D19] text-[#FEF3C7]'
+          ? 'rounded-xl border border-[#DCD0C2]'
+          : 'border-b border-[#DCD0C2]'
       } ${className}`}
     >
       <div
+        ref={trackRef}
         dir="ltr"
-        data-paused={pausedByTouch ? 'true' : 'false'}
-        style={{ animationDuration: `${durationSec}s` }}
         className="promo-marquee-track py-2 text-xs font-bold tracking-wide sm:text-[13px]"
       >
         {[0, 1].map((copyIdx) => (
           <div
             key={`marquee-copy-${copyIdx}`}
+            ref={copyIdx === 0 ? copyRef : undefined}
             aria-hidden={copyIdx === 1}
             className="flex shrink-0 flex-nowrap items-center"
           >
@@ -85,11 +158,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
                 dir="rtl"
                 className="inline-flex shrink-0 items-center gap-3 px-4 whitespace-nowrap sm:px-6"
               >
-                <Sparkles
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    isProduct ? 'text-[#B45309]' : 'text-[#FBBF24]'
-                  }`}
-                />
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
                 <span>{phrase}</span>
               </span>
             ))}

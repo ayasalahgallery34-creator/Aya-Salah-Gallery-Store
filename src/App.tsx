@@ -726,6 +726,18 @@ export default function App() {
         }}
       />
 
+      {!activeProduct && (() => {
+        const marquee = extractPromoMarqueeConfig(settings);
+        if (!marquee.enabled || marquee.phrases.length === 0) return null;
+        return (
+          <PromoMarqueeStrip
+            phrases={marquee.phrases}
+            speedSeconds={marquee.speed_seconds}
+            variant="global"
+          />
+        );
+      })()}
+
       <StoreHeader
         settings={settings}
         searchQuery={searchQuery}
@@ -795,18 +807,6 @@ export default function App() {
               scrollToCatalog();
             }}
           />
-
-          {(() => {
-            const marquee = extractPromoMarqueeConfig(settings);
-            if (!marquee.enabled || marquee.phrases.length === 0) return null;
-            return (
-              <PromoMarqueeStrip
-                phrases={marquee.phrases}
-                speedSeconds={marquee.speed_seconds}
-                variant="global"
-              />
-            );
-          })()}
 
           <BridesShelfHero
             settings={settings}
