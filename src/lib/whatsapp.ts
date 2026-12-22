@@ -145,14 +145,27 @@ export function buildWhatsAppInvoiceMessage(
   return lines.join('\n');
 }
 
+export function normalizeWhatsAppDigits(raw: string | null | undefined): string {
+  const digits = String(raw || '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) return digits.slice(2);
+  if (digits.startsWith('20')) return digits;
+  if (digits.startsWith('0')) return `2${digits}`;
+  return digits;
+}
+
+export function resolveStoreWhatsAppNumber(
+  settings: Partial<Pick<StoreSettings, 'whatsapp_intl' | 'whatsapp_number'>> | null | undefined
+): string {
+  const fromIntl = normalizeWhatsAppDigits(settings?.whatsapp_intl);
+  if (fromIntl) return fromIntl;
+  const fromLocal = normalizeWhatsAppDigits(settings?.whatsapp_number);
+  if (fromLocal) return fromLocal;
+  return BRAND_WHATSAPP_INTL;
+}
+
 export function buildWhatsAppUrl(phoneIntl: string | undefined, message: string): string {
-  const digits = (phoneIntl || BRAND_WHATSAPP_INTL).replace(/[^\d]/g, '') || BRAND_WHATSAPP_INTL;
-  const normalized = digits.startsWith('20') ? digits : digits.startsWith('0') ? `2${digits}` : digits;
+  const normalized = normalizeWhatsAppDigits(phoneIntl) || BRAND_WHATSAPP_INTL;
   const encoded = encodeURIComponent(message);
-  const isMobile =
-    typeof navigator !== 'undefined' &&
-    /android|iphone|ipad|ipod|windows phone/i.test(navigator.userAgent);
-  return isMobile
-    ? `https://api.whatsapp.com/send?phone=${normalized}&text=${encoded}`
-    : `https://web.whatsapp.com/send?phone=${normalized}&text=${encoded}`;
+  return `https://wa.me/${normalized}?text=${encoded}`;
 }

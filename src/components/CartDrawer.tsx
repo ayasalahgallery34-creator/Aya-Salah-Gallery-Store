@@ -38,7 +38,11 @@ import {
 import { getPrimaryProductImage } from '../lib/productMedia';
 import { getPaymentMethodConfig, normalizeDigits } from '../lib/brand';
 import { supabase } from '../lib/supabase';
-import { buildWhatsAppInvoiceMessage, buildWhatsAppUrl } from '../lib/whatsapp';
+import {
+  buildWhatsAppInvoiceMessage,
+  buildWhatsAppUrl,
+  resolveStoreWhatsAppNumber,
+} from '../lib/whatsapp';
 import { resolveDisplayProductCode } from '../lib/productCode';
 
 interface CartDrawerProps {
@@ -106,6 +110,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     order: Order;
     whatsappUrl: string;
   } | null>(null);
+  const [shouldRender, setShouldRender] = useState(open);
+  const [entered, setEntered] = useState(false);
+
+  // Manage left-edge slide-in / slide-out transition state
+  useEffect(() => {
+    if (open) {
+      setShouldRender(true);
+      const raf = window.requestAnimationFrame(() => {
+        setEntered(true);
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+    setEntered(false);
+    const timer = window.setTimeout(() => {
+      setShouldRender(false);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   const codCfg = getPaymentMethodConfig(settings, 'cod');
   const instapayCfg = getPaymentMethodConfig(settings, 'instapay');
@@ -181,7 +203,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     };
   }, [items, offers, categories, branches, governorates, governorateId, settings, shippingStopped]);
 
-  if (!open) return null;
+  if (!shouldRender) return null;
 
   const handleCopyAccount = async (val: string) => {
     try {
@@ -193,11 +215,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitOrder = async () => {
+    if (submitting) return;
     setErrorMsg(null);
 
-    if (items.length === 0) return;
+    if (items.length === 0) {
+      setErrorMsg('السلة فارغة حالياً.');
+      return;
+    }
     if (summary.stockIssues.length > 0) {
       setErrorMsg(summary.stockIssues[0]);
       return;
@@ -258,29 +283,48 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         p_items: rpcItems,
       });
 
-      if (rpcError || !orderData) {
-        const msg = rpcError?.message || '';
-        if (rpcError?.code === '42501' || msg.toLowerCase().includes('row-level security')) {
-          throw new Error('تعذر تسجيل الطلب بسبب صلاحيات قاعدة البيانات (create_order_secure).');
+      const bodyErr =
+        orderData && typeof orderData === 'object' && !Array.isArray(orderData)
+          ? (orderData as Record<string, unknown>)
+          : null;
+      const bodyFailed =
+        bodyErr &&
+        (bodyErr.ok === false ||
+          bodyErr.success === false ||
+          (typeof bodyErr.error === 'string' && bodyErr.error.trim().length > 0));
+
+      if (rpcError || !orderData || bodyFailed) {
+        const errCode = String(rpcError?.code || bodyErr?.code || 'ORDER_ERROR').trim();
+        const errMessage = String(
+          rpcError?.message ||
+            bodyErr?.error ||
+            bodyErr?.message ||
+            'تعذر تسجيل الطلب على الخادم.'
+        ).trim();
+        if (errCode === '42501' || errMessage.toLowerCase().includes('row-level security')) {
+          throw new Error(`[${errCode}] تعذر تسجيل الطلب بسبب صلاحيات قاعدة البيانات: ${errMessage}`);
         }
-        throw new Error(
-          msg || 'تعذر تسجيل الطلب على الخادم. يرجى المحاولة مرة أخرى أو التواصل عبر واتساب.'
-        );
+        throw new Error(`[${errCode}] ${errMessage}`);
       }
 
-      const persistedSubtotal = Number(orderData.subtotal ?? summary.subtotal);
-      const persistedDiscount = Number(orderData.discount_total ?? summary.discountTotal);
+      const rawRecord =
+        bodyErr && bodyErr.order && typeof bodyErr.order === 'object'
+          ? (bodyErr.order as Record<string, unknown>)
+          : (bodyErr || {});
+
+      const persistedSubtotal = Number(rawRecord.subtotal ?? summary.subtotal);
+      const persistedDiscount = Number(rawRecord.discount_total ?? summary.discountTotal);
       const persistedShipping = shippingStopped
         ? 0
-        : Number(orderData.shipping_fee ?? summary.shipping.fee);
+        : Number(rawRecord.shipping_fee ?? summary.shipping.fee);
       const persistedTotal = shippingStopped
         ? persistedSubtotal
-        : Number(orderData.total_amount ?? persistedSubtotal + persistedShipping);
+        : Number(rawRecord.total_amount ?? persistedSubtotal + persistedShipping);
 
       const createdOrder: Order = {
-        id: String(orderData.id || orderData.order_id || ''),
-        order_number: Number(orderData.order_number || 0) || undefined,
-        invoice_code: orderData.invoice_code || undefined,
+        id: String(rawRecord.id || rawRecord.order_id || ''),
+        order_number: Number(rawRecord.order_number || 0) || undefined,
+        invoice_code: rawRecord.invoice_code ? String(rawRecord.invoice_code) : undefined,
         customer_name: customerName.trim(),
         customer_phone: cleanPhone,
         customer_phone_2: customerPhone2.trim() || null,
@@ -295,7 +339,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         shipping_fee: persistedShipping,
         total_amount: persistedTotal,
         status: 'new',
-        created_at: orderData.created_at || new Date().toISOString(),
+        created_at: rawRecord.created_at
+          ? String(rawRecord.created_at)
+          : new Date().toISOString(),
       };
 
       const invoiceItems: OrderItem[] = summary.computedItems.map(({ item, price, lineTotal }) => ({
@@ -327,10 +373,38 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         return;
       }
 
+      // Read raw store_settings WhatsApp fields directly so empty whatsapp_intl falls back to whatsapp_number before default
+      let waRouting: Partial<Pick<StoreSettings, 'whatsapp_intl' | 'whatsapp_number'>> = settings;
+      try {
+        const { data: liveWa } = await supabase
+          .from('store_settings')
+          .select('whatsapp_intl, whatsapp_number')
+          .eq('id', 1)
+          .maybeSingle();
+        if (liveWa && (liveWa.whatsapp_intl || liveWa.whatsapp_number)) {
+          waRouting = liveWa;
+        }
+      } catch {
+        waRouting = settings;
+      }
+
+      const targetWhatsApp = resolveStoreWhatsAppNumber(waRouting);
       const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, settings);
-      const waUrl = buildWhatsAppUrl(settings.whatsapp_intl, message);
+      const waUrl = buildWhatsAppUrl(targetWhatsApp, message);
+
       setSubmittedResult({ order: createdOrder, whatsappUrl: waUrl });
       onClearCart();
+
+      try {
+        window.location.assign(waUrl);
+      } catch {
+        const link = document.createElement('a');
+        link.href = waUrl;
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
     } catch (err) {
       setErrorMsg((err as Error).message || 'حدث خطأ أثناء إتمام الطلب.');
     } finally {
@@ -338,9 +412,23 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitOrder();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-start bg-black/50 backdrop-blur-sm">
-      <div className="flex h-full w-full max-w-lg flex-col bg-[#FAF7F5] text-[#1F1216] shadow-2xl">
+    <div
+      className={`fixed inset-0 z-50 transition-opacity duration-300 ${
+        entered ? 'bg-black/50 opacity-100 backdrop-blur-sm' : 'pointer-events-none bg-black/0 opacity-0'
+      }`}
+      aria-hidden={!open}
+    >
+      <div
+        className={`fixed inset-y-0 left-0 flex h-full w-full max-w-lg flex-col border-r border-[#D6C7BE] bg-[#FAF7F5] text-[#1F1216] shadow-2xl transition-transform duration-300 ease-out ${
+          entered ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#D97706]/35 bg-gradient-to-l from-[#350D19] via-[#4A1525] to-[#6B1D34] px-5 py-4 text-white">
           <div>
@@ -404,7 +492,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <p className="mt-1 text-xs text-[#5C474E]">أضيفي المنتجات المفضلة لديكِ لبدء الطلب.</p>
             </div>
           ) : (
-            <form id="checkout-form" onSubmit={handleSubmit} className="space-y-5">
+            <form id="checkout-form" noValidate onSubmit={handleSubmit} className="space-y-5">
               {/* Items */}
               <div className="space-y-3">
                 {summary.computedItems.map(({ item, price, lineTotal, stockNum, isOutOfStock, exceedsStock }) => {
@@ -761,12 +849,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </label>
                 )}
               </div>
-
-              {errorMsg && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">
-                  {errorMsg}
-                </div>
-              )}
             </form>
           )}
         </div>
@@ -817,9 +899,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
             </div>
 
+            {errorMsg && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700"
+              >
+                {errorMsg}
+              </div>
+            )}
+
             <button
-              type="submit"
-              form="checkout-form"
+              type="button"
+              onClick={() => void submitOrder()}
               disabled={submitting}
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] py-3 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
             >

@@ -45,6 +45,32 @@ const CART_STORAGE_KEY = 'aya_salah_gallery_cart_v1';
 const WISHLIST_STORAGE_KEY = 'aya_salah_gallery_wishlist_v1';
 const NAV_STATE_STORAGE_KEY = 'aya_salah_gallery_nav_state_v1';
 const SCROLL_STATE_STORAGE_KEY = 'aya_salah_gallery_scroll_v1';
+const ADMIN_SESSION_STORAGE_KEY = 'aya_salah_gallery_admin_session_v1';
+
+function readSavedAdminSession(): AuthSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (!parsed || typeof parsed !== 'object' || !parsed.token) {
+      window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+      return null;
+    }
+    if (parsed.expires_at && Date.parse(String(parsed.expires_at)) <= Date.now()) {
+      window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function isAdminHash(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /^#admin(\/|$)/i.test(window.location.hash || '');
+}
 
 interface SavedNavState {
   selectedCategoryId?: string | 'all';
@@ -151,10 +177,14 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Admin auth session strictly held in React memory (never persisted to localStorage)
-  const [adminSession, setAdminSession] = useState<AuthSession | null>(null);
-  const [loginOpen, setLoginOpen] = useState(false);
-  const [dashboardOpen, setDashboardOpen] = useState(false);
+  // Tab-scoped admin session persisted across reloads in sessionStorage (cleared on tab close or logout)
+  const [adminSession, setAdminSession] = useState<AuthSession | null>(() => readSavedAdminSession());
+  const [loginOpen, setLoginOpen] = useState<boolean>(
+    () => isAdminHash() && !readSavedAdminSession()
+  );
+  const [dashboardOpen, setDashboardOpen] = useState<boolean>(
+    () => isAdminHash() && Boolean(readSavedAdminSession())
+  );
   const [editingCategoryImage, setEditingCategoryImage] = useState<Category | null>(null);
 
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
@@ -264,16 +294,18 @@ export default function App() {
   }, [loadCatalog]);
 
   useEffect(() => {
-    const syncProductFromUrl = () => {
+    const syncProductFromUrl = (ev?: PopStateEvent) => {
       if (products.length === 0) return;
       const params = new URLSearchParams(window.location.search);
       const fromQuery = params.get('product');
       const hashMatch = window.location.hash.match(/product=([^&]+)/);
-      const savedProductId = !didRestoreScrollRef.current
-        ? initialNavRef.current?.activeProductId || ''
-        : '';
+      const explicitTarget = fromQuery || (hashMatch ? decodeURIComponent(hashMatch[1]) : '');
+      const isPop = Boolean(ev);
+      if (isPop && !explicitTarget && initialNavRef.current) {
+        initialNavRef.current.activeProductId = null;
+      }
       const targetId =
-        fromQuery || (hashMatch ? decodeURIComponent(hashMatch[1]) : '') || savedProductId;
+        explicitTarget || (!isPop ? initialNavRef.current?.activeProductId || '' : '');
       if (targetId) {
         const match = products.find(
           (p) => p.id === targetId || (p.product_code && p.product_code === targetId)
@@ -283,10 +315,28 @@ export default function App() {
         setActiveProduct(null);
       }
     };
+    const syncAdminFromHash = () => {
+      if (isAdminHash()) {
+        const currentSession = adminSession || readSavedAdminSession();
+        if (currentSession) {
+          if (!adminSession) setAdminSession(currentSession);
+          setDashboardOpen(true);
+          setLoginOpen(false);
+        } else {
+          setDashboardOpen(false);
+          setLoginOpen(true);
+        }
+      }
+    };
     syncProductFromUrl();
+    syncAdminFromHash();
     window.addEventListener('popstate', syncProductFromUrl);
-    return () => window.removeEventListener('popstate', syncProductFromUrl);
-  }, [products]);
+    window.addEventListener('hashchange', syncAdminFromHash);
+    return () => {
+      window.removeEventListener('popstate', syncProductFromUrl);
+      window.removeEventListener('hashchange', syncAdminFromHash);
+    };
+  }, [products, adminSession]);
 
   // Persist current route/view/filter state across reloads (never touches auth or cart)
   useEffect(() => {
@@ -313,6 +363,9 @@ export default function App() {
       else url.searchParams.delete('offers');
       if (sortBy && sortBy !== 'default') url.searchParams.set('sort', sortBy);
       else url.searchParams.delete('sort');
+      if (activeProduct) {
+        url.searchParams.set('product', activeProduct.product_code || activeProduct.id);
+      }
 
       if (url.toString() !== window.location.href) {
         window.history.replaceState(window.history.state, '', url.toString());
@@ -422,6 +475,9 @@ export default function App() {
 
   const handleOpenProductPage = useCallback((product: Product) => {
     setActiveProduct(product);
+    if (initialNavRef.current) {
+      initialNavRef.current.activeProductId = product.product_code || product.id;
+    }
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.set('product', product.product_code || product.id);
@@ -431,6 +487,9 @@ export default function App() {
 
   const handleCloseProductPage = useCallback(() => {
     setActiveProduct(null);
+    if (initialNavRef.current) {
+      initialNavRef.current.activeProductId = null;
+    }
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.delete('product');
@@ -801,6 +860,11 @@ export default function App() {
         open={loginOpen}
         onClose={() => setLoginOpen(false)}
         onSuccess={(session) => {
+          try {
+            window.sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(session));
+          } catch {
+            // ignore storage restrictions
+          }
           setAdminSession(session);
           setDashboardOpen(true);
         }}
@@ -817,6 +881,11 @@ export default function App() {
           governorates={governorates}
           onClose={() => setDashboardOpen(false)}
           onLogout={() => {
+            try {
+              window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+            } catch {
+              // ignore storage restrictions
+            }
             setAdminSession(null);
             setDashboardOpen(false);
           }}
