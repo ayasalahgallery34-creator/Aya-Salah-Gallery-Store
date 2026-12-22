@@ -427,3 +427,40 @@ export function getPaymentMethodConfig(
     ...current,
   };
 }
+
+export function normalizePaymentMethodKey(
+  raw: unknown
+): 'cod' | 'instapay' | 'vodafone_cash' | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = normalizeArabicText(raw)
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+  if (
+    cleaned === 'cod' ||
+    cleaned === 'cash' ||
+    cleaned === 'cash_on_delivery' ||
+    cleaned === 'الدفع_عند_الاستلام' ||
+    cleaned === 'عند_الاستلام'
+  ) {
+    return 'cod';
+  }
+  if (
+    cleaned === 'instapay' ||
+    cleaned === 'insta_pay' ||
+    cleaned === 'انستا_باي' ||
+    cleaned === 'انستاباي'
+  ) {
+    return 'instapay';
+  }
+  if (
+    cleaned === 'vodafone_cash' ||
+    cleaned === 'vodafone' ||
+    cleaned === 'vf_cash' ||
+    cleaned === 'فودافون_كاش' ||
+    cleaned === 'فودافون'
+  ) {
+    return 'vodafone_cash';
+  }
+  return null;
+}

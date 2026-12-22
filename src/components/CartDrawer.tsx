@@ -33,7 +33,12 @@ import {
   isStoreShippingStopped,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
-import { getPaymentMethodConfig, normalizeDigits, normalizeStoreSettings } from '../lib/brand';
+import {
+  getPaymentMethodConfig,
+  normalizeDigits,
+  normalizePaymentMethodKey,
+  normalizeStoreSettings,
+} from '../lib/brand';
 import { supabase } from '../lib/supabase';
 import {
   buildWhatsAppInvoiceMessage,
@@ -238,6 +243,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
+    const canonicalPaymentMethod = normalizePaymentMethodKey(paymentMethod);
+    if (!canonicalPaymentMethod) {
+      setErrorMsg('يرجى اختيار وسيلة دفع صالحة (الدفع عند الاستلام، إنستا باي، أو فودافون كاش).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const rpcItems = summary.computedItems.map(({ item, price }) => ({
@@ -251,15 +262,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         original_price: price.compareAtPrice ?? price.basePrice,
       }));
 
+      const combinedNotes =
+        [address.trim() ? `العنوان: ${address.trim()}` : '', notes.trim()]
+          .filter(Boolean)
+          .join(' | ') || null;
+
       const { data: orderData, error: rpcError } = await supabase.rpc('create_order_secure', {
         p_customer_name: customerName.trim(),
         p_customer_phone: cleanPhone,
         p_customer_phone_2: normalizeDigits(customerPhone2).replace(/[^\d+]/g, '') || null,
         p_governorate_id: shippingStopped ? null : governorateId,
-        p_address: address.trim(),
-        p_notes: notes.trim() || null,
-        p_payment_method: paymentMethod,
-        p_payment_channel: null,
+        p_notes: combinedNotes,
+        p_payment_method: canonicalPaymentMethod,
         p_items: rpcItems,
       });
 
@@ -311,7 +325,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         governorate_name: summary.selectedGov?.name || null,
         address: address.trim(),
         notes: notes.trim() || null,
-        payment_method: paymentMethod,
+        payment_method: canonicalPaymentMethod,
         payment_channel: null,
         payment_status: null,
         subtotal: persistedSubtotal,

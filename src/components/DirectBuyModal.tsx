@@ -33,7 +33,12 @@ import {
   isStoreShippingStopped,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
-import { getPaymentMethodConfig, normalizeDigits, normalizeStoreSettings } from '../lib/brand';
+import {
+  getPaymentMethodConfig,
+  normalizeDigits,
+  normalizePaymentMethodKey,
+  normalizeStoreSettings,
+} from '../lib/brand';
 import { supabase } from '../lib/supabase';
 import {
   buildWhatsAppInvoiceMessage,
@@ -264,6 +269,12 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       return;
     }
 
+    const canonicalPaymentMethod = normalizePaymentMethodKey(directPaymentMethod);
+    if (!canonicalPaymentMethod) {
+      setDirectError('يرجى اختيار وسيلة دفع صالحة (الدفع عند الاستلام، إنستا باي، أو فودافون كاش).');
+      return;
+    }
+
     setDirectSubmitting(true);
     try {
       const { product, variant, safeQty, price } = directSummary;
@@ -280,15 +291,18 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         },
       ];
 
+      const combinedNotes =
+        [directAddress.trim() ? `العنوان: ${directAddress.trim()}` : '', directNotes.trim()]
+          .filter(Boolean)
+          .join(' | ') || null;
+
       const { data: orderData, error: rpcError } = await supabase.rpc('create_order_secure', {
         p_customer_name: directName.trim(),
         p_customer_phone: cleanPhone,
         p_customer_phone_2: normalizeDigits(directPhone2).replace(/[^\d+]/g, '') || null,
         p_governorate_id: shippingStopped ? null : directGovId,
-        p_address: directAddress.trim(),
-        p_notes: directNotes.trim() || null,
-        p_payment_method: directPaymentMethod,
-        p_payment_channel: null,
+        p_notes: combinedNotes,
+        p_payment_method: canonicalPaymentMethod,
         p_items: rpcItems,
       });
 
@@ -337,7 +351,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         governorate_name: directSummary.selectedGov?.name || null,
         address: directAddress.trim(),
         notes: directNotes.trim() || null,
-        payment_method: directPaymentMethod,
+        payment_method: canonicalPaymentMethod,
         payment_channel: null,
         payment_status: null,
         subtotal: persistedSubtotal,
