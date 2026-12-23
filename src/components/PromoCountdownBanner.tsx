@@ -113,20 +113,20 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
   return (
     <section
       aria-label="بانر العد التنازلي للعروض"
-      className="relative w-full max-w-full overflow-hidden border-b border-[#DCD0C2] bg-[#ECE2D7] text-[#350D19]"
+      className="relative w-full max-w-full overflow-hidden border-y border-[#7F1D1D] bg-gradient-to-l from-[#991B1B] via-[#DC2626] to-[#B91C1C] text-white shadow-sm"
     >
       <div className="relative mx-auto flex w-full max-w-7xl min-w-0 flex-col items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6 md:flex-row md:gap-4">
         {/* Title & subtitle */}
         <div className="flex min-w-0 max-w-full items-center gap-2.5 text-center md:text-right">
-          <span className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#EA580C] to-[#D97706] text-white shadow-xs">
+          <span className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-[#FDE047] ring-1 ring-white/25 shadow-xs">
             <Flame className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <p className="font-display text-xs font-extrabold leading-tight text-[#350D19] sm:text-sm line-clamp-2 sm:line-clamp-1">
+            <p className="font-display text-xs font-extrabold leading-tight text-white sm:text-sm line-clamp-2 sm:line-clamp-1">
               {displayTitle}
             </p>
             {displaySubtitle && (
-              <p className="mt-0.5 text-[11px] font-semibold text-[#5C474E] line-clamp-1">
+              <p className="mt-0.5 text-[11px] font-semibold text-[#FEE2E2] line-clamp-1">
                 {displaySubtitle}
               </p>
             )}
@@ -142,8 +142,8 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
           >
             {units.map((unit, idx) => (
               <React.Fragment key={unit.label}>
-                <div className="flex min-w-[44px] flex-col items-center justify-center rounded-lg border border-[#DCD0C2] bg-white px-2 py-1 shadow-xs sm:min-w-[48px]">
-                  <span className="font-mono text-sm font-extrabold leading-none text-[#4A1525] tabular-nums sm:text-[15px]">
+                <div className="flex min-w-[44px] flex-col items-center justify-center rounded-lg border border-white/30 bg-white px-2 py-1 shadow-xs sm:min-w-[48px]">
+                  <span className="font-mono text-sm font-extrabold leading-none text-[#991B1B] tabular-nums sm:text-[15px]">
                     {unit.value}
                   </span>
                   <span className="mt-0.5 text-[9px] font-bold leading-none text-[#5C474E]">
@@ -153,7 +153,7 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
                 {idx < units.length - 1 && (
                   <span
                     aria-hidden="true"
-                    className="font-mono text-xs font-extrabold text-[#B45309]"
+                    className="font-mono text-xs font-extrabold text-[#FDE047]"
                   >
                     :
                   </span>
@@ -165,7 +165,7 @@ export const PromoCountdownBanner: React.FC<PromoCountdownBannerProps> = ({
           <button
             type="button"
             onClick={onShopOffers}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#4A1525] px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#350D19] whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-[#991B1B] shadow-xs transition hover:bg-[#FEE2E2] whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDE047]"
           >
             <span>{displayCta}</span>
             <ArrowLeft className="h-3.5 w-3.5" />
