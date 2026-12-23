@@ -6,7 +6,6 @@ import {
   MessageCircle,
   Lock,
   Star,
-  ZoomIn,
   Zap,
   Heart,
   ChevronLeft,
@@ -30,7 +29,6 @@ import { getPrimaryProductImage, getProductImages } from '../lib/productMedia';
 import { getDeterministicProductReviews } from '../lib/productReviews';
 import type { ProductSortKey } from '../lib/storeFilters';
 import { resolveStoreWhatsAppNumber } from '../lib/whatsapp';
-import { ProductImageLightbox } from './ProductImageLightbox';
 
 interface StorefrontCatalogProps {
   settings: StoreSettings;
@@ -65,9 +63,7 @@ interface ProductCardImageFrameProps {
   isWishlisted: boolean;
   hasDiscount: boolean;
   discountPercent: number;
-  lightboxOpen: boolean;
   onOpenProduct: (product: Product) => void;
-  onOpenLightbox: (product: Product, images: string[], index: number) => void;
   onToggleWishlist: (productId: string) => void;
 }
 
@@ -78,9 +74,7 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
   isWishlisted,
   hasDiscount,
   discountPercent,
-  lightboxOpen,
   onOpenProduct,
-  onOpenLightbox,
   onToggleWishlist,
 }) => {
   const [imgIdx, setImgIdx] = useState(0);
@@ -123,9 +117,9 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
     setIsDragging(false);
   }, [product.id, count]);
 
-  // Gentle auto-cycle for products with 2+ images (paused on hover/touch/drag/focus/lightbox)
+  // Gentle auto-cycle for products with 2+ images (paused on hover/touch/drag/focus)
   useEffect(() => {
-    if (count < 2 || isPaused || isDragging || lightboxOpen) return;
+    if (count < 2 || isPaused || isDragging) return;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -136,7 +130,7 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
       setImgIdx((prev) => (prev + 1) % count);
     }, 4500);
     return () => window.clearInterval(timer);
-  }, [count, isPaused, isDragging, lightboxOpen]);
+  }, [count, isPaused, isDragging]);
 
   const showImageToLeft = () => {
     if (count <= 1) return;
@@ -164,6 +158,20 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && !pointerStartRef.current) {
+      if (count < 2) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      // Right-to-left physical mapping aligned with reversedSlides & dir="rtl" dots:
+      // right edge -> image 0, moving left -> images 1..N-1
+      const relFromRight = Math.max(
+        0,
+        Math.min(0.999, (rect.right - e.clientX) / rect.width)
+      );
+      const nextIdx = Math.floor(relFromRight * count);
+      if (nextIdx !== safeImgIdx) setImgIdx(nextIdx);
+      return;
+    }
     const start = pointerStartRef.current;
     if (!start || start.pointerId !== e.pointerId || count <= 1) return;
     const dx = e.clientX - start.x;
@@ -206,11 +214,7 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
       swipedRef.current = false;
       return;
     }
-    if (count > 0) {
-      onOpenLightbox(product, slides, safeImgIdx);
-    } else {
-      onOpenProduct(product);
-    }
+    onOpenProduct(product);
   };
 
   return (
@@ -233,8 +237,8 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
       <button
         type="button"
         onClick={handleImageClick}
-        aria-label={count > 0 ? `عرض صور ${product.name} بملء الشاشة` : `عرض تفاصيل ${product.name}`}
-        className="relative block h-full w-full overflow-hidden text-right cursor-zoom-in"
+        aria-label={`عرض تفاصيل ${product.name}`}
+        className="relative block h-full w-full overflow-hidden text-right cursor-pointer"
       >
         {count > 0 ? (
           <div
@@ -350,24 +354,6 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
         </>
       )}
 
-      {/* Zoom/lightbox icon — bottom-right */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (count > 0) {
-            onOpenLightbox(product, slides, safeImgIdx);
-          } else {
-            onOpenProduct(product);
-          }
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-        aria-label={`تكبير صور ${product.name}`}
-        className="absolute bottom-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#4A1525] shadow-xs transition hover:border-[#D97706] hover:text-[#D97706] cursor-pointer"
-      >
-        <ZoomIn className="h-4 w-4" />
-      </button>
-
       {/* Image indicator dots — centered along bottom edge (RTL order matching gallery strip) */}
       <div
         dir="rtl"
@@ -431,11 +417,6 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
   onOpenAdmin,
 }) => {
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
-  const [lightboxState, setLightboxState] = useState<{
-    productName: string;
-    images: string[];
-    index: number;
-  } | null>(null);
 
   const visibleBranches =
     selectedCategoryId === 'all'
@@ -639,11 +620,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                   isWishlisted={isWishlisted}
                   hasDiscount={pricing.hasDiscount}
                   discountPercent={pricing.discountPercent}
-                  lightboxOpen={Boolean(lightboxState)}
                   onOpenProduct={onOpenProduct}
-                  onOpenLightbox={(prod, imgs, idx) =>
-                    setLightboxState({ productName: prod.name, images: imgs, index: idx })
-                  }
                   onToggleWishlist={onToggleWishlist}
                 />
 
@@ -790,16 +767,6 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
         </div>
       )}
 
-      <ProductImageLightbox
-        open={Boolean(lightboxState)}
-        images={lightboxState?.images || []}
-        activeIndex={lightboxState?.index || 0}
-        productName={lightboxState?.productName || ''}
-        onClose={() => setLightboxState(null)}
-        onIndexChange={(nextIndex) =>
-          setLightboxState((prev) => (prev ? { ...prev, index: nextIndex } : prev))
-        }
-      />
     </section>
   );
 };
