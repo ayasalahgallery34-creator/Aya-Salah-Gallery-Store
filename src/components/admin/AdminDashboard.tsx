@@ -33,6 +33,9 @@ import {
   FileSpreadsheet,
   Pencil,
   Image as ImageIcon,
+  ImagePlus,
+  ArrowRight,
+  ArrowLeft,
   Printer,
 } from 'lucide-react';
 import type {
@@ -501,10 +504,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     stock_quantity: '10',
     warranty: 'ضمان عامين',
     description: '',
-    img1: '',
-    img2: '',
-    img3: '',
-    img4: '',
+    images: [] as string[],
     specsRows: [] as SpecRowDraft[],
     is_featured: false,
     is_active: true,
@@ -518,6 +518,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     makeEmptyProdDraft(categories[0]?.id || '')
   );
   const [warrantyCustomMode, setWarrantyCustomMode] = useState(false);
+  const [prodSingleImageUrl, setProdSingleImageUrl] = useState('');
+  const [prodImagesUploading, setProdImagesUploading] = useState(false);
+  const [prodSingleImageUploading, setProdSingleImageUploading] = useState(false);
+  const [prodImageError, setProdImageError] = useState<string | null>(null);
+  const prodMultiFileRef = useRef<HTMLInputElement | null>(null);
+  const prodSingleFileRef = useRef<HTMLInputElement | null>(null);
 
   const liveProducts = adminProductsLoaded ? adminProducts : products;
 
@@ -1373,6 +1379,136 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     notify('تم تحديث صورة القسم بنجاح.');
   };
 
+  const validateProductHttpsUrl = (raw: string): { valid: boolean; url: string; reason?: string } => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return { valid: false, url: '', reason: 'يرجى إدخال رابط صورة يبدأ بـ https://' };
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('data:') || lower.startsWith('blob:') || lower.startsWith('javascript:')) {
+      return {
+        valid: false,
+        url: '',
+        reason: 'لا يُسمح بحفظ صور base64 أو blob. استخدم رفع الصورة أو رابط https:// عام.',
+      };
+    }
+    if (trimmed.startsWith('/')) {
+      return {
+        valid: false,
+        url: '',
+        reason: 'لا يُسمح بالمسارات المحلية (مثل /src/assets أو /starter-images). ارفع الصورة عبر زر الرفع أو أدخل رابط https:// عام.',
+      };
+    }
+    if (lower.startsWith('http://')) {
+      return {
+        valid: false,
+        url: '',
+        reason: 'يجب استخدام رابط HTTPS آمن فقط (يُمنع http://).',
+      };
+    }
+    if (!isValidHttpsImageUrl(trimmed)) {
+      return {
+        valid: false,
+        url: '',
+        reason: 'الرابط غير صالح. أدخل رابط صورة عام يبدأ بـ https://.',
+      };
+    }
+    return { valid: true, url: trimmed };
+  };
+
+  const handleUploadProductImages = async (files: FileList | null, mode: 'multi' | 'single') => {
+    if (!files || files.length === 0) return;
+    const selected = Array.from(files);
+    const cleanToken = String(session.token || '').trim();
+    if (!cleanToken) {
+      setProdImageError('يرجى تسجيل الدخول كمدير لرفع الصور.');
+      if (mode === 'multi' && prodMultiFileRef.current) prodMultiFileRef.current.value = '';
+      if (mode === 'single' && prodSingleFileRef.current) prodSingleFileRef.current.value = '';
+      return;
+    }
+
+    setProdImageError(null);
+    if (mode === 'multi') setProdImagesUploading(true);
+    else setProdSingleImageUploading(true);
+
+    const uploadedUrls: string[] = [];
+    const errors: string[] = [];
+    try {
+      for (const file of selected) {
+        try {
+          const uploadedUrl = await uploadImageViaProxy(file, cleanToken);
+          const check = validateProductHttpsUrl(uploadedUrl);
+          if (!check.valid) {
+            errors.push(`${file.name}: ${check.reason || 'رابط غير صالح'}`);
+            continue;
+          }
+          uploadedUrls.push(check.url);
+        } catch (err) {
+          errors.push(`${file.name}: ${(err as Error).message || 'تعذر رفع الصورة'}`);
+        }
+      }
+
+      if (uploadedUrls.length > 0) {
+        setProdDraft((prev) => {
+          const merged = [...prev.images];
+          for (const u of uploadedUrls) {
+            if (!merged.includes(u)) merged.push(u);
+          }
+          return { ...prev, images: merged };
+        });
+        notify(
+          uploadedUrls.length === 1
+            ? 'تم رفع الصورة عبر ImgBB وإضافتها برابط HTTPS.'
+            : `تم رفع ${uploadedUrls.length} صور عبر ImgBB وإضافتها بروابط HTTPS.`
+        );
+      }
+
+      if (errors.length > 0) {
+        setProdImageError(errors.join(' | '));
+      }
+    } finally {
+      if (mode === 'multi') {
+        setProdImagesUploading(false);
+        if (prodMultiFileRef.current) prodMultiFileRef.current.value = '';
+      } else {
+        setProdSingleImageUploading(false);
+        if (prodSingleFileRef.current) prodSingleFileRef.current.value = '';
+      }
+    }
+  };
+
+  const handleAddProductImageUrl = () => {
+    const check = validateProductHttpsUrl(prodSingleImageUrl);
+    if (!check.valid) {
+      setProdImageError(check.reason || 'رابط الصورة غير صالح.');
+      return;
+    }
+    setProdImageError(null);
+    setProdDraft((prev) =>
+      prev.images.includes(check.url)
+        ? prev
+        : { ...prev, images: [...prev.images, check.url] }
+    );
+    setProdSingleImageUrl('');
+  };
+
+  const handleMoveProductImage = (idx: number, direction: -1 | 1) => {
+    setProdDraft((prev) => {
+      const target = idx + direction;
+      if (target < 0 || target >= prev.images.length) return prev;
+      const next = [...prev.images];
+      const temp = next[idx];
+      next[idx] = next[target];
+      next[target] = temp;
+      return { ...prev, images: next };
+    });
+  };
+
+  const handleRemoveProductImage = (idx: number) => {
+    setProdDraft((prev) => ({
+      ...prev,
+      images: prev.images.filter((_, i) => i !== idx),
+    }));
+  };
+
   const handleAddVariant = () => {
     setProdDraft((prev) => ({
       ...prev,
@@ -1447,7 +1583,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleStartEditProduct = (p: Product) => {
     const imgs = Array.isArray(p.images) ? p.images : [];
-    const safeImgs = imgs.map((u) => String(u || '').trim()).filter(isSafeMediaUrl);
+    const safeImgs = imgs
+      .map((u) => String(u || '').trim())
+      .filter((u) => validateProductHttpsUrl(u).valid);
+    const skippedLegacyCount = imgs.filter((u) => {
+      const trimmed = String(u || '').trim();
+      return Boolean(trimmed) && !validateProductHttpsUrl(trimmed).valid;
+    }).length;
+    setProdSingleImageUrl('');
+    setProdImageError(
+      skippedLegacyCount > 0
+        ? `تم استبعاد ${skippedLegacyCount} رابط/مسار غير HTTPS من النموذج. ارفع الصورة عبر ImgBB أو أضف رابط https://.`
+        : null
+    );
     const visibleSpecs = getVisibleProductSpecs(p).map((s, idx) => ({
       id: `sp-${p.id}-${idx}`,
       key: s.key,
@@ -1475,10 +1623,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       stock_quantity: String(p.stock_quantity ?? 0),
       warranty: existingWarranty,
       description: p.description || '',
-      img1: safeImgs[0] || '',
-      img2: safeImgs[1] || '',
-      img3: safeImgs[2] || '',
-      img4: safeImgs[3] || '',
+      images: safeImgs,
       specsRows: visibleSpecs,
       is_featured: Boolean(p.is_featured),
       is_active: p.is_active !== false,
@@ -1595,14 +1740,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         extraSpecs[PROMO_MARQUEE_MODE_SPEC_KEY] = 'hidden';
       }
 
-      const rawImages = [prodDraft.img1, prodDraft.img2, prodDraft.img3, prodDraft.img4]
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const unsafeCount = rawImages.filter((s) => !isSafeMediaUrl(s)).length;
-      const images = rawImages.filter(isSafeMediaUrl);
+      const rawImages = prodDraft.images.map((s) => String(s || '').trim()).filter(Boolean);
+      const images: string[] = [];
+      let unsafeCount = 0;
+      for (const candidate of rawImages) {
+        if (validateProductHttpsUrl(candidate).valid) {
+          if (!images.includes(candidate)) images.push(candidate);
+        } else {
+          unsafeCount += 1;
+        }
+      }
 
       if (unsafeCount > 0) {
-        notify('تم تجاهل روابط صور غير صالحة (لا يُسمح بـ base64 أو blob، استخدم رفع الصورة أو روابط HTTPS).');
+        notify('تم رفض وحذف روابط صور غير صالحة (لا يُسمح بالمسارات المحلية أو base64 أو blob أو http:// — روابط HTTPS فقط).');
       }
 
       const usedCodes = new Set<string>();
@@ -1663,6 +1813,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const wasEdit = Boolean(prodDraft.id);
       setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
       setWarrantyCustomMode(false);
+      setProdSingleImageUrl('');
+      setProdImageError(null);
       await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
       notify(wasEdit ? 'تم حفظ تعديلات المنتج ومزامنته مباشرة مع المتجر وExcel.' : 'تم إضافة المنتج ومزامنته مباشرة مع المتجر وExcel.');
     } catch (err) {
@@ -1691,6 +1843,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (prodDraft.id === p.id) {
         setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
         setWarrantyCustomMode(false);
+        setProdSingleImageUrl('');
+        setProdImageError(null);
       }
       await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
       notify(`تم حذف المنتج "${p.name}".`);
@@ -4411,6 +4565,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onClick={() => {
                         setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
                         setWarrantyCustomMode(false);
+                        setProdSingleImageUrl('');
+                        setProdImageError(null);
                       }}
                       className="min-h-[40px] rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2 text-xs font-bold text-[#3B242B] hover:bg-[#F0E9E4] cursor-pointer"
                     >
@@ -4655,40 +4811,147 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {/* Section 3: Multi-Image Uploader */}
                 <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
-                      <ImageIcon className="h-4 w-4 shrink-0" />
-                      <span>3. صور المنتج (حتى 4 صور — رفع مباشر أو روابط آمنة فقط)</span>
+                    <label className="text-xs font-extrabold text-[#1F1216]">
+                      صور المنتج ({prodDraft.images.length}) — يمكنك إضافة أكثر من صورة وترتيبها
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={prodMultiFileRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => void handleUploadProductImages(e.target.files, 'multi')}
+                      />
+                      <button
+                        type="button"
+                        disabled={prodImagesUploading || prodSingleImageUploading}
+                        onClick={() => prodMultiFileRef.current?.click()}
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-[#067A5B] px-4 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#05634A] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        {prodImagesUploading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ImagePlus className="h-4 w-4" />
+                        )}
+                        <span>{prodImagesUploading ? 'جاري الرفع...' : 'رفع عدة صور معاً'}</span>
+                      </button>
                     </div>
-                    <span className="text-[11px] text-[#6E565E]">
-                      لا يُحفظ أي Base64 أو Blob في قاعدة البيانات
-                    </span>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <ImageUploadField
-                      label="صورة 1 (الرئيسية)"
-                      value={prodDraft.img1}
-                      sessionToken={session.token}
-                      onChange={(url) => setProdDraft({ ...prodDraft, img1: url })}
-                    />
-                    <ImageUploadField
-                      label="صورة 2"
-                      value={prodDraft.img2}
-                      sessionToken={session.token}
-                      onChange={(url) => setProdDraft({ ...prodDraft, img2: url })}
-                    />
-                    <ImageUploadField
-                      label="صورة 3"
-                      value={prodDraft.img3}
-                      sessionToken={session.token}
-                      onChange={(url) => setProdDraft({ ...prodDraft, img3: url })}
-                    />
-                    <ImageUploadField
-                      label="صورة 4"
-                      value={prodDraft.img4}
-                      sessionToken={session.token}
-                      onChange={(url) => setProdDraft({ ...prodDraft, img4: url })}
-                    />
+                  {prodDraft.images.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                      {prodDraft.images.map((url, idx) => (
+                        <div
+                          key={`${url}-${idx}`}
+                          className="group relative flex flex-col overflow-hidden rounded-xl border border-[#D6C7BE] bg-[#FAF7F5]"
+                        >
+                          <div className="relative aspect-square w-full overflow-hidden bg-white p-1.5">
+                            <img
+                              src={url}
+                              alt={`صورة المنتج ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-contain"
+                            />
+                            {idx === 0 && (
+                              <span className="absolute right-1.5 top-1.5 rounded-md bg-[#0B241A] px-1.5 py-0.5 text-[10px] font-bold text-[#FBD148]">
+                                رئيسية
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-1 border-t border-[#E7DED8] bg-[#FAF7F5] px-1.5 py-1">
+                            <div className="flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveProductImage(idx, -1)}
+                                title="تقديم الصورة"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#D6C7BE] bg-white text-[#1F1216] hover:border-[#067A5B] disabled:opacity-40 cursor-pointer"
+                              >
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === prodDraft.images.length - 1}
+                                onClick={() => handleMoveProductImage(idx, 1)}
+                                title="تأخير الصورة"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#D6C7BE] bg-white text-[#1F1216] hover:border-[#067A5B] disabled:opacity-40 cursor-pointer"
+                              >
+                                <ArrowLeft className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveProductImage(idx)}
+                              title="حذف الصورة"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48] hover:bg-[#FFE4E6] cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-extrabold text-[#1F1216]">
+                      إضافة صورة عبر رابط أو ملف مفرد (اختياري)
+                    </label>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={prodSingleImageUrl}
+                        onChange={(e) => {
+                          setProdSingleImageUrl(e.target.value);
+                          if (prodImageError) setProdImageError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddProductImageUrl();
+                          }
+                        }}
+                        placeholder="https://... (اختياري)"
+                        className="box-border min-h-[44px] w-full flex-1 rounded-xl border border-[#D6C7BE] bg-white px-3.5 py-2 text-xs text-[#1F1216] placeholder:text-[#7A6169] focus:border-[#067A5B] focus:outline-none focus:ring-2 focus:ring-[#067A5B]/20"
+                      />
+                      {prodSingleImageUrl.trim() && (
+                        <button
+                          type="button"
+                          onClick={handleAddProductImageUrl}
+                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border border-[#067A5B] bg-white px-3.5 py-2 text-xs font-bold text-[#067A5B] transition hover:bg-[#ECFDF5] cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>إضافة الرابط</span>
+                        </button>
+                      )}
+                      <input
+                        ref={prodSingleFileRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handleUploadProductImages(e.target.files, 'single')}
+                      />
+                      <button
+                        type="button"
+                        disabled={prodImagesUploading || prodSingleImageUploading}
+                        onClick={() => prodSingleFileRef.current?.click()}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0B241A] px-4 py-2 text-xs font-bold text-[#FBD148] shadow-xs transition hover:bg-[#113627] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        {prodSingleImageUploading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ImagePlus className="h-4 w-4" />
+                        )}
+                        <span>{prodSingleImageUploading ? 'جاري الرفع...' : 'رفع صورة'}</span>
+                      </button>
+                    </div>
+                    {prodImageError && (
+                      <p className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3 py-1.5 text-[11px] font-semibold text-[#E11D48]">
+                        {prodImageError}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -4696,29 +4959,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="min-w-0 space-y-3 border-t border-[#E7DED8] pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs font-extrabold text-[#6B1D34]">
-                        <Layers className="h-4 w-4 shrink-0" />
-                        <span>4. الخيارات والمتغيرات المتعددة ({prodDraft.variants.length})</span>
+                      <div className="flex items-center gap-2 text-xs font-extrabold text-[#1F1216]">
+                        <span>
+                          خيارات ومقاسات وألوان المنتج المتعددة (اختياري بالكامل)
+                          {prodDraft.variants.length > 0 ? ` (${prodDraft.variants.length})` : ''}
+                        </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-[#6E565E]">
-                        اختيار أي خيار في المتجر يحدّث السعر والسعر قبل الخصم والمواصفة داخل السلة والطلب تلقائياً.
+                        أضف أكثر من سعة أو مقاس أو لون لنفس المنتج مع سعر اختياري لكل خيار (مثل: 3L, 4L, 5L) — يمكنك ترك أي حقل فارغاً دون قيود.
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={handleAddVariant}
-                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#D97706] bg-[#FAF7F5] px-4 py-2 text-xs font-bold text-[#B45309] transition hover:bg-[#FEF3C7] sm:w-auto cursor-pointer"
+                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#0B241A] px-4 py-2 text-xs font-bold text-[#FBD148] shadow-xs transition hover:bg-[#113627] sm:w-auto cursor-pointer whitespace-nowrap"
                     >
                       <Plus className="h-4 w-4 shrink-0" />
-                      <span>إضافة خيار جديد</span>
+                      <span>إضافة خيار / مقاس / لون</span>
                     </button>
                   </div>
 
-                  {prodDraft.variants.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[#D6C7BE] bg-[#FAF7F5] px-4 py-5 text-center text-xs text-[#6E565E]">
-                      لا توجد خيارات متعددة مضافة بعد — اضغط «إضافة خيار جديد» لإضافة السعة أو المقاس أو الأبعاد أو اللون أو الخامة بسعر مستقل.
-                    </div>
-                  ) : (
+                  {prodDraft.variants.length > 0 && (
                     <div className="space-y-3">
                       {prodDraft.variants.map((variant, idx) => {
                         const previewLabel = formatVariantLabel(variant);
@@ -4968,7 +5229,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="flex flex-col gap-2 border-t border-[#E7DED8] pt-4 sm:flex-row sm:items-center">
                   <button
                     type="submit"
-                    disabled={busy}
+                    disabled={busy || prodImagesUploading || prodSingleImageUploading}
                     className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 sm:w-auto cursor-pointer"
                   >
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -4980,6 +5241,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onClick={() => {
                         setProdDraft(makeEmptyProdDraft(categories[0]?.id || ''));
                         setWarrantyCustomMode(false);
+                        setProdSingleImageUrl('');
+                        setProdImageError(null);
                       }}
                       className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl border border-[#D6C7BE] bg-white px-5 py-2.5 text-xs font-bold text-[#3B242B] hover:bg-[#FAF7F5] sm:w-auto cursor-pointer"
                     >
