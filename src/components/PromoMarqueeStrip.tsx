@@ -242,16 +242,16 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
       onPointerLeave={() => {
         hoverPausedRef.current = false;
       }}
-      className={`promo-marquee-wrapper relative block w-full max-w-full shrink-0 min-h-[36px] overflow-hidden select-none bg-[#ECE2D7] text-[#350D19] ${
+      className={`promo-marquee-wrapper relative block w-full max-w-full shrink-0 min-h-[36px] overflow-hidden select-none bg-[#FBD148] text-[#11221A] ${
         isProduct
-          ? 'rounded-xl border border-[#DCD0C2]'
-          : 'border-b border-[#DCD0C2]'
+          ? 'rounded-xl border border-[#D97706]'
+          : 'border-b-2 border-[#D97706]'
       } ${className}`}
     >
       <div
         ref={trackRef}
         dir="ltr"
-        className="promo-marquee-track min-h-[36px] shrink-0 items-center py-2 text-xs font-bold tracking-wide sm:text-[13px]"
+        className="promo-marquee-track min-h-[36px] shrink-0 items-center py-2 text-xs font-extrabold tracking-wide sm:text-[13px]"
       >
         {[0, 1].map((copyIdx) => (
           <div
@@ -266,7 +266,7 @@ export const PromoMarqueeStrip: React.FC<PromoMarqueeStripProps> = ({
                 dir="rtl"
                 className="inline-flex shrink-0 items-center gap-3 px-4 whitespace-nowrap sm:px-6"
               >
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#991B1B]" />
                 <span>{phrase}</span>
               </span>
             ))}

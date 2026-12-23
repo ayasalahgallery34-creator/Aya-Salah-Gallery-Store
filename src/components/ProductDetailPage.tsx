@@ -9,7 +9,6 @@ import {
   Package,
   Heart,
   MessageCircle,
-  Scale,
   Plus,
   Minus,
   Truck,
@@ -17,7 +16,7 @@ import {
   Sparkles,
   ChevronLeft,
   ChevronRight,
-  Hand,
+  Maximize2,
 } from 'lucide-react';
 import type {
   Branch,
@@ -44,6 +43,7 @@ import {
   parsePromoMarqueeLines,
 } from '../lib/brand';
 import { PromoMarqueeStrip } from './PromoMarqueeStrip';
+import { ProductImageLightbox } from './ProductImageLightbox';
 import { buildWhatsAppUrl, resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 type ProductTabKey = 'description' | 'specs' | 'reviews' | 'brand' | 'shipping';
@@ -80,109 +80,125 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const variants = useMemo(() => getProductVariants(product), [product]);
   const [selectedVariantId, setSelectedVariantId] = useState<string>(variants[0]?.id || '');
   const [activeImgIdx, setActiveImgIdx] = useState(0);
-  const [isZoomed, setIsZoomed] = useState(false);
-  const [zoomOrigin, setZoomOrigin] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<ProductTabKey>('description');
   const [shareState, setShareState] = useState<'idle' | 'copied' | 'error'>('idle');
   const [shareFeedback, setShareFeedback] = useState<string>('');
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const thumbRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const thumbsStripRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
+    pointerId: number | null;
     startX: number;
     startY: number;
     swiped: boolean;
-  }>({ active: false, startX: 0, startY: 0, swiped: false });
+  }>({ active: false, pointerId: null, startX: 0, startY: 0, swiped: false });
 
   useEffect(() => {
     setSelectedVariantId(variants[0]?.id || '');
     setActiveImgIdx(0);
-    setIsZoomed(false);
-    setZoomOrigin({ x: 50, y: 50 });
+    setLightboxOpen(false);
+    setDragOffsetPx(0);
+    setIsDragging(false);
     setQuantity(1);
     setActiveTab('description');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product.id, variants]);
 
   const images = useMemo(() => getProductImages(product), [product]);
-  const safeActiveIdx = images.length > 0 ? Math.min(activeImgIdx, images.length - 1) : 0;
+  const count = images.length;
+  const safeActiveIdx = count > 0 ? ((activeImgIdx % count) + count) % count : 0;
   const activeImg = images[safeActiveIdx] || images[0] || null;
+  // Physical right-to-left strip inside a dir="ltr" flex track:
+  // DOM order [img(N-1), ..., img(1), img(0)] -> img(0) starts rightmost; img(1) sits to its LEFT.
+  const reversedImages = useMemo(() => [...images].reverse(), [images]);
+  const displayIndex = count > 0 ? count - 1 - safeActiveIdx : 0;
 
   useEffect(() => {
+    const strip = thumbsStripRef.current;
     const thumbEl = thumbRefs.current[safeActiveIdx];
-    if (thumbEl) {
-      thumbEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    if (strip && thumbEl) {
+      const targetLeft =
+        thumbEl.offsetLeft - strip.clientWidth / 2 + thumbEl.offsetWidth / 2;
+      strip.scrollTo({ left: targetLeft, behavior: 'smooth' });
     }
   }, [safeActiveIdx]);
 
-  const goNextImage = () => {
-    if (images.length <= 1) return;
-    setIsZoomed(false);
-    setActiveImgIdx((prev) => (prev + 1) % images.length);
+  const showImageToLeft = () => {
+    if (count <= 1) return;
+    setDragOffsetPx(0);
+    setActiveImgIdx((prev) => (prev + 1) % count);
   };
 
-  const goPrevImage = () => {
-    if (images.length <= 1) return;
-    setIsZoomed(false);
-    setActiveImgIdx((prev) => (prev - 1 + images.length) % images.length);
-  };
-
-  const updateZoomOrigin = (clientX: number, clientY: number, rect: DOMRect) => {
-    if (!rect.width || !rect.height) return;
-    const x = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
-    setZoomOrigin({ x, y });
+  const showImageToRight = () => {
+    if (count <= 1) return;
+    setDragOffsetPx(0);
+    setActiveImgIdx((prev) => (prev - 1 + count) % count);
   };
 
   const handleGalleryPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     dragStateRef.current = {
       active: true,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       swiped: false,
     };
+    if (count > 1) {
+      setIsDragging(true);
+    }
   };
 
   const handleGalleryPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isZoomed) {
-      updateZoomOrigin(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
-      return;
-    }
     const state = dragStateRef.current;
-    if (!state.active || state.swiped || images.length <= 1) return;
+    if (!state.active || state.pointerId !== e.pointerId || count <= 1) return;
     const deltaX = e.clientX - state.startX;
     const deltaY = e.clientY - state.startY;
-    if (Math.abs(deltaX) > 45 && Math.abs(deltaX) > Math.abs(deltaY) * 1.25) {
+    if (!state.swiped && Math.abs(deltaX) > 8 && Math.abs(deltaX) > Math.abs(deltaY)) {
       state.swiped = true;
-      // Exact required directional mapping:
-      // Swipe/drag RIGHT (deltaX > 0) -> next image toward the LEFT
-      // Swipe/drag LEFT (deltaX < 0) -> previous image toward the RIGHT
-      if (deltaX > 0) {
-        goNextImage();
-      } else {
-        goPrevImage();
-      }
+    }
+    if (state.swiped) {
+      setDragOffsetPx(Math.max(-180, Math.min(180, deltaX)));
     }
   };
 
-  const handleGalleryPointerEnd = () => {
+  const finishGalleryPointer = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const state = dragStateRef.current;
+    if (!state.active || (state.pointerId !== null && e.pointerId !== state.pointerId)) return;
+    const deltaX = e.clientX - state.startX;
+    const deltaY = e.clientY - state.startY;
     dragStateRef.current.active = false;
+    dragStateRef.current.pointerId = null;
+    setIsDragging(false);
+    setDragOffsetPx(0);
+
+    if (!cancelled && count > 1 && Math.abs(deltaX) >= 40 && Math.abs(deltaX) > Math.abs(deltaY)) {
+      dragStateRef.current.swiped = true;
+      // Exact required directional mapping:
+      // Swipe/drag RIGHT (deltaX > 0) -> show image to the LEFT
+      // Swipe/drag LEFT (deltaX < 0) -> show image to the RIGHT
+      if (deltaX > 0) {
+        showImageToLeft();
+      } else {
+        showImageToRight();
+      }
+      return;
+    }
+    dragStateRef.current.swiped = false;
   };
 
-  const handleGalleryClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleGalleryClick = () => {
     if (dragStateRef.current.swiped) {
       dragStateRef.current.swiped = false;
       return;
     }
     if (!activeImg) return;
-    if (!isZoomed) {
-      updateZoomOrigin(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
-      setIsZoomed(true);
-    } else {
-      setIsZoomed(false);
-    }
+    setLightboxOpen(true);
   };
   const activeVariant =
     variants.find((v) => v.id === selectedVariantId) || variants[0] || null;
@@ -384,13 +400,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               <div
                 onPointerDown={handleGalleryPointerDown}
                 onPointerMove={handleGalleryPointerMove}
-                onPointerUp={handleGalleryPointerEnd}
-                onPointerCancel={handleGalleryPointerEnd}
-                onPointerLeave={handleGalleryPointerEnd}
+                onPointerUp={(e) => finishGalleryPointer(e, false)}
+                onPointerCancel={(e) => finishGalleryPointer(e, true)}
+                onPointerLeave={(e) => finishGalleryPointer(e, true)}
                 onClick={handleGalleryClick}
-                className={`relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[#E7DED8] bg-white select-none lg:aspect-square ${
-                  isZoomed ? 'cursor-zoom-out touch-none' : 'cursor-zoom-in touch-pan-y'
-                }`}
+                className="relative aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[#E7DED8] bg-white select-none cursor-zoom-in touch-pan-y lg:aspect-square"
               >
                 {pricing.hasDiscount && pricing.discountPercent > 0 && (
                   <span
@@ -406,40 +420,34 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   </span>
                 )}
 
-                {images.length > 0 ? (
-                  isZoomed ? (
-                    <img
-                      src={activeImg || images[0]}
-                      alt={product.name}
-                      draggable={false}
-                      referrerPolicy="no-referrer"
-                      style={{
-                        transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
-                        transform: 'scale(2)',
-                      }}
-                      className="h-full w-full object-contain p-4 transition-transform duration-100"
-                    />
-                  ) : (
-                    <div
-                      style={{ transform: `translateX(${safeActiveIdx * 100}%)` }}
-                      className="flex h-full w-full transition-transform duration-300 ease-out"
-                    >
-                      {images.map((imgUrl, idx) => (
+                {count > 0 ? (
+                  <div
+                    dir="ltr"
+                    style={{
+                      transform: `translate3d(calc(-${displayIndex * 100}% + ${dragOffsetPx}px), 0, 0)`,
+                    }}
+                    className={`flex h-full w-full ${
+                      isDragging ? 'transition-none' : 'transition-transform duration-300 ease-out'
+                    }`}
+                  >
+                    {reversedImages.map((imgUrl, revIdx) => {
+                      const origIdx = count - 1 - revIdx;
+                      return (
                         <div
-                          key={`${product.id}-slide-${idx}`}
-                          className="h-full w-full shrink-0"
+                          key={`${product.id}-slide-${origIdx}`}
+                          className="flex h-full w-full shrink-0 items-center justify-center p-4"
                         >
                           <img
                             src={imgUrl}
-                            alt={`${product.name} ${idx + 1}`}
+                            alt={`${product.name} ${origIdx + 1}`}
                             draggable={false}
                             referrerPolicy="no-referrer"
-                            className="h-full w-full object-contain p-4"
+                            className="h-full w-full object-contain"
                           />
                         </div>
-                      ))}
-                    </div>
-                  )
+                      );
+                    })}
+                  </div>
                 ) : (
                   <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center text-[#A89298]">
                     <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#EFE8E3]">
@@ -451,17 +459,19 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   </div>
                 )}
 
-                {/* Navigation arrows: Right arrow -> next image toward LEFT; Left arrow -> previous image toward RIGHT */}
-                {images.length > 1 && (
+                {/* Navigation arrows:
+                    Right arrow -> shows image to the LEFT
+                    Left arrow  -> shows image to the RIGHT */}
+                {count > 1 && (
                   <>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        goNextImage();
+                        showImageToLeft();
                       }}
                       onPointerDown={(e) => e.stopPropagation()}
-                      aria-label="الصورة التالية"
+                      aria-label="عرض الصورة على اليسار"
                       className="absolute right-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#1F1216] shadow-sm transition hover:border-[#D97706] hover:text-[#4A1525] cursor-pointer"
                     >
                       <ChevronRight className="h-5 w-5" />
@@ -470,10 +480,10 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        goPrevImage();
+                        showImageToRight();
                       }}
                       onPointerDown={(e) => e.stopPropagation()}
-                      aria-label="الصورة السابقة"
+                      aria-label="عرض الصورة على اليمين"
                       className="absolute left-3 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#1F1216] shadow-sm transition hover:border-[#D97706] hover:text-[#4A1525] cursor-pointer"
                     >
                       <ChevronLeft className="h-5 w-5" />
@@ -482,63 +492,80 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 )}
 
                 {/* Bottom-right counter badge (1/N) */}
-                {images.length > 0 && (
+                {count > 0 && (
                   <span
                     dir="ltr"
                     className="pointer-events-none absolute bottom-3 right-3 z-10 rounded-full bg-[#1F1216]/85 px-2.5 py-1 font-mono text-[11px] font-bold text-white tabular-nums shadow-xs"
                   >
-                    {safeActiveIdx + 1}/{images.length}
+                    {safeActiveIdx + 1}/{count}
                   </span>
                 )}
 
-                {/* Bottom-left zoom/inspect pill */}
+                {/* Bottom-left full-screen lightbox trigger */}
                 {activeImg && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setIsZoomed((z) => !z);
+                      setLightboxOpen(true);
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                     className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#E7DED8] bg-white/95 px-3 py-1 text-[11px] font-bold text-[#4A1525] shadow-xs transition hover:border-[#D97706] cursor-pointer"
                   >
-                    <Hand className="h-3.5 w-3.5 text-[#D97706]" />
-                    <span>{isZoomed ? 'اضغط لإلغاء التكبير' : 'اضغط للتكبير أو اسحب للفحص'}</span>
+                    <Maximize2 className="h-3.5 w-3.5 text-[#D97706]" />
+                    <span>عرض بملء الشاشة</span>
                   </button>
                 )}
               </div>
 
-              {/* Horizontal thumbnail strip below main image */}
-              {images.length > 1 && (
-                <div className="mt-3 flex gap-2.5 overflow-x-auto pb-2 scroll-smooth">
-                  {images.map((img, i) => (
-                    <button
-                      key={`${product.id}-thumb-${i}`}
-                      ref={(el) => {
-                        thumbRefs.current[i] = el;
-                      }}
-                      type="button"
-                      onClick={() => {
-                        setIsZoomed(false);
-                        setActiveImgIdx(i);
-                      }}
-                      aria-label={`عرض صورة ${i + 1}`}
-                      aria-current={i === safeActiveIdx ? 'true' : undefined}
-                      className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl border-2 bg-white p-1 transition sm:h-[84px] sm:w-[84px] cursor-pointer ${
-                        i === safeActiveIdx
-                          ? 'border-[#1F1216] ring-2 ring-[#D97706]/35'
-                          : 'border-[#E7DED8] hover:border-[#D97706]'
-                      }`}
-                    >
-                      <img
-                        src={img}
-                        alt={`${product.name} ${i + 1}`}
-                        draggable={false}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-contain"
+              {/* Synced dots + Horizontal thumbnail strip below main image */}
+              {count > 1 && (
+                <div className="mt-3 space-y-2">
+                  <div className="flex items-center justify-center gap-1.5" dir="rtl">
+                    {images.map((_, i) => (
+                      <button
+                        key={`${product.id}-dot-${i}`}
+                        type="button"
+                        onClick={() => setActiveImgIdx(i)}
+                        aria-label={`عرض الصورة ${i + 1}`}
+                        aria-current={i === safeActiveIdx ? 'true' : undefined}
+                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                          i === safeActiveIdx ? 'w-5 bg-[#4A1525]' : 'w-1.5 bg-[#D6C7BE] hover:bg-[#D97706]'
+                        }`}
                       />
-                    </button>
-                  ))}
+                    ))}
+                  </div>
+                  <div
+                    ref={thumbsStripRef}
+                    dir="rtl"
+                    className="flex gap-2.5 overflow-x-auto pb-2 scroll-smooth no-scrollbar"
+                  >
+                    {images.map((img, i) => (
+                      <button
+                        key={`${product.id}-thumb-${i}`}
+                        ref={(el) => {
+                          thumbRefs.current[i] = el;
+                        }}
+                        type="button"
+                        onClick={() => setActiveImgIdx(i)}
+                        aria-label={`عرض صورة ${i + 1}`}
+                        aria-current={i === safeActiveIdx ? 'true' : undefined}
+                        className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl border-2 bg-white p-1 transition sm:h-[84px] sm:w-[84px] cursor-pointer ${
+                          i === safeActiveIdx
+                            ? 'border-[#1F1216] ring-2 ring-[#D97706]/35'
+                            : 'border-[#E7DED8] hover:border-[#D97706]'
+                        }`}
+                      >
+                        <img
+                          src={img}
+                          alt={`${product.name} ${i + 1}`}
+                          draggable={false}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain"
+                        />
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -765,19 +792,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   <MessageCircle className="h-4 w-4" />
                   <span>استفسار واتساب</span>
                 </a>
-
-                <button
-                  type="button"
-                  onClick={() => onToggleCompare(product)}
-                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition cursor-pointer ${
-                    isCompared
-                      ? 'border-[#D97706] bg-[#FEF3C7]/60 text-[#4A1525]'
-                      : 'border-[#D6C7BE] bg-white text-[#5C474E] hover:border-[#D97706] hover:text-[#4A1525]'
-                  }`}
-                >
-                  <Scale className="h-4 w-4" />
-                  <span>{isCompared ? 'بالمقارنة' : 'قارن'}</span>
-                </button>
               </div>
               {shareFeedback && (
                 <p
@@ -1061,6 +1075,14 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           </div>
         </div>
       </div>
+      <ProductImageLightbox
+        open={lightboxOpen}
+        images={images}
+        activeIndex={safeActiveIdx}
+        productName={product.name}
+        onClose={() => setLightboxOpen(false)}
+        onIndexChange={setActiveImgIdx}
+      />
     </div>
   );
 };

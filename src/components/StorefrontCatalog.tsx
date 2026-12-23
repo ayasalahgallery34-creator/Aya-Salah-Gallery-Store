@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShoppingBag,
-  Scale,
   Eye,
   Package,
   MessageCircle,
@@ -10,6 +9,8 @@ import {
   ZoomIn,
   Zap,
   Heart,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import type {
   Branch,
@@ -29,6 +30,7 @@ import { getPrimaryProductImage, getProductImages } from '../lib/productMedia';
 import { getDeterministicProductReviews } from '../lib/productReviews';
 import type { ProductSortKey } from '../lib/storeFilters';
 import { resolveStoreWhatsAppNumber } from '../lib/whatsapp';
+import { ProductImageLightbox } from './ProductImageLightbox';
 
 interface StorefrontCatalogProps {
   settings: StoreSettings;
@@ -63,7 +65,9 @@ interface ProductCardImageFrameProps {
   isWishlisted: boolean;
   hasDiscount: boolean;
   discountPercent: number;
+  lightboxOpen: boolean;
   onOpenProduct: (product: Product) => void;
+  onOpenLightbox: (product: Product, images: string[], index: number) => void;
   onToggleWishlist: (productId: string) => void;
 }
 
@@ -74,28 +78,54 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
   isWishlisted,
   hasDiscount,
   discountPercent,
+  lightboxOpen,
   onOpenProduct,
+  onOpenLightbox,
   onToggleWishlist,
 }) => {
   const [imgIdx, setImgIdx] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const pointerStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
   const swipedRef = useRef(false);
 
-  const count = productImages.length;
-  const safeImgIdx = count > 0 ? imgIdx % count : 0;
-  const img = productImages[safeImgIdx] || fallbackImg;
-  const dotCount = Math.min(5, Math.max(1, count));
-  const activeDotIdx = count > 1 ? Math.min(safeImgIdx, dotCount - 1) : 0;
+  const slides = useMemo(
+    () => (productImages.length > 0 ? productImages : fallbackImg ? [fallbackImg] : []),
+    [productImages, fallbackImg]
+  );
+  const count = slides.length;
+  const safeImgIdx = count > 0 ? ((imgIdx % count) + count) % count : 0;
+  // Physical right-to-left strip inside a dir="ltr" flex track:
+  // DOM order [img(N-1), ..., img(1), img(0)]
+  // -> img(0) starts rightmost; img(1) sits to its LEFT.
+  // Swipe/drag right or Right Arrow slides track RIGHT to reveal the LEFT image (index + 1).
+  const reversedSlides = useMemo(() => [...slides].reverse(), [slides]);
+  const displayIndex = count > 0 ? count - 1 - safeImgIdx : 0;
 
-  // Reset index when product images list changes
+  const dotCount = Math.min(5, Math.max(1, count));
+  const activeDotIdx =
+    count <= 1
+      ? 0
+      : count <= dotCount
+      ? safeImgIdx
+      : Math.round((safeImgIdx / (count - 1)) * (dotCount - 1));
+
+  // Reset index when product changes
   useEffect(() => {
     setImgIdx(0);
+    setDragOffsetPx(0);
+    setIsDragging(false);
   }, [product.id, count]);
 
-  // Gentle auto-cycle for products with 2+ images (paused on hover/touch/focus)
+  // Gentle auto-cycle for products with 2+ images (paused on hover/touch/drag/focus/lightbox)
   useEffect(() => {
-    if (count < 2 || isPaused) return;
+    if (count < 2 || isPaused || isDragging || lightboxOpen) return;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -106,86 +136,135 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
       setImgIdx((prev) => (prev + 1) % count);
     }, 4500);
     return () => window.clearInterval(timer);
-  }, [count, isPaused]);
+  }, [count, isPaused, isDragging, lightboxOpen]);
 
-  const handleMouseMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (count < 2 || e.pointerType !== 'mouse') return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const rel = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
-    const nextIdx = Math.floor(rel * count);
-    if (nextIdx !== safeImgIdx) setImgIdx(nextIdx);
+  const showImageToLeft = () => {
+    if (count <= 1) return;
+    setImgIdx((prev) => (prev + 1) % count);
+  };
+
+  const showImageToRight = () => {
+    if (count <= 1) return;
+    setImgIdx((prev) => (prev - 1 + count) % count);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     swipedRef.current = false;
-    if (e.pointerType !== 'mouse') {
-      setIsPaused(true);
-      pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    setIsPaused(true);
+    pointerStartRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      moved: false,
+    };
+    if (count > 1) {
+      setIsDragging(true);
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse') return;
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = pointerStartRef.current;
+    if (!start || start.pointerId !== e.pointerId || count <= 1) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (!start.moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+      start.moved = true;
+    }
+    if (start.moved) {
+      setDragOffsetPx(Math.max(-120, Math.min(120, dx)));
+    }
+  };
+
+  const finishPointerDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const start = pointerStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
     pointerStartRef.current = null;
-    if (start && count > 1) {
+    setIsDragging(false);
+    setDragOffsetPx(0);
+
+    if (!cancelled && count > 1) {
       const dx = e.clientX - start.x;
       const dy = e.clientY - start.y;
       if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(dy)) {
         swipedRef.current = true;
-        // RTL-friendly horizontal swipe
+        // Exact required directional mapping:
+        // Swipe/drag RIGHT (dx > 0) -> show image to the LEFT
+        // Swipe/drag LEFT (dx < 0) -> show image to the RIGHT
         if (dx > 0) {
-          setImgIdx((prev) => (prev + 1) % count);
+          showImageToLeft();
         } else {
-          setImgIdx((prev) => (prev - 1 + count) % count);
+          showImageToRight();
         }
       }
     }
     window.setTimeout(() => setIsPaused(false), 1200);
   };
 
-  const handlePointerCancel = () => {
-    pointerStartRef.current = null;
-    swipedRef.current = false;
-    setIsPaused(false);
-  };
-
-  const handleCardOpen = () => {
+  const handleImageClick = () => {
     if (swipedRef.current) {
       swipedRef.current = false;
       return;
     }
-    onOpenProduct(product);
+    if (count > 0) {
+      onOpenLightbox(product, slides, safeImgIdx);
+    } else {
+      onOpenProduct(product);
+    }
   };
 
   return (
     <div
       onMouseEnter={() => setIsPaused(true)}
-      onMouseLeave={() => setIsPaused(false)}
+      onMouseLeave={() => {
+        setIsPaused(false);
+        setIsDragging(false);
+        setDragOffsetPx(0);
+        pointerStartRef.current = null;
+      }}
       onFocusCapture={() => setIsPaused(true)}
       onBlurCapture={() => setIsPaused(false)}
-      onPointerMove={handleMouseMove}
       onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finishPointerDrag(e, false)}
+      onPointerCancel={(e) => finishPointerDrag(e, true)}
       className="relative aspect-[4/3] w-full overflow-hidden border-b border-[#E7DED8]/70 bg-white touch-pan-y select-none"
     >
       <button
         type="button"
-        onClick={handleCardOpen}
-        aria-label={`عرض تفاصيل ${product.name}`}
-        className="flex h-full w-full items-center justify-center p-3 text-right cursor-pointer sm:p-3.5"
+        onClick={handleImageClick}
+        aria-label={count > 0 ? `عرض صور ${product.name} بملء الشاشة` : `عرض تفاصيل ${product.name}`}
+        className="relative block h-full w-full overflow-hidden text-right cursor-zoom-in"
       >
-        {img ? (
-          <img
-            src={img}
-            alt={product.name}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            draggable={false}
-            className="h-full w-full object-contain transition duration-300 group-hover:scale-[1.03]"
-          />
+        {count > 0 ? (
+          <div
+            dir="ltr"
+            style={{
+              transform: `translate3d(calc(-${displayIndex * 100}% + ${dragOffsetPx}px), 0, 0)`,
+            }}
+            className={`flex h-full w-full ${
+              isDragging ? 'transition-none' : 'transition-transform duration-300 ease-out'
+            }`}
+          >
+            {reversedSlides.map((slideUrl, revIdx) => {
+              const origIdx = count - 1 - revIdx;
+              return (
+                <div
+                  key={`${product.id}-card-slide-${origIdx}`}
+                  className="flex h-full w-full shrink-0 items-center justify-center p-3 sm:p-3.5"
+                >
+                  <img
+                    src={slideUrl}
+                    alt={`${product.name} ${origIdx + 1}`}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    draggable={false}
+                    className="h-full w-full object-contain transition duration-300 group-hover:scale-[1.03]"
+                  />
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-4 text-center text-[#B8A59E]">
             <Package className="h-9 w-9" />
@@ -196,13 +275,14 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
         )}
       </button>
 
-      {/* Wishlist heart icon — top-right */}
+      {/* Single Wishlist heart icon — top-right */}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
           onToggleWishlist(product.id);
         }}
+        onPointerDown={(e) => e.stopPropagation()}
         aria-label={isWishlisted ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
         aria-pressed={isWishlisted}
         title={isWishlisted ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
@@ -238,27 +318,69 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
         </span>
       )}
 
-      {/* Zoom/inspect lens icon — bottom-right */}
+      {/* Inverted RTL Arrow buttons:
+          Right arrow -> shows image to the LEFT
+          Left arrow  -> shows image to the RIGHT */}
+      {count > 1 && (
+        <>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showImageToLeft();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label="عرض الصورة على اليسار"
+            className="absolute right-2 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-[#E7DED8] bg-white/90 text-[#1F1216] shadow-xs transition hover:border-[#D97706] hover:bg-white cursor-pointer"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showImageToRight();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label="عرض الصورة على اليمين"
+            className="absolute left-2 top-1/2 z-10 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-[#E7DED8] bg-white/90 text-[#1F1216] shadow-xs transition hover:border-[#D97706] hover:bg-white cursor-pointer"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        </>
+      )}
+
+      {/* Zoom/lightbox icon — bottom-right */}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          onOpenProduct(product);
+          if (count > 0) {
+            onOpenLightbox(product, slides, safeImgIdx);
+          } else {
+            onOpenProduct(product);
+          }
         }}
-        aria-label={`تكبير وفحص ${product.name}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        aria-label={`تكبير صور ${product.name}`}
         className="absolute bottom-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[#E7DED8] bg-white/95 text-[#4A1525] shadow-xs transition hover:border-[#D97706] hover:text-[#D97706] cursor-pointer"
       >
         <ZoomIn className="h-4 w-4" />
       </button>
 
-      {/* Image indicator dots — centered along bottom edge (NO arrow buttons) */}
+      {/* Image indicator dots — centered along bottom edge (RTL order matching gallery strip) */}
       <div
+        dir="rtl"
         role={count > 1 ? 'tablist' : undefined}
         aria-label={count > 1 ? `صور ${product.name}` : undefined}
         className="absolute bottom-2.5 left-1/2 z-10 flex max-w-[calc(100%-5.5rem)] -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#1F1216]/45 px-2 py-1 backdrop-blur-[2px]"
       >
         {Array.from({ length: dotCount }).map((_, idx) => {
           const isActiveDot = idx === activeDotIdx;
+          const targetIdx =
+            count <= dotCount
+              ? idx
+              : Math.round((idx / Math.max(1, dotCount - 1)) * (count - 1));
           return (
             <button
               key={`${product.id}-dot-${idx}`}
@@ -266,10 +388,11 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 if (count > 1) {
-                  setImgIdx(idx);
+                  setImgIdx(targetIdx);
                 }
               }}
-              aria-label={`عرض الصورة ${idx + 1}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              aria-label={`عرض الصورة ${targetIdx + 1}`}
               aria-current={isActiveDot ? 'true' : undefined}
               className={`h-1.5 rounded-full transition-all ${
                 count > 1 ? 'cursor-pointer' : 'pointer-events-none'
@@ -308,6 +431,11 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
   onOpenAdmin,
 }) => {
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
+  const [lightboxState, setLightboxState] = useState<{
+    productName: string;
+    images: string[];
+    index: number;
+  } | null>(null);
 
   const visibleBranches =
     selectedCategoryId === 'all'
@@ -494,7 +622,6 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
               branches
             );
             const category = categories.find((c) => c.id === product.category_id);
-            const isCompared = compareIds.includes(product.id);
             const isWishlisted = wishlistIds.includes(product.id);
             const outOfStock = Number(product.stock_quantity || 0) <= 0;
             const reviewsData = getDeterministicProductReviews(product.id, product.name);
@@ -512,7 +639,11 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                   isWishlisted={isWishlisted}
                   hasDiscount={pricing.hasDiscount}
                   discountPercent={pricing.discountPercent}
+                  lightboxOpen={Boolean(lightboxState)}
                   onOpenProduct={onOpenProduct}
+                  onOpenLightbox={(prod, imgs, idx) =>
+                    setLightboxState({ productName: prod.name, images: imgs, index: idx })
+                  }
                   onToggleWishlist={onToggleWishlist}
                 />
 
@@ -593,18 +724,6 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => onToggleCompare(product)}
-                          aria-label="إضافة للمقارنة"
-                          className={`flex h-7 w-7 items-center justify-center rounded-lg border transition cursor-pointer ${
-                            isCompared
-                              ? 'border-[#D97706] bg-[#D97706] text-white'
-                              : 'border-[#D6C7BE] text-[#5C474E] hover:border-[#D97706] hover:text-[#B45309]'
-                          }`}
-                        >
-                          <Scale className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => onOpenProduct(product)}
                           aria-label="عرض التفاصيل"
                           className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D6C7BE] text-[#5C474E] transition hover:border-[#4A1525] hover:text-[#4A1525] cursor-pointer"
@@ -671,6 +790,16 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
         </div>
       )}
 
+      <ProductImageLightbox
+        open={Boolean(lightboxState)}
+        images={lightboxState?.images || []}
+        activeIndex={lightboxState?.index || 0}
+        productName={lightboxState?.productName || ''}
+        onClose={() => setLightboxState(null)}
+        onIndexChange={(nextIndex) =>
+          setLightboxState((prev) => (prev ? { ...prev, index: nextIndex } : prev))
+        }
+      />
     </section>
   );
 };

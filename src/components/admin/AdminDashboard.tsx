@@ -524,6 +524,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [prodImageError, setProdImageError] = useState<string | null>(null);
   const prodMultiFileRef = useRef<HTMLInputElement | null>(null);
   const prodSingleFileRef = useRef<HTMLInputElement | null>(null);
+  const [inlinePriceDrafts, setInlinePriceDrafts] = useState<Record<string, string>>({});
+  const [inlineAutoSaveState, setInlineAutoSaveState] = useState<
+    Record<string, 'saving' | 'saved' | 'error'>
+  >({});
+  const [formAutoSaveStatus, setFormAutoSaveStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
 
   const liveProducts = adminProductsLoaded ? adminProducts : products;
 
@@ -1821,6 +1828,193 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       notify((err as Error).message || 'تعذر حفظ المنتج');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const buildPreservedProductRpcPayload = (
+    p: Product,
+    overrides: Partial<{
+      sale_price: number;
+      stock_quantity: number;
+      extra_specs: Record<string, unknown>;
+    }>
+  ) => {
+    const preservedSpecs: Record<string, unknown> =
+      p.extra_specs && typeof p.extra_specs === 'object' && !Array.isArray(p.extra_specs)
+        ? { ...(p.extra_specs as Record<string, unknown>) }
+        : {};
+    const validCatId =
+      p.category_id && categories.some((c) => c.id === p.category_id) ? p.category_id : null;
+    const validBrId =
+      p.branch_id && branches.some((b) => b.id === p.branch_id) ? p.branch_id : null;
+    return {
+      id: p.id,
+      product_code: p.product_code || null,
+      name: p.name,
+      category_id: validCatId,
+      branch_id: validBrId,
+      sale_price: overrides.sale_price ?? Number(p.sale_price || 0),
+      stock_quantity:
+        overrides.stock_quantity ?? Math.max(0, Math.round(Number(p.stock_quantity) || 0)),
+      warranty: p.warranty || null,
+      description: p.description || null,
+      images: Array.isArray(p.images) ? p.images : [],
+      extra_specs: overrides.extra_specs ?? preservedSpecs,
+      is_featured: Boolean(p.is_featured),
+      is_active: p.is_active !== false,
+      updated_at: new Date().toISOString(),
+    };
+  };
+
+  const handleInlinePriceBlur = async (p: Product, rawValue: string) => {
+    const trimmed = String(rawValue ?? '').trim();
+    const currentPrice = Number(p.sale_price || 0);
+    if (trimmed === '') {
+      setInlinePriceDrafts((prev) => {
+        const next = { ...prev };
+        delete next[p.id];
+        return next;
+      });
+      return;
+    }
+    const parsedPrice = Number(trimmed);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      setInlineAutoSaveState((prev) => ({ ...prev, [p.id]: 'error' }));
+      notify(`السعر غير صالح للمنتج "${p.name}" (يجب أن يكون أكبر من صفر).`);
+      return;
+    }
+    if (Math.abs(parsedPrice - currentPrice) < 0.0001) {
+      setInlinePriceDrafts((prev) => {
+        const next = { ...prev };
+        delete next[p.id];
+        return next;
+      });
+      return;
+    }
+    if (inlineAutoSaveState[p.id] === 'saving') return;
+
+    setInlineAutoSaveState((prev) => ({ ...prev, [p.id]: 'saving' }));
+    try {
+      const rpcPayload = buildPreservedProductRpcPayload(p, { sale_price: parsedPrice });
+      const { data: saveData, error: saveErr } = await supabase.rpc('admin_upsert_product', {
+        p_token: session.token,
+        p_data: rpcPayload,
+      });
+      const saveLogicErr = extractRpcError(saveData);
+      if (saveErr || saveLogicErr) {
+        throw new Error(
+          formatDbError(
+            saveErr || new Error(saveLogicErr || 'تعذر الحفظ التلقائي'),
+            'تعذر الحفظ التلقائي للسعر'
+          )
+        );
+      }
+
+      setInlinePriceDrafts((prev) => {
+        const next = { ...prev };
+        delete next[p.id];
+        return next;
+      });
+      setInlineAutoSaveState((prev) => ({ ...prev, [p.id]: 'saved' }));
+      await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
+      notify(`تم حفظ السعر الجديد تلقائياً للمنتج "${p.name}" (${formatCurrency(parsedPrice)}).`);
+      window.setTimeout(() => {
+        setInlineAutoSaveState((prev) => {
+          if (prev[p.id] !== 'saved') return prev;
+          const next = { ...prev };
+          delete next[p.id];
+          return next;
+        });
+      }, 2500);
+    } catch (err) {
+      setInlineAutoSaveState((prev) => ({ ...prev, [p.id]: 'error' }));
+      notify((err as Error).message || 'تعذر الحفظ التلقائي للسعر');
+    }
+  };
+
+  const handleFormAutoSaveOnBlur = async (
+    field: 'sale_price' | 'before_discount_price' | 'stock_quantity'
+  ) => {
+    if (!prodDraft.id || busy || formAutoSaveStatus === 'saving') return;
+    const existing = liveProducts.find((item) => item.id === prodDraft.id);
+    if (!existing) return;
+
+    const overrides: Partial<{
+      sale_price: number;
+      stock_quantity: number;
+      extra_specs: Record<string, unknown>;
+    }> = {};
+    let label = '';
+
+    if (field === 'sale_price') {
+      const parsed = Number(prodDraft.sale_price);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setFormAutoSaveStatus('error');
+        notify('السعر غير صالح للحفظ التلقائي (يجب أن يكون أكبر من صفر).');
+        return;
+      }
+      if (Math.abs(parsed - Number(existing.sale_price || 0)) < 0.0001) return;
+      overrides.sale_price = parsed;
+      label = `سعر البيع (${formatCurrency(parsed)})`;
+    } else if (field === 'stock_quantity') {
+      const parsed = Math.max(0, Math.round(Number(prodDraft.stock_quantity) || 0));
+      if (parsed === Math.max(0, Math.round(Number(existing.stock_quantity) || 0))) return;
+      overrides.stock_quantity = parsed;
+      label = `المخزون (${parsed})`;
+    } else if (field === 'before_discount_price') {
+      const rawBefore = prodDraft.before_discount_price.trim();
+      const currentSale = Number(prodDraft.sale_price || existing.sale_price || 0);
+      const existingBefore = getProductBeforeDiscountPrice(existing);
+      const nextBefore = rawBefore === '' ? undefined : Number(rawBefore);
+      if (nextBefore !== undefined && (!Number.isFinite(nextBefore) || nextBefore <= currentSale)) {
+        setFormAutoSaveStatus('error');
+        notify('يجب أن يكون السعر قبل الخصم أكبر من سعر البيع الحالي.');
+        return;
+      }
+      if ((nextBefore ?? null) === (existingBefore ?? null)) return;
+      const baseSpecs: Record<string, unknown> =
+        existing.extra_specs &&
+        typeof existing.extra_specs === 'object' &&
+        !Array.isArray(existing.extra_specs)
+          ? { ...(existing.extra_specs as Record<string, unknown>) }
+          : {};
+      if (nextBefore !== undefined) {
+        baseSpecs.before_discount_price = nextBefore;
+      } else {
+        delete baseSpecs.before_discount_price;
+      }
+      overrides.extra_specs = baseSpecs;
+      label =
+        nextBefore !== undefined
+          ? `السعر قبل الخصم (${formatCurrency(nextBefore)})`
+          : 'إزالة السعر قبل الخصم';
+    }
+
+    setFormAutoSaveStatus('saving');
+    try {
+      const rpcPayload = buildPreservedProductRpcPayload(existing, overrides);
+      const { data: saveData, error: saveErr } = await supabase.rpc('admin_upsert_product', {
+        p_token: session.token,
+        p_data: rpcPayload,
+      });
+      const saveLogicErr = extractRpcError(saveData);
+      if (saveErr || saveLogicErr) {
+        throw new Error(
+          formatDbError(
+            saveErr || new Error(saveLogicErr || 'تعذر الحفظ التلقائي'),
+            'تعذر الحفظ التلقائي'
+          )
+        );
+      }
+      setFormAutoSaveStatus('saved');
+      await Promise.all([refreshAdminProducts(), syncCatalogAfterMutation()]);
+      notify(`تم الحفظ التلقائي: ${label}`);
+      window.setTimeout(() => {
+        setFormAutoSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev));
+      }, 2500);
+    } catch (err) {
+      setFormAutoSaveStatus('error');
+      notify((err as Error).message || 'تعذر الحفظ التلقائي');
     }
   };
 
@@ -4712,6 +4906,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           min="0"
                           value={prodDraft.stock_quantity}
                           onChange={(e) => setProdDraft({ ...prodDraft, stock_quantity: e.target.value })}
+                          onBlur={() => void handleFormAutoSaveOnBlur('stock_quantity')}
                           placeholder="10"
                           className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 font-mono text-sm text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                         />
@@ -4752,11 +4947,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <Tag className="h-4 w-4 shrink-0" />
                       <span>2. التسعير والخصم</span>
                     </div>
-                    {liveDiscountPercent > 0 && (
-                      <span className="rounded-lg bg-gradient-to-l from-[#EA580C] to-[#F97316] px-2.5 py-1 font-mono text-[11px] font-bold text-white tabular-nums">
-                        خصم ظاهر للعميل: -{liveDiscountPercent}%
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {prodDraft.id && formAutoSaveStatus !== 'idle' && (
+                        <span
+                          role="status"
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold ${
+                            formAutoSaveStatus === 'saving'
+                              ? 'bg-[#FEF3C7] text-[#B45309]'
+                              : formAutoSaveStatus === 'saved'
+                              ? 'bg-[#ECFDF5] text-[#047857]'
+                              : 'bg-[#FFF1F2] text-[#E11D48]'
+                          }`}
+                        >
+                          {formAutoSaveStatus === 'saving' && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          {formAutoSaveStatus === 'saved' && (
+                            <CheckCircle2 className="h-3 w-3" />
+                          )}
+                          <span>
+                            {formAutoSaveStatus === 'saving'
+                              ? 'جاري الحفظ التلقائي...'
+                              : formAutoSaveStatus === 'saved'
+                              ? 'تم الحفظ التلقائي'
+                              : 'تعذر الحفظ التلقائي'}
+                          </span>
+                        </span>
+                      )}
+                      {liveDiscountPercent > 0 && (
+                        <span className="rounded-lg bg-gradient-to-l from-[#EA580C] to-[#F97316] px-2.5 py-1 font-mono text-[11px] font-bold text-white tabular-nums">
+                          خصم ظاهر للعميل: -{liveDiscountPercent}%
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -4771,6 +4994,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         min="0"
                         value={prodDraft.sale_price}
                         onChange={(e) => setProdDraft({ ...prodDraft, sale_price: e.target.value })}
+                        onBlur={() => void handleFormAutoSaveOnBlur('sale_price')}
                         placeholder="0"
                         className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 font-mono text-sm font-bold text-[#350D19] focus:border-[#D97706] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                       />
@@ -4787,6 +5011,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onChange={(e) =>
                           setProdDraft({ ...prodDraft, before_discount_price: e.target.value })
                         }
+                        onBlur={() => void handleFormAutoSaveOnBlur('before_discount_price')}
                         placeholder="مثال: 5500"
                         className="box-border min-h-[44px] w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-2 font-mono text-sm text-[#1F1216] focus:border-[#EA580C] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]/30"
                       />
@@ -5347,13 +5572,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {resolveDisplayProductCode(p) || '—'}
                               </span>
                             </div>
-                            <div>
-                              <span className="text-[#8C737B]">السعر: </span>
-                              <span className="font-mono font-extrabold text-[#6B1D34] tabular-nums">
-                                {formatCurrency(p.sale_price)}
-                              </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[#8C737B]">السعر:</span>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                aria-label={`سعر ${p.name}`}
+                                value={inlinePriceDrafts[p.id] ?? String(p.sale_price ?? '')}
+                                onChange={(e) =>
+                                  setInlinePriceDrafts((prev) => ({
+                                    ...prev,
+                                    [p.id]: e.target.value,
+                                  }))
+                                }
+                                onBlur={(e) => void handleInlinePriceBlur(p, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                className="w-20 rounded-lg border border-[#D6C7BE] bg-white px-2 py-1 font-mono text-xs font-extrabold text-[#6B1D34] tabular-nums focus:border-[#D97706] focus:outline-none"
+                              />
+                              {inlineAutoSaveState[p.id] === 'saving' && (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#B45309]" />
+                              )}
+                              {inlineAutoSaveState[p.id] === 'saved' && (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-[#047857]" />
+                              )}
                               {beforePrice && beforePrice > p.sale_price && (
-                                <span className="mr-1 font-mono text-[10px] text-[#8C737B] line-through tabular-nums">
+                                <span className="font-mono text-[10px] text-[#8C737B] line-through tabular-nums">
                                   {formatCurrency(beforePrice)}
                                 </span>
                               )}
@@ -5481,11 +5729,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {resolveDisplayProductCode(p) || '—'}
                               </td>
                               <td className="px-2 py-2.5 align-middle xl:px-3 xl:py-3">
-                                <div className="font-mono font-bold text-[#6B1D34] tabular-nums">
-                                  {formatCurrency(p.sale_price)}
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    aria-label={`تعديل سعر ${p.name}`}
+                                    value={inlinePriceDrafts[p.id] ?? String(p.sale_price ?? '')}
+                                    onChange={(e) =>
+                                      setInlinePriceDrafts((prev) => ({
+                                        ...prev,
+                                        [p.id]: e.target.value,
+                                      }))
+                                    }
+                                    onBlur={(e) => void handleInlinePriceBlur(p, e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    className="w-full max-w-[88px] rounded-lg border border-[#D6C7BE] bg-white px-2 py-1 font-mono text-xs font-bold text-[#6B1D34] tabular-nums focus:border-[#D97706] focus:outline-none"
+                                  />
+                                  {inlineAutoSaveState[p.id] === 'saving' && (
+                                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#B45309]" />
+                                  )}
+                                  {inlineAutoSaveState[p.id] === 'saved' && (
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#047857]" />
+                                  )}
                                 </div>
                                 {beforePrice && beforePrice > p.sale_price && (
-                                  <div className="font-mono text-[10px] text-[#8C737B] line-through tabular-nums">
+                                  <div className="mt-0.5 font-mono text-[10px] text-[#8C737B] line-through tabular-nums">
                                     {formatCurrency(beforePrice)}
                                   </div>
                                 )}

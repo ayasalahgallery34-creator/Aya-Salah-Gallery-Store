@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Heart, Lock, Search, ShoppingBag, Scale, X } from 'lucide-react';
+import { Heart, Lock, Search, ShoppingBag, X } from 'lucide-react';
 import type { StoreSettings } from '../types';
 import { BRAND_LOGO_URL, BRAND_NAME } from '../lib/brand';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -88,18 +88,6 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
         {/* Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <PWAInstallButton />
-
-          {compareCount > 0 && (
-            <button
-              type="button"
-              onClick={onOpenCompare}
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1 rounded-xl border border-[#D6C7BE] bg-white px-2 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3 sm:gap-1.5"
-              title="مقارنة المنتجات"
-            >
-              <Scale className="h-4 w-4 text-[#B45309]" />
-              <span className="tabular-nums">{compareCount}</span>
-            </button>
-          )}
 
           <button
             type="button"

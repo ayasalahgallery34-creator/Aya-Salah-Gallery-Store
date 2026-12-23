@@ -22,7 +22,21 @@ export const TopCategoryBar: React.FC<TopCategoryBarProps> = ({
       aria-label="شريط الأقسام"
       className="relative z-30 w-full max-w-full min-w-0 border-y border-[#E2D5C8] bg-[#F4EDE6] text-[#350D19] shadow-xs"
     >
-      <div className="mx-auto flex w-full max-w-7xl min-w-0 items-center justify-between gap-2 overflow-x-auto px-4 py-2 sm:px-6 no-scrollbar">
+      <div className="mx-auto flex w-full max-w-7xl min-w-0 items-center justify-start gap-2 overflow-x-auto px-4 py-2 sm:px-6 no-scrollbar">
+        <button
+          type="button"
+          aria-pressed={discountedOnly}
+          onClick={onSelectOffers}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition whitespace-nowrap cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBD148] ${
+            discountedOnly
+              ? 'bg-gradient-to-l from-[#7F1D1D] to-[#DC2626] text-white ring-2 ring-[#FBD148]'
+              : 'bg-gradient-to-l from-[#991B1B] to-[#DC2626] text-white hover:brightness-105'
+          }`}
+        >
+          <Percent className="h-3.5 w-3.5" />
+          <span>العروض</span>
+        </button>
+
         <div className="flex items-center gap-1.5 shrink-0">
           {categories.map((cat) => {
             const active = selectedCategoryId === cat.id && !discountedOnly;
@@ -43,20 +57,6 @@ export const TopCategoryBar: React.FC<TopCategoryBarProps> = ({
             );
           })}
         </div>
-
-        <button
-          type="button"
-          aria-pressed={discountedOnly}
-          onClick={onSelectOffers}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition whitespace-nowrap cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] ${
-            discountedOnly
-              ? 'bg-gradient-to-l from-[#EA580C] to-[#D97706] text-white ring-2 ring-[#4A1525]/30'
-              : 'bg-gradient-to-l from-[#EA580C] to-[#F97316] text-white hover:brightness-105'
-          }`}
-        >
-          <span>العروض</span>
-          <Percent className="h-3.5 w-3.5" />
-        </button>
       </div>
     </nav>
   );
