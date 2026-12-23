@@ -132,12 +132,12 @@ export const StoreHeader: React.FC<StoreHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenCart}
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-[#4A1525] px-2.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-[#350D19] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:gap-2 sm:px-3.5"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-2xl bg-[#FBD148] px-3 py-1.5 text-xs font-extrabold text-[#11221A] shadow-xs transition hover:bg-[#F5C52C] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:gap-2 sm:px-3.5 sm:text-[13px]"
             aria-label="سلة التسوق"
           >
-            <ShoppingBag className="h-4 w-4 text-[#FBBF24]" />
-            <span className="hidden sm:inline">السلة</span>
-            <span className="rounded-md bg-[#EA580C] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+            <ShoppingBag className="h-4 w-4 text-[#11221A]" strokeWidth={2.2} />
+            <span>السلة</span>
+            <span className="inline-flex min-w-[24px] items-center justify-center rounded-full bg-[#0B241A] px-2 py-0.5 font-mono text-[11px] font-extrabold text-white tabular-nums">
               {cartCount}
             </span>
           </button>

@@ -35,7 +35,7 @@ import { getPrimaryProductImage } from './lib/productMedia';
 import { TopCategoryBar } from './components/TopCategoryBar';
 import { StoreHeader } from './components/StoreHeader';
 import { HeaderBannerCarousel } from './components/HeaderBannerCarousel';
-import { BridesShelfHero, StoreTrustStrip, BottomTrustCards } from './components/BridesShelfHero';
+import { StoreTrustStrip, BottomTrustCards } from './components/BridesShelfHero';
 import { PromoCountdownBanner } from './components/PromoCountdownBanner';
 import { PromoMarqueeStrip } from './components/PromoMarqueeStrip';
 import { PromoOffersStrip } from './components/PromoOffersStrip';
@@ -720,17 +720,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#FAF7F5] text-[#1F1216]">
-      <PromoCountdownBanner
-        settings={settings}
-        offers={offers}
-        onShopOffers={() => {
-          setSelectedCategoryId('all');
-          setSelectedBranchId('all');
-          setDiscountedOnly(true);
-          scrollToCatalog();
-        }}
-      />
-
       {!activeProduct && promoMarquee.enabled && promoMarquee.phrases.length > 0 && (
         <PromoMarqueeStrip
           phrases={promoMarquee.phrases}
@@ -740,6 +729,16 @@ export default function App() {
           variant="global"
         />
       )}
+
+      <PromoOffersStrip
+        offers={offers}
+        onFilterDiscounted={() => {
+          setSelectedCategoryId('all');
+          setSelectedBranchId('all');
+          setDiscountedOnly(true);
+          scrollToCatalog();
+        }}
+      />
 
       <StoreHeader
         settings={settings}
@@ -811,15 +810,12 @@ export default function App() {
             }}
           />
 
-          <BridesShelfHero
+          <PromoCountdownBanner
             settings={settings}
-            onScrollToCatalog={scrollToCatalog}
-            showTrustStrip={false}
-          />
-
-          <PromoOffersStrip
             offers={offers}
-            onFilterDiscounted={() => {
+            onShopOffers={() => {
+              setSelectedCategoryId('all');
+              setSelectedBranchId('all');
               setDiscountedOnly(true);
               scrollToCatalog();
             }}
