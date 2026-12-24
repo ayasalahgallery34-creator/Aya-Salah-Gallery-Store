@@ -674,7 +674,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                   <div className="mt-auto pt-3.5">
                     {/* Prominent current price + strike-through "قبل الخصم" price matching 9999.png */}
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                      <span className="font-mono text-lg font-extrabold text-[#4A1525] tabular-nums">
+                      <span className="font-mono text-lg font-extrabold text-[#15803D] tabular-nums">
                         {formatCurrency(pricing.finalPrice)}
                       </span>
                       {pricing.compareAtPrice && pricing.hasDiscount && (
@@ -715,7 +715,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                         type="button"
                         disabled={outOfStock}
                         onClick={() => onBuyNow(product, activeVariant)}
-                        className="flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl bg-gradient-to-l from-[#D97706] to-[#FBBF24] px-2 py-2 text-center text-[11px] font-extrabold leading-tight text-[#1F1216] transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:min-h-[42px] sm:text-xs"
+                        className="flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[#166534] bg-[#15803D] px-2 py-2 text-center text-[11px] font-extrabold leading-tight text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:min-h-[42px] sm:text-xs"
                       >
                         <Zap className="h-3.5 w-3.5 shrink-0" />
                         <span className="leading-tight">اشترِ الآن</span>
@@ -725,7 +725,7 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                         type="button"
                         disabled={outOfStock}
                         onClick={() => onAddToCart(product, activeVariant)}
-                        className="flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] px-2 py-2 text-center text-[11px] font-bold leading-tight text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:min-h-[42px] sm:text-xs"
+                        className="flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[#991B1B] bg-[#DC2626] px-2 py-2 text-center text-[11px] font-bold leading-tight text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:min-h-[42px] sm:text-xs"
                       >
                         <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
                         <span className="leading-tight">إضافة إلى السلة</span>
