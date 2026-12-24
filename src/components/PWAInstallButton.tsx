@@ -2,11 +2,20 @@ import React, { useState } from 'react';
 import { Download, Share, X, WifiOff } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
-export const PWAInstallButton: React.FC = () => {
+interface PWAInstallButtonProps {
+  variant?: 'light' | 'dark';
+}
+
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'light' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   if (isInstalled) return null;
+
+  const buttonClasses =
+    variant === 'dark'
+      ? 'inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#1E563B] bg-[#0B3322] px-2.5 py-2 text-xs font-bold text-[#FBD148] shadow-xs transition hover:border-[#FBD148]/60 hover:bg-[#0F422C] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FBD148] sm:px-3'
+      : 'inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-2.5 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3';
 
   if (isInstallable) {
     return (
@@ -14,7 +23,7 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={install}
         aria-label="تثبيت تطبيق المتجر"
-        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-2.5 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3"
+        className={buttonClasses}
         title="تثبيت تطبيق المتجر"
       >
         <Download className="h-4 w-4 shrink-0" />
@@ -30,7 +39,7 @@ export const PWAInstallButton: React.FC = () => {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           aria-label="تثبيت تطبيق المتجر"
-          className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center gap-1.5 rounded-xl border border-[#D6C7BE] bg-white px-2.5 py-2 text-xs font-bold text-[#350D19] shadow-xs transition hover:bg-[#EAE0D5] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D97706] sm:px-3"
+          className={buttonClasses}
         >
           <Download className="h-4 w-4 shrink-0" />
           <span className="hidden sm:inline">تثبيت المتجر</span>

@@ -38,7 +38,7 @@ import {
 import { getPrimaryProductImage } from '../lib/productMedia';
 import { getPaymentMethodConfig, normalizeDigits } from '../lib/brand';
 import { supabase } from '../lib/supabase';
-import { buildWhatsAppInvoiceMessage, buildWhatsAppUrl } from '../lib/whatsapp';
+import { buildWhatsAppInvoiceMessage, buildWhatsAppUrl, resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 interface CartDrawerProps {
   open: boolean;
@@ -271,7 +271,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       }
 
       const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, settings);
-      const waUrl = buildWhatsAppUrl(settings.whatsapp_intl, message);
+      const waUrl = buildWhatsAppUrl(resolveStoreWhatsAppNumber(settings), message);
       setSubmittedResult({ order: createdOrder, whatsappUrl: waUrl });
       onClearCart();
     } catch (err) {

@@ -742,8 +742,25 @@ export default function App() {
 
       <StoreHeader
         settings={settings}
+        categories={storeCategories}
+        selectedCategoryId={selectedCategoryId}
+        discountedOnly={discountedOnly}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        onSelectCategory={handleSelectCategoryAndScroll}
+        onSelectOffers={() => {
+          setSelectedCategoryId('all');
+          setSelectedBranchId('all');
+          setDiscountedOnly(true);
+          scrollToCatalog();
+        }}
+        onClearFilters={() => {
+          setSelectedCategoryId('all');
+          setSelectedBranchId('all');
+          setSearchQuery('');
+          setDiscountedOnly(false);
+          setSortBy('default');
+        }}
         cartCount={cartCount}
         compareCount={compareIds.length}
         wishlistCount={wishlistIds.length}
@@ -802,6 +819,12 @@ export default function App() {
             selectedCategoryId={selectedCategoryId}
             discountedOnly={discountedOnly}
             onSelectCategory={handleSelectCategoryAndScroll}
+            onSelectAll={() => {
+              setSelectedCategoryId('all');
+              setSelectedBranchId('all');
+              setDiscountedOnly(false);
+              scrollToCatalog();
+            }}
             onSelectOffers={() => {
               setSelectedCategoryId('all');
               setSelectedBranchId('all');
@@ -870,7 +893,28 @@ export default function App() {
         </main>
       )}
 
-      <Footer settings={settings} onOpenAdmin={handleOpenAdmin} />
+      <Footer
+        settings={settings}
+        categories={storeCategories}
+        onOpenAdmin={handleOpenAdmin}
+        onSelectCategory={handleSelectCategoryAndScroll}
+        onSelectOffers={() => {
+          setSelectedCategoryId('all');
+          setSelectedBranchId('all');
+          setDiscountedOnly(true);
+          scrollToCatalog();
+        }}
+        onOpenCart={() => setCartOpen(true)}
+        onOpenWishlist={() => setWishlistOpen(true)}
+        onGoHome={() => {
+          setActiveProduct(null);
+          setSelectedCategoryId('all');
+          setSelectedBranchId('all');
+          setDiscountedOnly(false);
+          setSearchQuery('');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
       <FloatingWhatsAppButton settings={settings} hasBottomBar={Boolean(activeProduct)} />
       <OfflineIndicator />
 

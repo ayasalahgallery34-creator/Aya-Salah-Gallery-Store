@@ -19,8 +19,8 @@ export const BRAND_HERO_WELCOME =
   'اكتشفي تشكيلة مختارة من المنتجات السعودية والأجهزة المنزلية الفاخرة لبيتك — جودة مضمونة، شحن سريع لجميع محافظات مصر، ودفع آمن بكل سهولة.';
 export const BRAND_LOGO_URL = '/logo.jpeg';
 export const BRAND_HEADER_SLOT_1 = '/header-1.jpeg';
-export const BRAND_WHATSAPP_NUMBER = '01555089792';
-export const BRAND_WHATSAPP_INTL = '201555089792';
+export const BRAND_WHATSAPP_NUMBER = '00966557373524';
+export const BRAND_WHATSAPP_INTL = '966557373524';
 export const BRAND_ADDRESS = 'توصيل لجميع أنحاء جمهورية مصر العربية';
 export const BRAND_FACEBOOK_URL =
   'https://www.facebook.com/share/1KN9T2yUkg/?mibextid=wwXIfr';
@@ -40,6 +40,8 @@ const LEGACY_PATTERNS = [
   'khal-al3rosa',
   '01550025751',
   '201550025751',
+  '01555089792',
+  '201555089792',
   '61593109514472',
   'ais-pre-5t22fjmhoaxyxbrohb5zlk-732111366275.europe-west3.run.app',
 ];
