@@ -27,6 +27,7 @@ export function getPaymentMethodLabel(
   if (method === 'cod') return getPaymentMethodConfig(settings, 'cod').label;
   if (method === 'instapay') return getPaymentMethodConfig(settings, 'instapay').label;
   if (method === 'vodafone_cash') return getPaymentMethodConfig(settings, 'vodafone_cash').label;
+  if (method === 'kashier') return getPaymentMethodConfig(settings, 'kashier').label;
   return method;
 }
 
@@ -110,6 +111,10 @@ export function buildWhatsAppInvoiceMessage(
     if (cfg.account_name) lines.push(`اسم الحساب: ${cfg.account_name}`);
     if (cfg.account_number) lines.push(`رقم التحويل: ${cfg.account_number}`);
     lines.push('يرجى إرسال صورة إيصال التحويل لتأكيد الطلب.');
+  } else if (order.payment_method === 'kashier') {
+    const cfg = getPaymentMethodConfig(settings, 'kashier');
+    const kashierNote = (cfg.customer_instructions || cfg.instructions || '').trim();
+    if (kashierNote) lines.push(kashierNote);
   }
 
   return lines.join('\n');
@@ -118,9 +123,22 @@ export function buildWhatsAppInvoiceMessage(
 export function normalizeWhatsAppDigits(raw: string | null | undefined): string {
   const digits = String(raw || '').replace(/[^\d]/g, '');
   if (!digits) return '';
-  if (digits.startsWith('00')) return digits.slice(2);
-  if (digits.startsWith('0')) return `966${digits.slice(1)}`;
-  return digits;
+  const stripped = digits.startsWith('00') ? digits.slice(2) : digits;
+  if (
+    stripped.startsWith('20') ||
+    stripped.startsWith('01') ||
+    stripped.startsWith('9661')
+  ) {
+    return BRAND_WHATSAPP_INTL;
+  }
+  if (stripped.startsWith('0')) {
+    const sa = `966${stripped.slice(1)}`;
+    return sa.startsWith('9661') ? BRAND_WHATSAPP_INTL : sa;
+  }
+  if (stripped.startsWith('966') && stripped.length < 11) {
+    return BRAND_WHATSAPP_INTL;
+  }
+  return stripped;
 }
 
 export function resolveStoreWhatsAppNumber(

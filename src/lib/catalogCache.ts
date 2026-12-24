@@ -3,7 +3,7 @@ import type { CatalogSnapshot } from '../types';
 const DB_NAME = 'aya_salah_gallery_catalog_db';
 const STORE_NAME = 'catalog';
 const DB_VERSION = 1;
-const SNAPSHOT_KEY = 'aya_salah_gallery_snapshot_v1';
+const SNAPSHOT_KEY = 'aya_salah_gallery_snapshot_v2';
 
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);

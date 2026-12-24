@@ -1,4 +1,4 @@
-export type PaymentMethodKey = 'cod' | 'instapay' | 'vodafone_cash' | 'easycash';
+export type PaymentMethodKey = 'cod' | 'instapay' | 'vodafone_cash' | 'kashier' | 'easycash';
 
 export type EasyKashGroupKey =
   | 'bank_cards'
@@ -42,6 +42,10 @@ export interface PaymentMethodConfig {
   group_badges?: Partial<Record<EasyKashGroupKey, string>>;
   enabled_options?: Partial<Record<string, boolean>>;
   option_labels?: Partial<Record<string, string>>;
+  merchant_id?: string;
+  mode?: 'test' | 'live';
+  customer_instructions?: string;
+  key_note?: string;
 }
 
 export interface HeaderBannersConfig {

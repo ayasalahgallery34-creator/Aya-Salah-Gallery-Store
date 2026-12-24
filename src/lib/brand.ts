@@ -110,6 +110,17 @@ export function getDefaultPaymentMethods(): Record<string, PaymentMethodConfig> 
       payment_link: '',
       instructions: 'حوّل المبلغ إلى رقم فودافون كاش ثم أرسل لقطة شاشة التحويل عبر واتساب المتجر.',
     },
+    kashier: {
+      enabled: false,
+      label: 'كاشير (Kashier)',
+      badge: 'دفع إلكتروني آمن',
+      badge_enabled: false,
+      merchant_id: '',
+      mode: 'test',
+      customer_instructions: '',
+      instructions: '',
+      key_note: 'تُحفظ المفاتيح السرية (API Key / Secret) على الخادم فقط في متغيرات البيئة ولا تُكتب في الواجهة.',
+    },
     easycash: {
       enabled: false,
       label: 'إيزي كاش (بطاقات / محافظ / تقسيط)',
@@ -206,12 +217,34 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
     !raw.address || isLegacyStore || containsLegacyToken(raw.address)
       ? BRAND_ADDRESS
       : raw.address;
+  const rawWaNumberDigits =
+    typeof raw.whatsapp_number === 'string'
+      ? normalizeDigits(raw.whatsapp_number).replace(/[^\d]/g, '')
+      : '';
+  const isInvalidWaNumber =
+    !rawWaNumberDigits ||
+    rawWaNumberDigits.length < 9 ||
+    rawWaNumberDigits.startsWith('20') ||
+    rawWaNumberDigits.startsWith('0020') ||
+    rawWaNumberDigits.startsWith('01') ||
+    rawWaNumberDigits.startsWith('9661');
   const whatsappNumber =
-    !raw.whatsapp_number || containsLegacyToken(raw.whatsapp_number)
+    !raw.whatsapp_number || isInvalidWaNumber || containsLegacyToken(raw.whatsapp_number)
       ? BRAND_WHATSAPP_NUMBER
       : raw.whatsapp_number;
+  const rawWaIntlDigits =
+    typeof raw.whatsapp_intl === 'string'
+      ? normalizeDigits(raw.whatsapp_intl).replace(/[^\d]/g, '')
+      : '';
+  const isInvalidWaIntl =
+    !rawWaIntlDigits ||
+    rawWaIntlDigits.length < 9 ||
+    rawWaIntlDigits.startsWith('20') ||
+    rawWaIntlDigits.startsWith('0020') ||
+    rawWaIntlDigits.startsWith('01') ||
+    rawWaIntlDigits.startsWith('9661');
   const whatsappIntl =
-    !raw.whatsapp_intl || containsLegacyToken(raw.whatsapp_intl)
+    !raw.whatsapp_intl || isInvalidWaIntl || containsLegacyToken(raw.whatsapp_intl)
       ? BRAND_WHATSAPP_INTL
       : raw.whatsapp_intl;
   const facebookUrl = normalizeSocialUrl(raw.facebook_url, BRAND_FACEBOOK_URL);
@@ -221,7 +254,7 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
   const defaultPm = getDefaultPaymentMethods();
   const mergedPm: Record<string, unknown> = { ...rawPm };
 
-  (['cod', 'instapay', 'vodafone_cash', 'easycash'] as const).forEach((key) => {
+  (['cod', 'instapay', 'vodafone_cash', 'kashier', 'easycash'] as const).forEach((key) => {
     const rawEntry = rawPm[key];
     const incoming =
       rawEntry && typeof rawEntry === 'object' && !Array.isArray(rawEntry)
@@ -230,11 +263,32 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
     const cleanIncoming: Partial<PaymentMethodConfig> = { ...incoming };
     const rawEnabled = (incoming as Record<string, unknown>).enabled;
     cleanIncoming.enabled =
-      rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0
+      key === 'easycash'
+        ? false
+        : rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0
         ? false
         : rawEnabled === true || rawEnabled === 'true' || rawEnabled === 1
         ? true
         : defaultPm[key].enabled;
+    if (key === 'kashier') {
+      cleanIncoming.label =
+        typeof cleanIncoming.label === 'string' && cleanIncoming.label.trim()
+          ? cleanIncoming.label
+          : defaultPm.kashier.label;
+      cleanIncoming.mode = cleanIncoming.mode === 'live' ? 'live' : 'test';
+      cleanIncoming.merchant_id =
+        typeof cleanIncoming.merchant_id === 'string' ? cleanIncoming.merchant_id : '';
+      cleanIncoming.customer_instructions =
+        typeof cleanIncoming.customer_instructions === 'string'
+          ? cleanIncoming.customer_instructions
+          : typeof cleanIncoming.instructions === 'string'
+          ? cleanIncoming.instructions
+          : '';
+      cleanIncoming.key_note =
+        typeof cleanIncoming.key_note === 'string' && cleanIncoming.key_note.trim()
+          ? cleanIncoming.key_note
+          : defaultPm.kashier.key_note;
+    }
     if (containsLegacyToken(cleanIncoming.account_name)) {
       cleanIncoming.account_name = BRAND_NAME;
     }

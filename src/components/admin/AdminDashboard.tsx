@@ -352,6 +352,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const cod = getPaymentMethodConfig(src, 'cod');
     const vf = getPaymentMethodConfig(src, 'vodafone_cash');
     const ipa = getPaymentMethodConfig(src, 'instapay');
+    const kashier = getPaymentMethodConfig(src, 'kashier');
     return {
       store_name: src.store_name,
       brand_subtitle: src.brand_subtitle,
@@ -386,12 +387,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ipa_instructions: ipa.instructions || '',
       ipa_badge_enabled: Boolean(ipa.badge_enabled),
       ipa_badge: ipa.badge ?? 'تحويل فوري',
+      // Kashier
+      kashier_enabled: Boolean(kashier.enabled),
+      kashier_label: kashier.label || 'كاشير (Kashier)',
+      kashier_merchant_id: kashier.merchant_id || '',
+      kashier_mode: (kashier.mode === 'live' ? 'live' : 'test') as 'test' | 'live',
+      kashier_customer_instructions: kashier.customer_instructions ?? kashier.instructions ?? '',
+      kashier_key_note:
+        kashier.key_note ||
+        'تُحفظ المفاتيح السرية (API Key / Secret) على الخادم فقط في متغيرات البيئة ولا تُكتب في الواجهة.',
+      kashier_badge_enabled: Boolean(kashier.badge_enabled),
+      kashier_badge: kashier.badge ?? 'دفع إلكتروني آمن',
     };
   }, []);
 
   const codCfg = getPaymentMethodConfig(settings, 'cod');
   const vfCfg = getPaymentMethodConfig(settings, 'vodafone_cash');
   const ipaCfg = getPaymentMethodConfig(settings, 'instapay');
+  const kashierCfg = getPaymentMethodConfig(settings, 'kashier');
+  const easycashCfg = getPaymentMethodConfig(settings, 'easycash');
 
   const [settingsForm, setSettingsForm] = useState(() => buildSettingsForm(settings));
   const [savedBaselineJson, setSavedBaselineJson] = useState(() =>
@@ -1085,6 +1099,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         livePm.instapay && typeof livePm.instapay === 'object' && !Array.isArray(livePm.instapay)
           ? (livePm.instapay as Record<string, unknown>)
           : {};
+      const liveKashier =
+        livePm.kashier && typeof livePm.kashier === 'object' && !Array.isArray(livePm.kashier)
+          ? (livePm.kashier as Record<string, unknown>)
+          : {};
+      const liveEasycash =
+        livePm.easycash && typeof livePm.easycash === 'object' && !Array.isArray(livePm.easycash)
+          ? (livePm.easycash as Record<string, unknown>)
+          : {};
 
       const updatedPaymentMethods = mergeNestedMetaKeys(livePm, localPm, {
         __header_banners__: {
@@ -1122,6 +1144,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           instructions: settingsForm.ipa_instructions,
           badge_enabled: settingsForm.ipa_badge_enabled,
           badge: settingsForm.ipa_badge,
+        },
+        kashier: {
+          ...kashierCfg,
+          ...liveKashier,
+          enabled: settingsForm.kashier_enabled,
+          label: settingsForm.kashier_label.trim() || 'كاشير (Kashier)',
+          merchant_id: settingsForm.kashier_merchant_id.trim(),
+          mode: settingsForm.kashier_mode === 'live' ? 'live' : 'test',
+          customer_instructions: settingsForm.kashier_customer_instructions,
+          instructions: settingsForm.kashier_customer_instructions,
+          key_note: settingsForm.kashier_key_note.trim(),
+          badge_enabled: settingsForm.kashier_badge_enabled,
+          badge: settingsForm.kashier_badge,
+        },
+        easycash: {
+          ...easycashCfg,
+          ...liveEasycash,
+          enabled: false,
         },
       });
 
@@ -2556,7 +2596,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             });
             const { data: setRpcData, error: setErr } = await supabase.rpc('admin_update_settings', {
               p_token: session.token,
-              p_payment_methods: updatedPaymentMethods,
+              p_data: {
+                payment_methods: updatedPaymentMethods,
+                updated_at: new Date().toISOString(),
+              },
             });
             const setLogicErr = extractRpcError(setRpcData);
             if (setErr || setLogicErr) {
@@ -3284,7 +3327,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const { data: bannerData, error } = await supabase.rpc('admin_update_settings', {
         p_token: session.token,
-        p_payment_methods: updatedPaymentMethods,
+        p_data: {
+          payment_methods: updatedPaymentMethods,
+          updated_at: new Date().toISOString(),
+        },
       });
       const bannerLogicErr = extractRpcError(bannerData);
       if (error || bannerLogicErr) {
@@ -3362,7 +3408,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       const { data: marqueeData, error } = await supabase.rpc('admin_update_settings', {
         p_token: session.token,
-        p_payment_methods: updatedPaymentMethods,
+        p_data: {
+          payment_methods: updatedPaymentMethods,
+          updated_at: new Date().toISOString(),
+        },
       });
       const marqueeLogicErr = extractRpcError(marqueeData);
       if (error || marqueeLogicErr) {
@@ -7624,6 +7673,146 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setSettingsForm({ ...settingsForm, ipa_badge: e.target.value });
                         }}
                         placeholder="نص الشارة (مثال: تحويل فوري)"
+                        className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 4. Kashier */}
+                  <div className="flex flex-col space-y-3 rounded-2xl border border-[#D6C7BE] bg-[#FAF7F5] p-4 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D6C7BE] pb-2.5">
+                      <label className="flex items-center gap-2 text-sm font-extrabold text-[#1F1216] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settingsForm.kashier_enabled}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, kashier_enabled: e.target.checked });
+                          }}
+                          className="h-4 w-4 accent-[#4A1525]"
+                        />
+                        <span>{settingsForm.kashier_label || 'كاشير (Kashier)'}</span>
+                      </label>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white ${
+                          settingsForm.kashier_enabled ? 'bg-[#4A1525]' : 'bg-[#E11D48]'
+                        }`}
+                      >
+                        {settingsForm.kashier_enabled ? 'مفعّل' : 'موقوف'}
+                      </span>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">الاسم الظاهر للعميل</label>
+                        <input
+                          value={settingsForm.kashier_label}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, kashier_label: e.target.value });
+                          }}
+                          placeholder="كاشير (Kashier)"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">معرف التاجر (Merchant ID)</label>
+                        <input
+                          dir="ltr"
+                          value={settingsForm.kashier_merchant_id}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, kashier_merchant_id: e.target.value });
+                          }}
+                          placeholder="MID-xxxxx-xxx"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs font-mono text-right text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">وضع التشغيل</label>
+                        <select
+                          value={settingsForm.kashier_mode}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({
+                              ...settingsForm,
+                              kashier_mode: e.target.value === 'live' ? 'live' : 'test',
+                            });
+                          }}
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
+                        >
+                          <option value="test">اختبار (test)</option>
+                          <option value="live">فعلي (live)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[#3B242B]">ملاحظة المفاتيح (غير سرية)</label>
+                        <input
+                          value={settingsForm.kashier_key_note}
+                          onChange={(e) => {
+                            setSaveStatus(null);
+                            setSettingsForm({ ...settingsForm, kashier_key_note: e.target.value });
+                          }}
+                          placeholder="تُحفظ المفاتيح السرية على الخادم فقط"
+                          className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-[#3B242B]">تعليمات العميل عند الدفع عبر كاشير</label>
+                      <textarea
+                        rows={2}
+                        value={settingsForm.kashier_customer_instructions}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({
+                            ...settingsForm,
+                            kashier_customer_instructions: e.target.value,
+                          });
+                        }}
+                        placeholder="اكتب التعليمات التي ستظهر للعميل عند اختيار كاشير..."
+                        className="w-full rounded-xl border border-[#D6C7BE] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/40"
+                      />
+                    </div>
+
+                    <div className="mt-auto space-y-2 rounded-xl border border-[#D6C7BE] bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-1.5 text-xs font-bold text-[#1F1216] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={settingsForm.kashier_badge_enabled}
+                            onChange={(e) => {
+                              setSaveStatus(null);
+                              setSettingsForm({
+                                ...settingsForm,
+                                kashier_badge_enabled: e.target.checked,
+                              });
+                            }}
+                            className="accent-[#4A1525]"
+                          />
+                          <span>ظاهرة</span>
+                        </label>
+                        {settingsForm.kashier_badge_enabled && settingsForm.kashier_badge.trim() ? (
+                          <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                            {settingsForm.kashier_badge}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-[#6E565E]">
+                            مخفية حالياً في السلة
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        value={settingsForm.kashier_badge}
+                        onChange={(e) => {
+                          setSaveStatus(null);
+                          setSettingsForm({ ...settingsForm, kashier_badge: e.target.value });
+                        }}
+                        placeholder="نص الشارة (مثال: دفع إلكتروني آمن)"
                         className="w-full rounded-lg border border-[#D6C7BE] bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                       />
                     </div>

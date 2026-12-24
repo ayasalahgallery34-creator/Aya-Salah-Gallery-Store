@@ -156,6 +156,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       cod: codCfg.enabled,
       instapay: instapayCfg.enabled,
       vodafone_cash: vfCfg.enabled,
+      kashier: false,
       easycash: false,
     };
     if (!enabledMap[directPaymentMethod]) {

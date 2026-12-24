@@ -109,7 +109,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const codCfg = getPaymentMethodConfig(settings, 'cod');
   const instapayCfg = getPaymentMethodConfig(settings, 'instapay');
   const vfCfg = getPaymentMethodConfig(settings, 'vodafone_cash');
-  const ekCfg = getPaymentMethodConfig(settings, 'easycash');
+  const kashierCfg = getPaymentMethodConfig(settings, 'kashier');
   const shippingStopped = isStoreShippingStopped(settings);
 
   const summary = useMemo(() => {
@@ -251,24 +251,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         original_price: price.compareAtPrice,
         line_total: lineTotal,
       }));
-
-      if (paymentMethod === 'easycash' && createdOrder.id) {
-        const initRes = await fetch('/api/easykash/initiate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            orderId: createdOrder.id,
-            channel: mappedChannel,
-          }),
-        });
-        const initJson = await initRes.json().catch(() => ({}));
-        if (!initRes.ok || !initJson.redirectUrl) {
-          throw new Error(initJson.error || 'تعذر بدء جلسة الدفع عبر إيزي كاش');
-        }
-        onClearCart();
-        window.location.href = String(initJson.redirectUrl);
-        return;
-      }
 
       const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, settings);
       const waUrl = buildWhatsAppUrl(resolveStoreWhatsAppNumber(settings), message);
@@ -635,57 +617,50 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </label>
                 )}
 
-                {ekCfg.enabled && (
-                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'easycash' ? 'border-[#4A1525] bg-[#FAF7F5] ring-1 ring-[#4A1525]/20' : 'border-[#CBD5E1] hover:border-[#94A3B8]'}`}>
+                {kashierCfg.enabled && (
+                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${paymentMethod === 'kashier' ? 'border-[#4A1525] bg-[#FAF7F5] ring-1 ring-[#4A1525]/20' : 'border-[#CBD5E1] hover:border-[#94A3B8]'}`}>
                     <div className="flex items-start gap-3">
                       <input
                         type="radio"
                         name="payment_method"
-                        checked={paymentMethod === 'easycash'}
-                        onChange={() => setPaymentMethod('easycash')}
+                        checked={paymentMethod === 'kashier'}
+                        onChange={() => setPaymentMethod('kashier')}
                         className="mt-1 accent-[#4A1525]"
                       />
                       <div className="flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#0F172A]">
                           <CreditCard className="h-4 w-4 text-[#6B1D34]" />
-                          <span>{ekCfg.label}</span>
-                          {ekCfg.badge_enabled && ekCfg.badge && (
+                          <span>{kashierCfg.label || 'كاشير (Kashier)'}</span>
+                          {kashierCfg.badge_enabled && kashierCfg.badge && (
                             <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                              {ekCfg.badge}
+                              {kashierCfg.badge}
+                            </span>
+                          )}
+                          {kashierCfg.mode === 'test' && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              وضع اختبار
                             </span>
                           )}
                         </div>
-                        {paymentMethod === 'easycash' && (
-                          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            {EASYKASH_OPTIONS.filter(
-                              (opt) => ekCfg.enabled_options?.[opt.id] !== false
-                            ).map((opt) => {
-                              const minAmt = opt.isInstallment
-                                ? getEffectiveInstallmentMinimum(settings, opt.id)
-                                : 0;
-                              const belowMin = opt.isInstallment && summary.total < minAmt;
-                              const active = easyKashOption === opt.id;
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  disabled={belowMin}
-                                  onClick={() => setEasyKashOption(opt.id)}
-                                  className={`rounded-lg border p-2 text-right transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
-                                    active
-                                      ? 'border-[#4A1525] bg-[#4A1525] text-white'
-                                      : 'border-[#E2E8F0] bg-white text-[#1E293B] hover:border-[#FBBF24]'
-                                  }`}
-                                >
-                                  <p className="text-[11px] font-bold">{opt.label}</p>
-                                  <p className={`text-[10px] mt-0.5 ${active ? 'text-[#FFFBEB]' : 'text-slate-500'}`}>
-                                    {belowMin
-                                      ? `الحد الأدنى ${formatCurrency(minAmt)}`
-                                      : opt.sub}
-                                  </p>
-                                </button>
-                              );
-                            })}
+                        {paymentMethod === 'kashier' && (
+                          <div className="mt-2 space-y-1.5 rounded-lg border border-[#CBD5E1] bg-white p-2.5 text-xs">
+                            {kashierCfg.merchant_id && (
+                              <p className="text-slate-700">
+                                معرف التاجر:{' '}
+                                <span dir="ltr" className="font-mono font-bold text-[#4A1525]">
+                                  {kashierCfg.merchant_id}
+                                </span>
+                              </p>
+                            )}
+                            {(kashierCfg.customer_instructions || kashierCfg.instructions) ? (
+                              <p className="whitespace-pre-line text-slate-600">
+                                {kashierCfg.customer_instructions || kashierCfg.instructions}
+                              </p>
+                            ) : (
+                              <p className="text-slate-600">
+                                سيتم تأكيد الطلب والتواصل معك لاستكمال الدفع عبر كاشير بأمان.
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>
@@ -747,8 +722,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>
-                {paymentMethod === 'easycash'
-                  ? 'المتابعة للدفع الآمن (إيزي كاش)'
+                {paymentMethod === 'kashier'
+                  ? 'تأكيد الطلب والمتابعة مع كاشير'
                   : 'تأكيد الطلب وإرسال الفاتورة واتساب'}
               </span>
             </button>
