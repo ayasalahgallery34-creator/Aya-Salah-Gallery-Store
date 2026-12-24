@@ -9,6 +9,7 @@ import {
   Banknote,
   Smartphone,
   Wallet,
+  CreditCard,
   Copy,
   Check,
   Package,
@@ -89,6 +90,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
   const codCfg = getPaymentMethodConfig(settings, 'cod');
   const instapayCfg = getPaymentMethodConfig(settings, 'instapay');
   const vfCfg = getPaymentMethodConfig(settings, 'vodafone_cash');
+  const kashierCfg = getPaymentMethodConfig(settings, 'kashier');
   const shippingStopped = isStoreShippingStopped(settings);
 
   const activePropGovs = useMemo(
@@ -156,16 +158,16 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       cod: codCfg.enabled,
       instapay: instapayCfg.enabled,
       vodafone_cash: vfCfg.enabled,
-      kashier: false,
+      kashier: kashierCfg.enabled,
       easycash: false,
     };
     if (!enabledMap[directPaymentMethod]) {
-      const firstEnabled = (['cod', 'instapay', 'vodafone_cash'] as PaymentMethodKey[]).find(
+      const firstEnabled = (['cod', 'instapay', 'vodafone_cash', 'kashier'] as PaymentMethodKey[]).find(
         (k) => enabledMap[k]
       );
       if (firstEnabled) setDirectPaymentMethod(firstEnabled);
     }
-  }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, directPaymentMethod]);
+  }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, kashierCfg.enabled, directPaymentMethod]);
 
   const directSummary = useMemo(() => {
     if (!target) return null;
@@ -694,6 +696,57 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                             )}
                             {vfCfg.instructions && (
                               <p className="text-[#5C474E]">{vfCfg.instructions}</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </label>
+                )}
+
+                {kashierCfg.enabled && (
+                  <label className={`block cursor-pointer rounded-xl border p-3 transition ${directPaymentMethod === 'kashier' ? 'border-[#4A1525] bg-[#FAF7F5]' : 'border-[#D6C7BE] hover:border-[#D97706]'}`}>
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="radio"
+                        name="direct_payment_method"
+                        checked={directPaymentMethod === 'kashier'}
+                        onChange={() => setDirectPaymentMethod('kashier')}
+                        className="mt-1 accent-[#4A1525]"
+                      />
+                      <div className="flex-1">
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1216]">
+                          <CreditCard className="h-4 w-4 text-[#6B1D34]" />
+                          <span>{kashierCfg.label || 'كاشير (Kashier)'}</span>
+                          {kashierCfg.badge_enabled && kashierCfg.badge && (
+                            <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                              {kashierCfg.badge}
+                            </span>
+                          )}
+                          {kashierCfg.mode === 'test' && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              وضع اختبار
+                            </span>
+                          )}
+                        </div>
+                        {directPaymentMethod === 'kashier' && (
+                          <div className="mt-2 space-y-1.5 rounded-lg border border-[#D6C7BE] bg-white p-2.5 text-xs">
+                            {kashierCfg.merchant_id && (
+                              <p className="text-[#3B242B]">
+                                معرف التاجر:{' '}
+                                <span dir="ltr" className="font-mono font-bold text-[#4A1525]">
+                                  {kashierCfg.merchant_id}
+                                </span>
+                              </p>
+                            )}
+                            {(kashierCfg.customer_instructions || kashierCfg.instructions) ? (
+                              <p className="whitespace-pre-line text-[#5C474E]">
+                                {kashierCfg.customer_instructions || kashierCfg.instructions}
+                              </p>
+                            ) : (
+                              <p className="text-[#5C474E]">
+                                سيتم تأكيد الطلب والتواصل معك لاستكمال الدفع عبر كاشير بأمان.
+                              </p>
                             )}
                           </div>
                         )}

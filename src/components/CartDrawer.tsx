@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Plus,
@@ -111,6 +111,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const vfCfg = getPaymentMethodConfig(settings, 'vodafone_cash');
   const kashierCfg = getPaymentMethodConfig(settings, 'kashier');
   const shippingStopped = isStoreShippingStopped(settings);
+
+  useEffect(() => {
+    const enabledMap: Record<PaymentMethodKey, boolean> = {
+      cod: codCfg.enabled,
+      instapay: instapayCfg.enabled,
+      vodafone_cash: vfCfg.enabled,
+      kashier: kashierCfg.enabled,
+      easycash: false,
+    };
+    if (!enabledMap[paymentMethod]) {
+      const firstEnabled = (['cod', 'instapay', 'vodafone_cash', 'kashier'] as PaymentMethodKey[]).find(
+        (k) => enabledMap[k]
+      );
+      if (firstEnabled) setPaymentMethod(firstEnabled);
+    }
+  }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, kashierCfg.enabled, paymentMethod]);
 
   const summary = useMemo(() => {
     let subtotal = 0;

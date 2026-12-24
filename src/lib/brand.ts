@@ -288,6 +288,11 @@ export function normalizeStoreSettings(raw: Partial<StoreSettings> | null | unde
         typeof cleanIncoming.key_note === 'string' && cleanIncoming.key_note.trim()
           ? cleanIncoming.key_note
           : defaultPm.kashier.key_note;
+    } else if (
+      (key === 'cod' || key === 'instapay' || key === 'vodafone_cash') &&
+      (typeof cleanIncoming.label !== 'string' || !cleanIncoming.label.trim())
+    ) {
+      cleanIncoming.label = defaultPm[key].label;
     }
     if (containsLegacyToken(cleanIncoming.account_name)) {
       cleanIncoming.account_name = BRAND_NAME;
