@@ -1,5 +1,5 @@
 import type { Order, OrderItem, StoreSettings } from '../types';
-import { BRAND_NAME, BRAND_WHATSAPP_INTL, getPaymentMethodConfig } from './brand';
+import { BRAND_NAME, BRAND_WHATSAPP_INTL, BRAND_WHATSAPP_NUMBER, getPaymentMethodConfig } from './brand';
 import { isStoreShippingStopped } from './pricing';
 import { resolveDisplayProductCode } from './productCode';
 
@@ -49,6 +49,7 @@ export function buildWhatsAppInvoiceMessage(
 
   lines.push(`*فاتورة طلب جديدة — ${storeName}*`);
   if (settings?.address) lines.push(`العنوان: ${settings.address}`);
+  lines.push(`واتساب المتجر: ${settings?.whatsapp_number?.trim() || BRAND_WHATSAPP_NUMBER}`);
   lines.push('━━━━━━━━━━━━━━━━━━');
   if (order.order_number) lines.push(`رقم الطلب: #${order.order_number}`);
   if (order.invoice_code) lines.push(`كود الفاتورة: ${order.invoice_code}`);
@@ -118,8 +119,7 @@ export function normalizeWhatsAppDigits(raw: string | null | undefined): string 
   const digits = String(raw || '').replace(/[^\d]/g, '');
   if (!digits) return '';
   if (digits.startsWith('00')) return digits.slice(2);
-  if (digits.startsWith('20')) return digits;
-  if (digits.startsWith('0')) return `2${digits}`;
+  if (digits.startsWith('0')) return `966${digits.slice(1)}`;
   return digits;
 }
 

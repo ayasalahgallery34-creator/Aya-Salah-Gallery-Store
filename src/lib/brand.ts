@@ -38,10 +38,6 @@ const LEGACY_PATTERNS = [
   'khal_al3rosa',
   'khal.al3rosa',
   'khal-al3rosa',
-  '01550025751',
-  '201550025751',
-  '01555089792',
-  '201555089792',
   '61593109514472',
   'ais-pre-5t22fjmhoaxyxbrohb5zlk-732111366275.europe-west3.run.app',
 ];

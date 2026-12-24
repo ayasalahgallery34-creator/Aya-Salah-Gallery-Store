@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { ArrowDown, ShieldCheck, Truck, CreditCard, PackageCheck } from 'lucide-react';
 import type { StoreSettings } from '../types';
 import { formatCurrency, isStoreShippingStopped } from '../lib/pricing';
+import { BRAND_WHATSAPP_NUMBER } from '../lib/brand';
 import { resolveStoreWhatsAppNumber } from '../lib/whatsapp';
 
 interface BridesShelfHeroProps {
@@ -160,7 +161,7 @@ export const BridesShelfHero: React.FC<BridesShelfHeroProps> = ({
               >
                 <span className="whitespace-nowrap">استشارة عبر واتساب</span>
                 <span dir="ltr" className="font-mono text-xs tabular-nums">
-                  {settings.whatsapp_number || '01555089792'}
+                  {settings.whatsapp_number || BRAND_WHATSAPP_NUMBER}
                 </span>
               </a>
             </div>
