@@ -64,6 +64,11 @@ export function buildWhatsAppInvoiceMessage(
   if (order.customer_phone_2) lines.push(`هاتف إضافي: ${order.customer_phone_2}`);
   if (order.governorate_name) lines.push(`المحافظة: ${order.governorate_name}`);
   if (order.address) lines.push(`العنوان بالتفصيل: ${order.address}`);
+  if (order.employee_code) {
+    lines.push(
+      `كود الموظف: ${order.employee_code}${order.staff_name ? ` (${order.staff_name})` : ''}`
+    );
+  }
   if (order.notes) lines.push(`ملاحظات: ${order.notes}`);
   lines.push('━━━━━━━━━━━━━━━━━━');
   lines.push('*المنتجات المطلوبة:*');
@@ -92,6 +97,11 @@ export function buildWhatsAppInvoiceMessage(
     lines.push(`المجموع بعد الخصم: ${Math.round(rawSubtotal)} ج.م`);
   } else {
     lines.push(`المجموع الفرعي: ${Math.round(rawSubtotal)} ج.م`);
+  }
+  if (order.promo_code && (order.promo_discount_amount ?? 0) > 0) {
+    lines.push(
+      `كود الخصم: ${order.promo_code}${order.promo_percent ? ` (${order.promo_percent}%)` : ''} = -${Math.round(Number(order.promo_discount_amount || 0))} ج.م`
+    );
   }
   if (!shippingStopped) {
     lines.push(

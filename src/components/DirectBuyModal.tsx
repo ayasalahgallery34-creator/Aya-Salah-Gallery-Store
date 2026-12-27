@@ -42,6 +42,13 @@ import {
   resolveStoreWhatsAppNumber,
 } from '../lib/whatsapp';
 import { resolveDisplayProductCode } from '../lib/productCode';
+import {
+  computePromoDiscountAmount,
+  findActivePromoCode,
+  findActiveStaffByCode,
+  formatOrderAttributionNotes,
+  type MatchedPromoCode,
+} from '../lib/promoAndStaff';
 
 export interface DirectBuyTarget {
   product: Product;
@@ -78,6 +85,10 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
   const [directGovId, setDirectGovId] = useState('');
   const [directAddress, setDirectAddress] = useState('');
   const [directNotes, setDirectNotes] = useState('');
+  const [directEmployeeCode, setDirectEmployeeCode] = useState('');
+  const [directPromoInput, setDirectPromoInput] = useState('');
+  const [directAppliedPromo, setDirectAppliedPromo] = useState<MatchedPromoCode | null>(null);
+  const [directPromoError, setDirectPromoError] = useState<string | null>(null);
   const [directPaymentMethod, setDirectPaymentMethod] = useState<PaymentMethodKey>('cod');
   const [directSubmitting, setDirectSubmitting] = useState(false);
   const [directError, setDirectError] = useState<string | null>(null);
@@ -180,13 +191,17 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
     const subtotal = price.finalPrice * safeQty;
     const discountTotal = price.discountAmount * safeQty;
     const originalSubtotal = subtotal + discountTotal;
+    const promoDiscountAmount = directAppliedPromo
+      ? computePromoDiscountAmount(subtotal, directAppliedPromo.percent)
+      : 0;
+    const subtotalAfterPromo = Math.max(0, Math.round((subtotal - promoDiscountAmount) * 100) / 100);
     const selectedGov = directGovs.find((g) => g.id === directGovId);
     const shipping = computeShippingFee(
-      subtotal,
+      subtotalAfterPromo,
       selectedGov ? Number(selectedGov.shipping_fee || 0) : 0,
       settings
     );
-    const total = shippingStopped ? subtotal : subtotal + shipping.fee;
+    const total = shippingStopped ? subtotalAfterPromo : subtotalAfterPromo + shipping.fee;
     return {
       product,
       variant,
@@ -197,12 +212,14 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       exceedsStock,
       subtotal,
       discountTotal,
+      promoDiscountAmount,
+      subtotalAfterPromo,
       originalSubtotal,
       selectedGov,
       shipping,
       total,
     };
-  }, [target, directQty, offers, categories, branches, shippingStopped, directGovs, directGovId, settings]);
+  }, [target, directQty, offers, categories, branches, shippingStopped, directGovs, directGovId, settings, directAppliedPromo]);
 
   if (!target || !directSummary) return null;
 
@@ -265,6 +282,16 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       setDirectError('يرجى إدخال العنوان بالتفصيل.');
       return;
     }
+    const cleanEmployeeCode = directEmployeeCode.trim();
+    if (!cleanEmployeeCode) {
+      setDirectError('يرجى إدخال كود الموظف (حقل إلزامي لإتمام الطلب).');
+      return;
+    }
+    const matchedEmployee = findActiveStaffByCode(settings, cleanEmployeeCode);
+    if (!matchedEmployee) {
+      setDirectError('كود الموظف غير صحيح أو غير نشط، يرجى التأكد من الكود وإعادة المحاولة.');
+      return;
+    }
 
     setDirectSubmitting(true);
     try {
@@ -282,10 +309,15 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         },
       ];
 
-      const combinedNotes =
+      const baseNotes =
         [directAddress.trim() ? `العنوان: ${directAddress.trim()}` : '', directNotes.trim()]
           .filter(Boolean)
           .join(' | ') || null;
+      const combinedNotes = formatOrderAttributionNotes(baseNotes, {
+        employee: matchedEmployee,
+        promo: directAppliedPromo,
+        promoDiscountAmount: directSummary.promoDiscountAmount,
+      });
 
       const { paymentMethod: canonicalPaymentMethod, record: rawRecord } =
         await createOrderSecure({
@@ -306,10 +338,11 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
           : shippingStopped
           ? 0
           : directSummary.shipping.fee;
-      const persistedTotal =
-        rawRecord.total_amount !== undefined && rawRecord.total_amount !== null
-          ? Number(rawRecord.total_amount)
-          : persistedSubtotal + persistedShipping;
+      const persistedTotal = directAppliedPromo
+        ? Math.max(0, persistedSubtotal - directSummary.promoDiscountAmount + persistedShipping)
+        : rawRecord.total_amount !== undefined && rawRecord.total_amount !== null
+        ? Number(rawRecord.total_amount)
+        : persistedSubtotal + persistedShipping;
 
       const createdOrder: Order = {
         id: String(rawRecord.id || rawRecord.order_id || ''),
@@ -320,7 +353,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         customer_phone_2: directPhone2.trim() || null,
         governorate_name: directSummary.selectedGov?.name || null,
         address: directAddress.trim(),
-        notes: directNotes.trim() || null,
+        notes: combinedNotes,
         payment_method: canonicalPaymentMethod,
         payment_channel: null,
         payment_status: null,
@@ -328,6 +361,12 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         discount_total: persistedDiscount,
         shipping_fee: persistedShipping,
         total_amount: persistedTotal,
+        promo_code: directAppliedPromo?.code || null,
+        promo_percent: directAppliedPromo?.percent ?? null,
+        promo_discount_amount: directAppliedPromo ? directSummary.promoDiscountAmount : 0,
+        employee_code: matchedEmployee.employee_code,
+        staff_id: matchedEmployee.staff_id || null,
+        staff_name: matchedEmployee.full_name || null,
         status: 'new',
         created_at: rawRecord.created_at ? String(rawRecord.created_at) : new Date().toISOString(),
       };
@@ -366,6 +405,10 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       const waUrl = buildWhatsAppUrl(targetWhatsApp, message);
 
       setDirectSubmitted({ order: createdOrder, whatsappUrl: waUrl });
+      setDirectPromoInput('');
+      setDirectAppliedPromo(null);
+      setDirectPromoError(null);
+      setDirectEmployeeCode('');
 
       try {
         window.location.assign(waUrl);
@@ -576,6 +619,83 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                   placeholder="ملاحظات إضافية (اختياري)"
                   className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none"
                 />
+
+                {/* Required Employee Code Attribution */}
+                <div className="space-y-1 pt-1">
+                  <label className="block text-xs font-extrabold text-[#4A1525]">
+                    كود الموظف <span className="text-[#E11D48]">*</span>
+                  </label>
+                  <input
+                    required
+                    dir="ltr"
+                    value={directEmployeeCode}
+                    onChange={(e) => setDirectEmployeeCode(e.target.value)}
+                    placeholder="أدخل كود الموظف *"
+                    className="w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2.5 text-right font-mono text-sm font-bold text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                {/* Strictly Optional Promo Code */}
+                <div className="space-y-1.5 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-3">
+                  <label className="block text-xs font-bold text-[#3B242B]">
+                    كود الخصم (اختياري)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      dir="ltr"
+                      value={directPromoInput}
+                      onChange={(e) => {
+                        setDirectPromoInput(e.target.value);
+                        if (directPromoError) setDirectPromoError(null);
+                      }}
+                      placeholder="أدخل كود الخصم إن وُجد"
+                      className="min-h-[38px] w-full rounded-xl border border-[#D6C7BE] bg-white px-3 text-right font-mono text-xs text-[#1F1216] focus:border-[#D97706] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const raw = directPromoInput.trim();
+                        if (!raw) {
+                          setDirectAppliedPromo(null);
+                          setDirectPromoError(null);
+                          return;
+                        }
+                        const matched = findActivePromoCode(settings, raw);
+                        if (!matched) {
+                          setDirectAppliedPromo(null);
+                          setDirectPromoError('كود الخصم غير صحيح أو غير نشط.');
+                          return;
+                        }
+                        setDirectAppliedPromo(matched);
+                        setDirectPromoError(null);
+                      }}
+                      className="inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl bg-[#4A1525] px-4 text-xs font-extrabold text-[#FBBF24] transition hover:bg-[#350D19] cursor-pointer"
+                    >
+                      تطبيق
+                    </button>
+                  </div>
+                  {directPromoError && (
+                    <p className="text-[11px] font-semibold text-red-600">{directPromoError}</p>
+                  )}
+                  {directAppliedPromo && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#15803D]/30 bg-[#F0FDF4] px-2.5 py-1.5 text-[11px] font-bold text-[#15803D]">
+                      <span>
+                        تم تطبيق كود <strong dir="ltr" className="font-mono">{directAppliedPromo.code}</strong> ({directAppliedPromo.percent}%)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDirectAppliedPromo(null);
+                          setDirectPromoInput('');
+                          setDirectPromoError(null);
+                        }}
+                        className="text-[#E11D48] underline cursor-pointer"
+                      >
+                        إزالة
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Payment methods */}
@@ -762,6 +882,16 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         {!directSubmitted && (
           <div className="border-t border-[#D6C7BE] bg-white px-5 py-4 shadow-[0_-4px_12px_rgba(74,21,37,0.06)]">
             <div className="space-y-1 text-xs">
+              {directAppliedPromo && directSummary.promoDiscountAmount > 0 && (
+                <div className="flex justify-between font-bold text-[#15803D]">
+                  <span>
+                    خصم الكود (<span dir="ltr" className="font-mono">{directAppliedPromo.code}</span> · {directAppliedPromo.percent}%)
+                  </span>
+                  <span className="font-mono font-bold tabular-nums">
+                    -{formatCurrency(directSummary.promoDiscountAmount)}
+                  </span>
+                </div>
+              )}
               {!shippingStopped && (
                 <div className="flex justify-between">
                   <span className="text-[#5C474E]">الشحن</span>

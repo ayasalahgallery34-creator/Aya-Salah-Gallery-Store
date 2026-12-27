@@ -36,6 +36,7 @@ import {
 } from '../lib/pricing';
 import { getProductImages } from '../lib/productMedia';
 import { getDeterministicProductReviews } from '../lib/productReviews';
+import { splitDescriptionToLines } from '../lib/descriptionLines';
 import {
   BRAND_NAME,
   extractProductPromoMarquee,
@@ -676,13 +677,6 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 </div>
               )}
 
-              {/* Description Box */}
-              {product.description && (
-                <div className="mt-4 rounded-xl border border-[#E7DED8] bg-[#FAF7F5] p-4 text-sm leading-relaxed text-[#3B242B]">
-                  {product.description}
-                </div>
-              )}
-
               {/* Quantity & Stock */}
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <span className="text-xs font-extrabold text-[#1F1216]">الكمية:</span>
@@ -839,10 +833,25 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <h2 className="font-display text-lg font-extrabold text-[#1F1216]">
                   {product.name}
                 </h2>
-                <p className="text-sm leading-relaxed text-[#3B242B]">
-                  {product.description ||
-                    'منتج أصلي مختار بعناية من AYA SALAH GALLERY بجودة عالية وتغليف آمن مع شحن سريع لجميع محافظات مصر.'}
-                </p>
+                {(() => {
+                  const descLines = splitDescriptionToLines(
+                    product.description ||
+                      'منتج أصلي مختار بعناية من AYA SALAH GALLERY\nجودة عالية وتغليف آمن\nشحن سريع لجميع محافظات مصر'
+                  );
+                  return (
+                    <ul className="space-y-2 pr-1 text-sm leading-relaxed text-[#3B242B]">
+                      {descLines.map((line, idx) => (
+                        <li key={idx} className="flex items-start gap-2.5">
+                          <span
+                            aria-hidden="true"
+                            className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#4A1525]"
+                          />
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  );
+                })()}
               </div>
             )}
 

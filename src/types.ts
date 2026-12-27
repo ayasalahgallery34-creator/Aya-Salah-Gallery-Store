@@ -80,6 +80,31 @@ export interface ProductPromoMarqueeConfig {
   text: string;
 }
 
+export interface PromoCodeEntry {
+  id: string;
+  code: string;
+  is_active: boolean;
+  created_at?: string;
+}
+
+export interface PromoDiscountTier {
+  id: string;
+  percent: number;
+  is_active: boolean;
+  codes: PromoCodeEntry[];
+}
+
+export interface PromoCodesConfig {
+  tiers: PromoDiscountTier[];
+}
+
+export interface StaffCodeEntry {
+  staff_id: string;
+  full_name: string;
+  employee_code: string;
+  is_active: boolean;
+}
+
 export interface StoreSettings {
   id: number;
   store_name: string;
@@ -245,6 +270,12 @@ export interface Order {
   total_amount: number;
   status: OrderStatus;
   stock_deducted?: boolean;
+  promo_code?: string | null;
+  promo_percent?: number | null;
+  promo_discount_amount?: number | null;
+  employee_code?: string | null;
+  staff_id?: string | null;
+  staff_name?: string | null;
   created_at: string;
   updated_at?: string;
   items?: OrderItem[];
@@ -292,6 +323,7 @@ export interface StaffMember {
   id: string;
   full_name: string;
   phone: string;
+  employee_code?: string | null;
   role?: string | null;
   permissions: StaffPermissions;
   is_active: boolean;

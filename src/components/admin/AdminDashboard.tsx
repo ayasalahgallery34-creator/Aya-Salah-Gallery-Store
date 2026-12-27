@@ -102,6 +102,13 @@ import {
 } from '../../lib/excel';
 import { ImageUploadField } from './ImageUploadField';
 import { FinancialReportsTab } from './FinancialReportsTab';
+import { PromoCodesPanel } from './PromoCodesPanel';
+import { StaffReportPanel } from './StaffReportPanel';
+import {
+  STAFF_DIRECTORY_META_KEY,
+  extractStaffDirectory,
+  normalizeLookupCode,
+} from '../../lib/promoAndStaff';
 import { uploadImageViaProxy } from '../../lib/imgbb';
 import {
   PRINT_PRESET_OPTIONS,
@@ -134,10 +141,12 @@ type AdminTab =
   | 'categories'
   | 'products'
   | 'offers'
+  | 'promocodes'
   | 'shipping'
   | 'expenses'
   | 'reports'
   | 'staff'
+  | 'staffreport'
   | 'logs'
   | 'settings';
 
@@ -261,10 +270,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     { id: 'categories', label: 'الأقسام والفروع والهيرو', icon: <FolderTree className="h-4 w-4" />, perm: 'categories' },
     { id: 'products', label: 'المنتجات و Excel', icon: <Package className="h-4 w-4" />, perm: 'products' },
     { id: 'offers', label: 'العروض الترويجية', icon: <Tag className="h-4 w-4" />, perm: 'offers' },
+    { id: 'promocodes', label: 'أكواد الخصم', icon: <Tag className="h-4 w-4" />, perm: 'offers' },
     { id: 'shipping', label: 'المحافظات والشحن', icon: <Truck className="h-4 w-4" />, perm: 'shipping' },
     { id: 'expenses', label: 'المصاريف', icon: <Wallet className="h-4 w-4" />, perm: 'expenses' },
     { id: 'reports', label: 'التقارير والأرباح', icon: <BarChart3 className="h-4 w-4" />, perm: 'reports' },
     { id: 'staff', label: 'الموظفين', icon: <Users className="h-4 w-4" />, perm: 'staff' },
+    { id: 'staffreport', label: 'تقرير الموظفين', icon: <BarChart3 className="h-4 w-4" />, perm: 'staff' },
     { id: 'logs', label: 'النشاط والإشعارات', icon: <ScrollText className="h-4 w-4" />, perm: 'logs' },
     { id: 'settings', label: 'الإعدادات والدفع', icon: <Settings className="h-4 w-4" />, perm: 'settings' },
   ];
@@ -775,6 +786,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     id: '',
     full_name: '',
     phone: '',
+    employee_code: '',
     password: '',
     pin: '',
     permissions: [] as PermissionKey[],
@@ -6825,6 +6837,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           id: '',
                           full_name: '',
                           phone: '',
+                          employee_code: '',
                           password: '',
                           pin: '',
                           permissions: [],
@@ -6838,8 +6851,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   )}
                 </div>
 
-                {/* 4-column inputs row per 89.png */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {/* 5-column inputs row incl. required unique employee_code */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <div className="space-y-1">
                     <label className="block text-xs font-bold text-[#1F1216]">
                       الاسم <span className="text-[#E11D48]">*</span>
@@ -6849,6 +6862,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onChange={(e) => setStaffDraft({ ...staffDraft, full_name: e.target.value })}
                       placeholder="اسم الموظف"
                       className="box-border min-h-[42px] w-full rounded-xl border border-[#E7DED8] bg-white px-3 py-2 text-xs text-[#1F1216] focus:border-[#4A1525] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-xs font-bold text-[#1F1216]">
+                      كود الموظف <span className="text-[#E11D48]">*</span>
+                    </label>
+                    <input
+                      dir="ltr"
+                      value={staffDraft.employee_code}
+                      onChange={(e) => setStaffDraft({ ...staffDraft, employee_code: e.target.value })}
+                      placeholder="EMP01"
+                      className="box-border min-h-[42px] w-full rounded-xl border border-[#E7DED8] bg-white px-3 py-2 text-right font-mono text-xs font-bold text-[#4A1525] focus:border-[#4A1525] focus:outline-none focus:ring-2 focus:ring-[#FBBF24]/30"
                     />
                   </div>
                   <div className="space-y-1">
@@ -6964,9 +6989,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     disabled={staffBusy}
                     onClick={async () => {
                       const cleanName = staffDraft.full_name.trim();
+                      const cleanCode = staffDraft.employee_code.trim();
                       const cleanPhone = normalizeDigits(staffDraft.phone).replace(/[^\d+]/g, '');
-                      if (!cleanName || !cleanPhone) {
-                        notify('يرجى إدخال اسم الموظف ورقم الموبايل.');
+                      if (!cleanName || !cleanPhone || !cleanCode) {
+                        notify('يرجى إدخال اسم الموظف وكود الموظف ورقم الموبايل.');
+                        return;
+                      }
+                      const existingDir = extractStaffDirectory(settings);
+                      const normalizedNewCode = normalizeLookupCode(cleanCode);
+                      const duplicateEntry = existingDir.find(
+                        (entry) =>
+                          normalizeLookupCode(entry.employee_code) === normalizedNewCode &&
+                          (!staffDraft.id || entry.staff_id !== staffDraft.id)
+                      );
+                      if (duplicateEntry) {
+                        notify(`كود الموظف "${cleanCode}" مستخدم بالفعل لموظف آخر.`);
                         return;
                       }
                       if (!staffDraft.id && (!staffDraft.password.trim() || !staffDraft.pin.trim())) {
@@ -7000,17 +7037,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           );
                           return;
                         }
+                        const savedStaffId = staffDraft.id || extractRpcId(upsertData);
+                        try {
+                          const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+                          const livePm = await loadLatestPaymentMethodsMap();
+                          const liveDir = extractStaffDirectory({ ...settings, payment_methods: livePm });
+                          const filteredDir = liveDir.filter((entry) => {
+                            if (savedStaffId && entry.staff_id === savedStaffId) return false;
+                            if (normalizeLookupCode(entry.employee_code) === normalizedNewCode) return false;
+                            return true;
+                          });
+                          const nextDir = [
+                            ...filteredDir,
+                            {
+                              staff_id: savedStaffId,
+                              full_name: cleanName,
+                              employee_code: cleanCode,
+                              is_active: staffDraft.is_active,
+                            },
+                          ];
+                          const updatedPm = mergeNestedMetaKeys(livePm, localPm, {
+                            [STAFF_DIRECTORY_META_KEY]: nextDir,
+                          });
+                          await supabase.rpc('admin_update_settings', {
+                            p_token: session.token,
+                            p_data: {
+                              payment_methods: updatedPm,
+                              updated_at: new Date().toISOString(),
+                            },
+                          });
+                        } catch (dirErr) {
+                          console.warn('[staff_directory] sync warning:', dirErr);
+                        }
                         const wasEdit = Boolean(staffDraft.id);
                         setStaffDraft({
                           id: '',
                           full_name: '',
                           phone: '',
+                          employee_code: '',
                           password: '',
                           pin: '',
                           permissions: [],
                           is_active: true,
                         });
-                        await loadAdminTables('staff');
+                        await Promise.all([loadAdminTables('staff'), syncCatalogAfterMutation()]);
                         notify(wasEdit ? 'تم حفظ تعديلات الموظف بنجاح.' : 'تم إضافة الموظف بنجاح.');
                       } finally {
                         setStaffBusy(false);
@@ -7067,6 +7137,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             .map((k) => PERMISSION_KEYS.find((pk) => pk.key === k)?.label || k)
                             .join(' · ') || 'بدون صلاحيات';
                       const isConfirming = confirmDeleteStaffId === st.id;
+                      const staffDirMatch = extractStaffDirectory(settings).find(
+                        (d) => d.staff_id && d.staff_id === st.id
+                      );
+                      const displayEmployeeCode = String(
+                        st.employee_code || staffDirMatch?.employee_code || ''
+                      ).trim();
 
                       return (
                         <div
@@ -7076,6 +7152,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-extrabold text-[#1F1216]">{st.full_name}</span>
+                              {displayEmployeeCode && (
+                                <span
+                                  dir="ltr"
+                                  className="rounded-md border border-[#D6C7BE] bg-white px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#4A1525]"
+                                >
+                                  {displayEmployeeCode}
+                                </span>
+                              )}
                               <span className="text-[#5C474E]">—</span>
                               <span dir="ltr" className="font-mono font-bold text-[#1F1216]">
                                 {st.phone}
@@ -7102,6 +7186,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   id: st.id,
                                   full_name: st.full_name || '',
                                   phone: st.phone || '',
+                                  employee_code: displayEmployeeCode,
                                   password: '',
                                   pin: '',
                                   permissions: rawPerms as PermissionKey[],
@@ -7135,19 +7220,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         );
                                         return;
                                       }
+                                      try {
+                                        const localPm = (settings.payment_methods || {}) as Record<string, unknown>;
+                                        const livePm = await loadLatestPaymentMethodsMap();
+                                        const liveDir = extractStaffDirectory({ ...settings, payment_methods: livePm });
+                                        const nextDir = liveDir.filter((entry) => entry.staff_id !== st.id);
+                                        const updatedPm = mergeNestedMetaKeys(livePm, localPm, {
+                                          [STAFF_DIRECTORY_META_KEY]: nextDir,
+                                        });
+                                        await supabase.rpc('admin_update_settings', {
+                                          p_token: session.token,
+                                          p_data: {
+                                            payment_methods: updatedPm,
+                                            updated_at: new Date().toISOString(),
+                                          },
+                                        });
+                                      } catch (dirErr) {
+                                        console.warn('[staff_directory] delete sync warning:', dirErr);
+                                      }
                                       setConfirmDeleteStaffId(null);
                                       if (staffDraft.id === st.id) {
                                         setStaffDraft({
                                           id: '',
                                           full_name: '',
                                           phone: '',
+                                          employee_code: '',
                                           password: '',
                                           pin: '',
                                           permissions: [],
                                           is_active: true,
                                         });
                                       }
-                                      await loadAdminTables('staff');
+                                      await Promise.all([loadAdminTables('staff'), syncCatalogAfterMutation()]);
                                       notify(`تم حذف الموظف "${st.full_name}" وإنهاء جلساته.`);
                                     } finally {
                                       setStaffBusy(false);
@@ -7183,6 +7287,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 )}
               </div>
             </div>
+          )}
+
+          {/* PROMO CODES */}
+          {activeTab === 'promocodes' && (
+            <PromoCodesPanel
+              settings={settings}
+              sessionToken={session.token}
+              onSaved={async () => {
+                await syncCatalogAfterMutation();
+              }}
+              notify={notify}
+            />
+          )}
+
+          {/* STANDALONE STAFF REPORT (directly below staff in sidebar, NOT nested inside staff) */}
+          {activeTab === 'staffreport' && (
+            <StaffReportPanel
+              orders={orders}
+              staffList={staffList}
+              settings={settings}
+            />
           )}
 
           {/* LOGS */}

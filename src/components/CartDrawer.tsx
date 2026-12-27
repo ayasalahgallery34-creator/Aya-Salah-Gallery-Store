@@ -39,6 +39,13 @@ import { getPrimaryProductImage } from '../lib/productMedia';
 import { getPaymentMethodConfig, normalizeDigits } from '../lib/brand';
 import { supabase } from '../lib/supabase';
 import { buildWhatsAppInvoiceMessage, buildWhatsAppUrl, resolveStoreWhatsAppNumber } from '../lib/whatsapp';
+import {
+  computePromoDiscountAmount,
+  findActivePromoCode,
+  findActiveStaffByCode,
+  formatOrderAttributionNotes,
+  type MatchedPromoCode,
+} from '../lib/promoAndStaff';
 
 interface CartDrawerProps {
   open: boolean;
@@ -96,6 +103,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [governorateId, setGovernorateId] = useState('');
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
+  const [employeeCodeInput, setEmployeeCodeInput] = useState('');
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<MatchedPromoCode | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodKey>('cod');
   const [easyKashOption, setEasyKashOption] = useState<EasyKashOptionId>('card');
   const [submitting, setSubmitting] = useState(false);
@@ -145,16 +156,29 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return { item, price, lineTotal };
     });
 
+    const promoDiscountAmount = appliedPromo
+      ? computePromoDiscountAmount(subtotal, appliedPromo.percent)
+      : 0;
+    const subtotalAfterPromo = Math.max(0, Math.round((subtotal - promoDiscountAmount) * 100) / 100);
     const selectedGov = governorates.find((g) => g.id === governorateId);
     const shipping = computeShippingFee(
-      subtotal,
+      subtotalAfterPromo,
       selectedGov ? Number(selectedGov.shipping_fee || 0) : 0,
       settings
     );
-    const total = subtotal + shipping.fee;
+    const total = shippingStopped ? subtotalAfterPromo : subtotalAfterPromo + shipping.fee;
 
-    return { computedItems, subtotal, discountTotal, selectedGov, shipping, total };
-  }, [items, offers, categories, branches, governorates, governorateId, settings]);
+    return {
+      computedItems,
+      subtotal,
+      discountTotal,
+      promoDiscountAmount,
+      subtotalAfterPromo,
+      selectedGov,
+      shipping,
+      total,
+    };
+  }, [items, offers, categories, branches, governorates, governorateId, settings, appliedPromo, shippingStopped]);
 
   if (!open) return null;
 
@@ -190,6 +214,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setErrorMsg('يرجى إدخال العنوان بالتفصيل.');
       return;
     }
+    const cleanEmployeeCode = employeeCodeInput.trim();
+    if (!cleanEmployeeCode) {
+      setErrorMsg('يرجى إدخال كود الموظف (حقل إلزامي لإتمام الطلب).');
+      return;
+    }
+    const matchedEmployee = findActiveStaffByCode(settings, cleanEmployeeCode);
+    if (!matchedEmployee) {
+      setErrorMsg('كود الموظف غير صحيح أو غير نشط، يرجى التأكد من الكود وإعادة المحاولة.');
+      return;
+    }
 
     if (paymentMethod === 'easycash') {
       const opt = EASYKASH_OPTIONS.find((o) => o.id === easyKashOption);
@@ -217,13 +251,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         original_price: price.compareAtPrice ?? price.basePrice,
       }));
 
+      const enrichedNotes = formatOrderAttributionNotes(notes.trim() || null, {
+        employee: matchedEmployee,
+        promo: appliedPromo,
+        promoDiscountAmount: summary.promoDiscountAmount,
+      });
+
       const { data: orderData, error: rpcError } = await supabase.rpc('create_order_secure', {
         p_customer_name: customerName.trim(),
         p_customer_phone: cleanPhone,
         p_customer_phone_2: normalizeDigits(customerPhone2).replace(/[^\d+]/g, '') || null,
         p_governorate_id: governorateId || null,
         p_address: address.trim(),
-        p_notes: notes.trim() || null,
+        p_notes: enrichedNotes,
         p_payment_method: paymentMethod,
         p_payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
         p_items: rpcItems,
@@ -236,6 +276,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         );
       }
 
+      const rawSubtotalPersisted = Number(orderData.subtotal ?? summary.subtotal);
+      const rawShippingPersisted = shippingStopped ? 0 : Number(orderData.shipping_fee ?? summary.shipping.fee);
+      const persistedTotalAfterPromo = appliedPromo
+        ? Math.max(0, rawSubtotalPersisted - summary.promoDiscountAmount + rawShippingPersisted)
+        : Number(orderData.total_amount ?? summary.total);
+
       const createdOrder: Order = {
         id: String(orderData.id || orderData.order_id || ''),
         order_number: Number(orderData.order_number || 0) || undefined,
@@ -245,14 +291,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         customer_phone_2: customerPhone2.trim() || null,
         governorate_name: summary.selectedGov?.name || null,
         address: address.trim(),
-        notes: notes.trim() || null,
+        notes: enrichedNotes,
         payment_method: paymentMethod,
         payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
         payment_status: paymentMethod === 'easycash' ? 'pending' : null,
-        subtotal: Number(orderData.subtotal ?? summary.subtotal),
+        subtotal: rawSubtotalPersisted,
         discount_total: Number(orderData.discount_total ?? summary.discountTotal),
-        shipping_fee: Number(orderData.shipping_fee ?? summary.shipping.fee),
-        total_amount: Number(orderData.total_amount ?? summary.total),
+        shipping_fee: rawShippingPersisted,
+        total_amount: persistedTotalAfterPromo,
+        promo_code: appliedPromo?.code || null,
+        promo_percent: appliedPromo?.percent ?? null,
+        promo_discount_amount: appliedPromo ? summary.promoDiscountAmount : 0,
+        employee_code: matchedEmployee.employee_code,
+        staff_id: matchedEmployee.staff_id || null,
+        staff_name: matchedEmployee.full_name || null,
         status: 'new',
         created_at: orderData.created_at || new Date().toISOString(),
       };
@@ -271,6 +323,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, settings);
       const waUrl = buildWhatsAppUrl(resolveStoreWhatsAppNumber(settings), message);
       setSubmittedResult({ order: createdOrder, whatsappUrl: waUrl });
+      setPromoInput('');
+      setAppliedPromo(null);
+      setPromoError(null);
+      setEmployeeCodeInput('');
       onClearCart();
     } catch (err) {
       setErrorMsg((err as Error).message || 'حدث خطأ أثناء إتمام الطلب.');
@@ -513,6 +569,83 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   placeholder="ملاحظات إضافية (اختياري)"
                   className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm focus:border-[#4A1525] focus:bg-white focus:outline-none"
                 />
+
+                {/* Required Employee Code Attribution */}
+                <div className="space-y-1 pt-1">
+                  <label className="block text-xs font-extrabold text-[#4A1525]">
+                    كود الموظف <span className="text-[#E11D48]">*</span>
+                  </label>
+                  <input
+                    required
+                    dir="ltr"
+                    value={employeeCodeInput}
+                    onChange={(e) => setEmployeeCodeInput(e.target.value)}
+                    placeholder="أدخل كود الموظف *"
+                    className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-right font-mono text-sm font-bold text-[#1F1216] focus:border-[#4A1525] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                {/* Strictly Optional Promo Code */}
+                <div className="space-y-1.5 rounded-xl border border-[#E2E8F0] bg-[#FAF7F5] p-3">
+                  <label className="block text-xs font-bold text-[#3B242B]">
+                    كود الخصم (اختياري)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      dir="ltr"
+                      value={promoInput}
+                      onChange={(e) => {
+                        setPromoInput(e.target.value);
+                        if (promoError) setPromoError(null);
+                      }}
+                      placeholder="أدخل كود الخصم إن وُجد"
+                      className="min-h-[38px] w-full rounded-xl border border-[#CBD5E1] bg-white px-3 text-right font-mono text-xs text-[#1F1216] focus:border-[#4A1525] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const raw = promoInput.trim();
+                        if (!raw) {
+                          setAppliedPromo(null);
+                          setPromoError(null);
+                          return;
+                        }
+                        const matched = findActivePromoCode(settings, raw);
+                        if (!matched) {
+                          setAppliedPromo(null);
+                          setPromoError('كود الخصم غير صحيح أو غير نشط.');
+                          return;
+                        }
+                        setAppliedPromo(matched);
+                        setPromoError(null);
+                      }}
+                      className="inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl bg-[#4A1525] px-4 text-xs font-extrabold text-[#FBBF24] transition hover:bg-[#350D19] cursor-pointer"
+                    >
+                      تطبيق
+                    </button>
+                  </div>
+                  {promoError && (
+                    <p className="text-[11px] font-semibold text-red-600">{promoError}</p>
+                  )}
+                  {appliedPromo && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#15803D]/30 bg-[#F0FDF4] px-2.5 py-1.5 text-[11px] font-bold text-[#15803D]">
+                      <span>
+                        تم تطبيق كود <strong dir="ltr" className="font-mono">{appliedPromo.code}</strong> ({appliedPromo.percent}%)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppliedPromo(null);
+                          setPromoInput('');
+                          setPromoError(null);
+                        }}
+                        className="text-[#E11D48] underline cursor-pointer"
+                      >
+                        إزالة
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Payment Methods */}
@@ -709,6 +842,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <span>إجمالي الخصم</span>
                   <span className="font-mono font-bold tabular-nums">
                     -{formatCurrency(summary.discountTotal)}
+                  </span>
+                </div>
+              )}
+              {appliedPromo && summary.promoDiscountAmount > 0 && (
+                <div className="flex justify-between font-bold text-[#15803D]">
+                  <span>
+                    خصم الكود (<span dir="ltr" className="font-mono">{appliedPromo.code}</span> · {appliedPromo.percent}%)
+                  </span>
+                  <span className="font-mono font-bold tabular-nums">
+                    -{formatCurrency(summary.promoDiscountAmount)}
                   </span>
                 </div>
               )}
