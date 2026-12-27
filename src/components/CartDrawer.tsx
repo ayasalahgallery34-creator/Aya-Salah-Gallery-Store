@@ -215,12 +215,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
     const cleanEmployeeCode = employeeCodeInput.trim();
-    if (!cleanEmployeeCode) {
-      setErrorMsg('يرجى إدخال كود الموظف (حقل إلزامي لإتمام الطلب).');
-      return;
-    }
-    const matchedEmployee = findActiveStaffByCode(settings, cleanEmployeeCode);
-    if (!matchedEmployee) {
+    const matchedEmployee = cleanEmployeeCode
+      ? findActiveStaffByCode(settings, cleanEmployeeCode)
+      : null;
+    if (cleanEmployeeCode && !matchedEmployee) {
       setErrorMsg('كود الموظف غير صحيح أو غير نشط، يرجى التأكد من الكود وإعادة المحاولة.');
       return;
     }
@@ -302,9 +300,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         promo_code: appliedPromo?.code || null,
         promo_percent: appliedPromo?.percent ?? null,
         promo_discount_amount: appliedPromo ? summary.promoDiscountAmount : 0,
-        employee_code: matchedEmployee.employee_code,
-        staff_id: matchedEmployee.staff_id || null,
-        staff_name: matchedEmployee.full_name || null,
+        employee_code: matchedEmployee?.employee_code || null,
+        staff_id: matchedEmployee?.staff_id || null,
+        staff_name: matchedEmployee?.full_name || null,
         status: 'new',
         created_at: orderData.created_at || new Date().toISOString(),
       };
@@ -570,17 +568,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   className="w-full rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2.5 text-sm focus:border-[#4A1525] focus:bg-white focus:outline-none"
                 />
 
-                {/* Required Employee Code Attribution */}
+                {/* Optional Employee Code Attribution */}
                 <div className="space-y-1 pt-1">
                   <label className="block text-xs font-extrabold text-[#4A1525]">
-                    كود الموظف <span className="text-[#E11D48]">*</span>
+                    كود الموظف (اختياري)
                   </label>
                   <input
-                    required
                     dir="ltr"
                     value={employeeCodeInput}
                     onChange={(e) => setEmployeeCodeInput(e.target.value)}
-                    placeholder="أدخل كود الموظف *"
+                    placeholder="أدخل كود الموظف إن وُجد"
                     className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 py-2.5 text-right font-mono text-sm font-bold text-[#1F1216] focus:border-[#4A1525] focus:bg-white focus:outline-none"
                   />
                 </div>

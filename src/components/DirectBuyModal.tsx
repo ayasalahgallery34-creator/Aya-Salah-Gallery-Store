@@ -283,12 +283,10 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       return;
     }
     const cleanEmployeeCode = directEmployeeCode.trim();
-    if (!cleanEmployeeCode) {
-      setDirectError('يرجى إدخال كود الموظف (حقل إلزامي لإتمام الطلب).');
-      return;
-    }
-    const matchedEmployee = findActiveStaffByCode(settings, cleanEmployeeCode);
-    if (!matchedEmployee) {
+    const matchedEmployee = cleanEmployeeCode
+      ? findActiveStaffByCode(settings, cleanEmployeeCode)
+      : null;
+    if (cleanEmployeeCode && !matchedEmployee) {
       setDirectError('كود الموظف غير صحيح أو غير نشط، يرجى التأكد من الكود وإعادة المحاولة.');
       return;
     }
@@ -364,9 +362,9 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         promo_code: directAppliedPromo?.code || null,
         promo_percent: directAppliedPromo?.percent ?? null,
         promo_discount_amount: directAppliedPromo ? directSummary.promoDiscountAmount : 0,
-        employee_code: matchedEmployee.employee_code,
-        staff_id: matchedEmployee.staff_id || null,
-        staff_name: matchedEmployee.full_name || null,
+        employee_code: matchedEmployee?.employee_code || null,
+        staff_id: matchedEmployee?.staff_id || null,
+        staff_name: matchedEmployee?.full_name || null,
         status: 'new',
         created_at: rawRecord.created_at ? String(rawRecord.created_at) : new Date().toISOString(),
       };
@@ -620,17 +618,16 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                   className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none"
                 />
 
-                {/* Required Employee Code Attribution */}
+                {/* Optional Employee Code Attribution */}
                 <div className="space-y-1 pt-1">
                   <label className="block text-xs font-extrabold text-[#4A1525]">
-                    كود الموظف <span className="text-[#E11D48]">*</span>
+                    كود الموظف (اختياري)
                   </label>
                   <input
-                    required
                     dir="ltr"
                     value={directEmployeeCode}
                     onChange={(e) => setDirectEmployeeCode(e.target.value)}
-                    placeholder="أدخل كود الموظف *"
+                    placeholder="أدخل كود الموظف إن وُجد"
                     className="w-full rounded-xl border border-[#D6C7BE] bg-[#FAF7F5] px-3.5 py-2.5 text-right font-mono text-sm font-bold text-[#1F1216] focus:border-[#D97706] focus:bg-white focus:outline-none"
                   />
                 </div>
