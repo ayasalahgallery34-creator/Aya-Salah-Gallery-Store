@@ -25,20 +25,16 @@ export const PaymentLogoBadge: React.FC<{
   src: string;
   alt: string;
   wide?: boolean;
-}> = ({ src, alt, wide = false }) => (
+}> = ({ src, alt }) => (
   <span
     title={alt}
-    className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E7DED8] bg-white p-1 shadow-[0_1px_2px_rgba(53,13,25,0.05)] ${
-      wide
-        ? 'h-[56px] w-[140px] max-w-full md:h-[64px] md:w-[170px]'
-        : 'h-[56px] w-[100px] max-w-full md:h-[64px] md:w-[120px]'
-    }`}
+    className="inline-flex h-6 w-auto shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#E7DED8] bg-white px-1.5 py-0.5 shadow-[0_1px_2px_rgba(53,13,25,0.05)] sm:h-7 lg:h-8"
   >
     <img
       src={src}
       alt={alt}
       loading="lazy"
-      className="h-full w-full object-contain"
+      className="h-full w-auto max-w-[68px] object-contain sm:max-w-[78px] lg:max-w-[88px]"
     />
   </span>
 );
@@ -148,8 +144,8 @@ export const EasyKashPaymentOptions: React.FC<EasyKashPaymentOptionsProps> = ({
                   <span>{card.subtitle}</span>
                 </div>
 
-                {/* Uniform-height white badges: real logo images without distortion/cropping, wrapping cleanly */}
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {/* Horizontal side-by-side white badges with bounded responsive heights */}
+                <div className="mt-2.5 flex flex-row flex-wrap items-center justify-start gap-1.5 sm:gap-2">
                   {card.logos.map((logo) =>
                     logo.src ? (
                       <PaymentLogoBadge
@@ -162,7 +158,7 @@ export const EasyKashPaymentOptions: React.FC<EasyKashPaymentOptionsProps> = ({
                       <span
                         key={`${card.key}-${logo.name}`}
                         dir="auto"
-                        className="inline-flex h-[56px] w-[100px] max-w-full shrink-0 items-center justify-center rounded-lg border border-[#E7DED8] bg-white px-2 text-center text-[11px] font-extrabold leading-none text-[#350D19] shadow-[0_1px_2px_rgba(53,13,25,0.05)] whitespace-nowrap md:h-[64px] md:w-[120px]"
+                        className="inline-flex h-6 w-auto shrink-0 items-center justify-center rounded-md border border-[#E7DED8] bg-white px-2 text-center text-[11px] font-extrabold leading-none text-[#350D19] shadow-[0_1px_2px_rgba(53,13,25,0.05)] whitespace-nowrap sm:h-7 lg:h-8"
                       >
                         {logo.name}
                       </span>

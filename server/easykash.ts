@@ -691,7 +691,10 @@ export async function handleEasyKashCreate(
     customer_name: customerName,
     customer_phone: customerPhone,
     governorate_id: selectedGov ? String(selectedGov.id) : null,
-    governorate_name: selectedGov ? String(selectedGov.name || '') : null,
+    governorate_name:
+      (selectedGov ? String(selectedGov.name || '').trim() : '') ||
+      governorateId ||
+      'غير محدد',
     address_details: address,
     notes: enrichedNotes,
     payment_method: planKey,
