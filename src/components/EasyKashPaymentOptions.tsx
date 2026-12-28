@@ -18,7 +18,30 @@ export function isEasyKashPlanKey(key: PaymentMethodKey): key is EasyKashPlanKey
 interface EasyKashLogoItem {
   name: string;
   src?: string;
+  wide?: boolean;
 }
+
+export const PaymentLogoBadge: React.FC<{
+  src: string;
+  alt: string;
+  wide?: boolean;
+}> = ({ src, alt, wide = false }) => (
+  <span
+    title={alt}
+    className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E7DED8] bg-white p-1 shadow-[0_1px_2px_rgba(53,13,25,0.05)] ${
+      wide
+        ? 'h-[56px] w-[140px] max-w-full md:h-[64px] md:w-[170px]'
+        : 'h-[56px] w-[100px] max-w-full md:h-[64px] md:w-[120px]'
+    }`}
+  >
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      className="h-full w-full object-contain"
+    />
+  </span>
+);
 
 interface EasyKashOptionCard {
   key: EasyKashPlanKey;
@@ -34,8 +57,8 @@ const EASYKASH_CARDS: EasyKashOptionCard[] = [
     title: 'الدفع بالبطاقات البنكية (فيزا Visa / ماستركارد Mastercard / ميزة Meeza) أو Apple Pay',
     subtitle: 'عبر بوابة EasyKash الآمنة',
     logos: [
-      { name: 'Visa', src: '/payment-logos/visa.png' },
-      { name: 'Mastercard' },
+      { name: 'Visa', src: '/payment-logos/visa-trim.png' },
+      { name: 'Mastercard', src: '/payment-logos/mastercard.png' },
       { name: 'ميزة', src: '/payment-logos/meeza.jpeg' },
       { name: 'Apple Pay', src: '/payment-logos/apple-pay.svg' },
     ],
@@ -56,14 +79,14 @@ const EASYKASH_CARDS: EasyKashOptionCard[] = [
     title: 'الدفع بالتقسيط',
     subtitle: 'عبر بوابة EasyKash الآمنة',
     logos: [
-      { name: 'البنك الأهلي المصري', src: '/payment-logos/nbe.jpg' },
-      { name: 'بنك مصر', src: '/payment-logos/banque-misr.jpg' },
-      { name: 'ValU' },
+      { name: 'البنك الأهلي المصري', src: '/payment-logos/nbe-trim.png', wide: true },
+      { name: 'بنك مصر', src: '/payment-logos/banque-misr-trim.png', wide: true },
+      { name: 'ValU', src: '/payment-logos/valu.png' },
       { name: 'أمان', src: '/payment-logos/aman.png' },
       { name: 'Contact', src: '/payment-logos/contact.webp' },
       { name: 'TRU', src: '/payment-logos/tru.jpeg' },
       { name: 'Klivvr', src: '/payment-logos/klivvr.jpeg' },
-      { name: 'سهولة' },
+      { name: 'سهولة', src: '/payment-logos/souhoola.png' },
     ],
     icon: 'installments',
   },
@@ -125,27 +148,21 @@ export const EasyKashPaymentOptions: React.FC<EasyKashPaymentOptionsProps> = ({
                   <span>{card.subtitle}</span>
                 </div>
 
-                {/* Uniform-height white badges: real attached logo images without distortion/cropping, text for unattached ones */}
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {/* Uniform-height white badges: real logo images without distortion/cropping, wrapping cleanly */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   {card.logos.map((logo) =>
                     logo.src ? (
-                      <span
+                      <PaymentLogoBadge
                         key={`${card.key}-${logo.name}`}
-                        title={logo.name}
-                        className="inline-flex h-9 w-[68px] shrink-0 items-center justify-center rounded-lg border border-[#E7DED8] bg-white p-1 shadow-[0_1px_2px_rgba(53,13,25,0.05)]"
-                      >
-                        <img
-                          src={logo.src}
-                          alt={logo.name}
-                          loading="lazy"
-                          className="max-h-full max-w-full object-contain"
-                        />
-                      </span>
+                        src={logo.src}
+                        alt={logo.name}
+                        wide={logo.wide}
+                      />
                     ) : (
                       <span
                         key={`${card.key}-${logo.name}`}
                         dir="auto"
-                        className="inline-flex h-9 min-w-[68px] shrink-0 items-center justify-center rounded-lg border border-[#E7DED8] bg-white px-2.5 text-center text-[11px] font-extrabold leading-none text-[#350D19] shadow-[0_1px_2px_rgba(53,13,25,0.05)] whitespace-nowrap"
+                        className="inline-flex h-[56px] w-[100px] max-w-full shrink-0 items-center justify-center rounded-lg border border-[#E7DED8] bg-white px-2 text-center text-[11px] font-extrabold leading-none text-[#350D19] shadow-[0_1px_2px_rgba(53,13,25,0.05)] whitespace-nowrap md:h-[64px] md:w-[120px]"
                       >
                         {logo.name}
                       </span>

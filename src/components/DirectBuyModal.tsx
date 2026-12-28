@@ -49,7 +49,7 @@ import {
   formatOrderAttributionNotes,
   type MatchedPromoCode,
 } from '../lib/promoAndStaff';
-import { EasyKashPaymentOptions, isEasyKashPlanKey } from './EasyKashPaymentOptions';
+import { EasyKashPaymentOptions, PaymentLogoBadge, isEasyKashPlanKey } from './EasyKashPaymentOptions';
 
 export interface DirectBuyTarget {
   product: Product;
@@ -753,18 +753,11 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                       onChange={() => setDirectPaymentMethod('cod')}
                       className="mt-1 accent-[#4A1525]"
                     />
-                    <div className="flex-1 text-sm font-bold text-[#1F1216]">
+                    <div className="min-w-0 flex-1 text-sm font-bold text-[#1F1216]">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Banknote className="h-4 w-4 text-[#4A1525]" />
+                        <Banknote className="h-4 w-4 shrink-0 text-[#4A1525]" />
                         <span>{codCfg.label}</span>
-                        <span className="inline-flex h-9 w-[56px] shrink-0 items-center justify-center rounded-lg border border-[#E7DED8] bg-white p-0.5 shadow-[0_1px_2px_rgba(53,13,25,0.05)]">
-                          <img
-                            src="/payment-logos/cod-cash.jpg"
-                            alt={codCfg.label}
-                            loading="lazy"
-                            className="max-h-full max-w-full object-contain"
-                          />
-                        </span>
+                        <PaymentLogoBadge src="/payment-logos/cod-cash.jpg" alt={codCfg.label} />
                         {codCfg.badge_enabled && codCfg.badge && (
                           <span className="rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                             {codCfg.badge}
@@ -788,18 +781,11 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                         onChange={() => setDirectPaymentMethod('instapay')}
                         className="mt-1 accent-[#4A1525]"
                       />
-                      <div className="flex-1">
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1216]">
-                          <Smartphone className="h-4 w-4 text-[#D97706]" />
+                          <Smartphone className="h-4 w-4 shrink-0 text-[#D97706]" />
                           <span>{instapayCfg.label}</span>
-                          <span className="inline-flex h-9 w-[56px] shrink-0 items-center justify-center rounded-lg border border-[#E7DED8] bg-white p-0.5 shadow-[0_1px_2px_rgba(53,13,25,0.05)]">
-                            <img
-                              src="/payment-logos/instapay.jpeg"
-                              alt={instapayCfg.label}
-                              loading="lazy"
-                              className="max-h-full max-w-full object-contain"
-                            />
-                          </span>
+                          <PaymentLogoBadge src="/payment-logos/instapay-trim.png" alt={instapayCfg.label} />
                           {instapayCfg.badge_enabled && instapayCfg.badge && (
                             <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                               {instapayCfg.badge}
@@ -844,10 +830,11 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                         onChange={() => setDirectPaymentMethod('vodafone_cash')}
                         className="mt-1 accent-[#4A1525]"
                       />
-                      <div className="flex-1">
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1216]">
-                          <Wallet className="h-4 w-4 text-[#EA580C]" />
+                          <Wallet className="h-4 w-4 shrink-0 text-[#EA580C]" />
                           <span>{vfCfg.label}</span>
+                          <PaymentLogoBadge src="/payment-logos/vodafone-cash.jpg" alt={vfCfg.label} />
                           {vfCfg.badge_enabled && vfCfg.badge && (
                             <span className="rounded-full bg-[#EA580C] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                               {vfCfg.badge}
@@ -892,18 +879,11 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                         onChange={() => setDirectPaymentMethod('kashier')}
                         className="mt-1 accent-[#4A1525]"
                       />
-                      <div className="flex-1">
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1F1216]">
-                          <CreditCard className="h-4 w-4 text-[#6B1D34]" />
+                          <CreditCard className="h-4 w-4 shrink-0 text-[#6B1D34]" />
                           <span>{kashierCfg.label || 'كاشير (Kashier)'}</span>
-                          <span className="inline-flex h-9 w-[56px] shrink-0 items-center justify-center rounded-lg border border-[#E7DED8] bg-white p-1 shadow-[0_1px_2px_rgba(53,13,25,0.05)]">
-                            <img
-                              src="/payment-logos/kashier.png"
-                              alt={kashierCfg.label || 'كاشير (Kashier)'}
-                              loading="lazy"
-                              className="max-h-full max-w-full object-contain"
-                            />
-                          </span>
+                          <PaymentLogoBadge src="/payment-logos/kashier.png" alt={kashierCfg.label || 'كاشير (Kashier)'} />
                           {kashierCfg.badge_enabled && kashierCfg.badge && (
                             <span className="rounded-full bg-[#4A1525] px-2.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
                               {kashierCfg.badge}
