@@ -21,23 +21,48 @@ interface EasyKashLogoItem {
   wide?: boolean;
 }
 
+const ENLARGED_LOGO_SRCS = new Set([
+  '/payment-logos/cod-cash.jpg',
+  '/payment-logos/instapay-trim.png',
+  '/payment-logos/vodafone-cash.jpg',
+  '/payment-logos/apple-pay.svg',
+]);
+
 export const PaymentLogoBadge: React.FC<{
   src: string;
   alt: string;
   wide?: boolean;
-}> = ({ src, alt }) => (
-  <span
-    title={alt}
-    className="inline-flex h-6 w-auto shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#E7DED8] bg-white px-1.5 py-0.5 shadow-[0_1px_2px_rgba(53,13,25,0.05)] sm:h-7 lg:h-8"
-  >
-    <img
-      src={src}
-      alt={alt}
-      loading="lazy"
-      className="h-full w-auto max-w-[68px] object-contain sm:max-w-[78px] lg:max-w-[88px]"
-    />
-  </span>
-);
+  gridCell?: boolean;
+}> = ({ src, alt, gridCell = false }) => {
+  const isEnlarged = !gridCell && ENLARGED_LOGO_SRCS.has(src);
+  return (
+    <span
+      title={alt}
+      className={
+        gridCell
+          ? 'inline-flex h-10 w-full items-center justify-center overflow-hidden rounded-md border border-[#E7DED8] bg-white px-2 py-1 shadow-[0_1px_2px_rgba(53,13,25,0.05)] sm:h-11 lg:h-12'
+          : `inline-flex w-auto shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#E7DED8] bg-white px-1.5 py-0.5 shadow-[0_1px_2px_rgba(53,13,25,0.05)] ${
+              isEnlarged ? 'h-7 sm:h-8 lg:h-9' : 'h-6 sm:h-7 lg:h-8'
+            }`
+      }
+    >
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        className={
+          gridCell
+            ? 'h-full w-full object-contain'
+            : `h-full w-auto object-contain ${
+                isEnlarged
+                  ? 'max-w-[84px] sm:max-w-[98px] lg:max-w-[112px]'
+                  : 'max-w-[68px] sm:max-w-[78px] lg:max-w-[88px]'
+              }`
+        }
+      />
+    </span>
+  );
+};
 
 interface EasyKashOptionCard {
   key: EasyKashPlanKey;
@@ -144,8 +169,14 @@ export const EasyKashPaymentOptions: React.FC<EasyKashPaymentOptionsProps> = ({
                   <span>{card.subtitle}</span>
                 </div>
 
-                {/* Horizontal side-by-side white badges with bounded responsive heights */}
-                <div className="mt-2.5 flex flex-row flex-wrap items-center justify-start gap-1.5 sm:gap-2">
+                {/* Installments: strict 3-3-2 compact grid; others: horizontal side-by-side badges */}
+                <div
+                  className={
+                    card.key === 'easykash_installments'
+                      ? 'mt-2.5 grid grid-cols-3 gap-2 sm:gap-2.5 lg:gap-3'
+                      : 'mt-2.5 flex flex-row flex-wrap items-center justify-start gap-1.5 sm:gap-2'
+                  }
+                >
                   {card.logos.map((logo) =>
                     logo.src ? (
                       <PaymentLogoBadge
@@ -153,12 +184,17 @@ export const EasyKashPaymentOptions: React.FC<EasyKashPaymentOptionsProps> = ({
                         src={logo.src}
                         alt={logo.name}
                         wide={logo.wide}
+                        gridCell={card.key === 'easykash_installments'}
                       />
                     ) : (
                       <span
                         key={`${card.key}-${logo.name}`}
                         dir="auto"
-                        className="inline-flex h-6 w-auto shrink-0 items-center justify-center rounded-md border border-[#E7DED8] bg-white px-2 text-center text-[11px] font-extrabold leading-none text-[#350D19] shadow-[0_1px_2px_rgba(53,13,25,0.05)] whitespace-nowrap sm:h-7 lg:h-8"
+                        className={
+                          card.key === 'easykash_installments'
+                            ? 'inline-flex h-10 w-full items-center justify-center rounded-md border border-[#E7DED8] bg-white px-2 text-center text-[11px] font-extrabold leading-none text-[#350D19] shadow-[0_1px_2px_rgba(53,13,25,0.05)] whitespace-nowrap sm:h-11 lg:h-12'
+                            : 'inline-flex h-6 w-auto shrink-0 items-center justify-center rounded-md border border-[#E7DED8] bg-white px-2 text-center text-[11px] font-extrabold leading-none text-[#350D19] shadow-[0_1px_2px_rgba(53,13,25,0.05)] whitespace-nowrap sm:h-7 lg:h-8'
+                        }
                       >
                         {logo.name}
                       </span>
