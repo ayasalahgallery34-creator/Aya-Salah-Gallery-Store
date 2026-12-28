@@ -690,10 +690,9 @@ export async function handleEasyKashCreate(
   const orderInsertPayload: Record<string, unknown> = {
     customer_name: customerName,
     customer_phone: customerPhone,
-    customer_phone_2: customerPhone2,
     governorate_id: selectedGov ? String(selectedGov.id) : null,
     governorate_name: selectedGov ? String(selectedGov.name || '') : null,
-    address,
+    address_details: address,
     notes: enrichedNotes,
     payment_method: planKey,
     payment_channel: planKey,
@@ -714,7 +713,14 @@ export async function handleEasyKashCreate(
     .single();
 
   if (insertErr || !insertedOrder) {
-    console.error('[easykash/create] order insert error:', insertErr?.code, insertErr?.message);
+    const pgCode = String(insertErr?.code || 'UNKNOWN').trim();
+    console.error(
+      '[easykash/create] order insert error:',
+      `code=${pgCode}`,
+      insertErr?.message,
+      insertErr?.details,
+      insertErr?.hint
+    );
     if (isMissingColumnError(insertErr)) {
       return {
         status: 503,
@@ -724,7 +730,20 @@ export async function handleEasyKashCreate(
         },
       };
     }
-    return { status: 502, body: { error: 'تعذر حفظ الطلب قبل تحويلك لبوابة الدفع.' } };
+    const nonMissingReason =
+      pgCode === '42501'
+        ? 'خطأ صلاحيات (RLS) أثناء حفظ الطلب'
+        : pgCode === '23502' || pgCode === '23503' || pgCode === '23505' || pgCode === '23514'
+        ? 'تم رفض الطلب بسبب قيد في قاعدة البيانات (Constraint)'
+        : pgCode === '22P02' || pgCode === '22003' || pgCode === '22007'
+        ? 'تنسيق أو نوع إحدى القيم غير متوافق مع جدول orders'
+        : 'تعذر حفظ الطلب في قاعدة البيانات';
+    return {
+      status: 502,
+      body: {
+        error: `${nonMissingReason} [${pgCode}].`,
+      },
+    };
   }
 
   const orderId = String(insertedOrder.id);
@@ -735,10 +754,10 @@ export async function handleEasyKashCreate(
     product_id: ci.product_id,
     product_code: ci.product_code,
     product_name: ci.product_name,
-    variant_label: ci.variant_label,
     quantity: ci.quantity,
-    unit_price: ci.unit_price,
-    original_price: ci.original_price,
+    original_unit_price: ci.original_price ?? ci.unit_price,
+    final_unit_price: ci.unit_price,
+    cost_unit_price: null,
     line_total: ci.line_total,
   }));
 
