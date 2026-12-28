@@ -1,4 +1,12 @@
-export type PaymentMethodKey = 'cod' | 'instapay' | 'vodafone_cash' | 'kashier' | 'easycash';
+export type PaymentMethodKey =
+  | 'cod'
+  | 'instapay'
+  | 'vodafone_cash'
+  | 'kashier'
+  | 'easycash'
+  | 'easykash_cards'
+  | 'easykash_wallets'
+  | 'easykash_installments';
 
 export type EasyKashGroupKey =
   | 'bank_cards'
@@ -263,6 +271,7 @@ export interface Order {
   payment_status?: 'pending' | 'paid' | 'failed' | string | null;
   payment_reference?: string | null;
   payment_customer_ref?: string | null;
+  payment_voucher?: string | null;
   payment_paid_at?: string | null;
   subtotal: number;
   discount_total?: number;

@@ -152,9 +152,6 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
       y: e.clientY,
       moved: false,
     };
-    if (count > 1) {
-      setIsDragging(true);
-    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -178,6 +175,9 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
     const dy = e.clientY - start.y;
     if (!start.moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
       start.moved = true;
+      if (count > 1) {
+        setIsDragging(true);
+      }
     }
     if (start.moved) {
       setDragOffsetPx(Math.max(-120, Math.min(120, dx)));
@@ -209,7 +209,8 @@ const ProductCardImageFrame: React.FC<ProductCardImageFrameProps> = ({
     window.setTimeout(() => setIsPaused(false), 1200);
   };
 
-  const handleImageClick = () => {
+  const handleImageClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
     if (swipedRef.current) {
       swipedRef.current = false;
       return;
@@ -610,7 +611,12 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
             return (
               <article
                 key={product.id}
-                className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#E7DED8] bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-[#D97706] hover:shadow-lg"
+                onClick={(e) => {
+                  const target = e.target as HTMLElement | null;
+                  if (target?.closest('button, a, input, select, textarea')) return;
+                  onOpenProduct(product);
+                }}
+                className="group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-2xl border border-[#E7DED8] bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-[#D97706] hover:shadow-lg"
               >
                 {/* Product image */}
                 <ProductCardImageFrame
@@ -637,7 +643,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => onOpenProduct(product)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenProduct(product);
+                    }}
                     className="text-right font-display text-sm font-extrabold leading-snug text-[#1F1216] hover:text-[#4A1525] line-clamp-2 cursor-pointer"
                   >
                     {product.name}
@@ -655,9 +664,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                           <button
                             key={v.id}
                             type="button"
-                            onClick={() =>
-                              setSelectedVariants((prev) => ({ ...prev, [product.id]: v.id }))
-                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedVariants((prev) => ({ ...prev, [product.id]: v.id }));
+                            }}
                             className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
                               selected
                                 ? 'border-[#4A1525] bg-[#4A1525] text-white'
@@ -701,7 +711,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => onOpenProduct(product)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenProduct(product);
+                          }}
                           aria-label="عرض التفاصيل"
                           className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#D6C7BE] text-[#5C474E] transition hover:border-[#4A1525] hover:text-[#4A1525] cursor-pointer"
                         >
@@ -714,7 +727,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       <button
                         type="button"
                         disabled={outOfStock}
-                        onClick={() => onBuyNow(product, activeVariant)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onBuyNow(product, activeVariant);
+                        }}
                         className="flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[#166534] bg-[#15803D] px-2 py-2 text-center text-[11px] font-extrabold leading-tight text-white transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:min-h-[42px] sm:text-xs"
                       >
                         <Zap className="h-3.5 w-3.5 shrink-0" />
@@ -724,7 +740,10 @@ export const StorefrontCatalog: React.FC<StorefrontCatalogProps> = ({
                       <button
                         type="button"
                         disabled={outOfStock}
-                        onClick={() => onAddToCart(product, activeVariant)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddToCart(product, activeVariant);
+                        }}
                         className="flex min-h-[38px] min-w-0 items-center justify-center gap-1 rounded-xl border border-[#991B1B] bg-[#DC2626] px-2 py-2 text-center text-[11px] font-bold leading-tight text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:min-h-[42px] sm:text-xs"
                       >
                         <ShoppingBag className="h-3.5 w-3.5 shrink-0" />

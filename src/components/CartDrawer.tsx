@@ -46,6 +46,7 @@ import {
   formatOrderAttributionNotes,
   type MatchedPromoCode,
 } from '../lib/promoAndStaff';
+import { EasyKashPaymentOptions, isEasyKashPlanKey } from './EasyKashPaymentOptions';
 
 interface CartDrawerProps {
   open: boolean;
@@ -108,6 +109,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [appliedPromo, setAppliedPromo] = useState<MatchedPromoCode | null>(null);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodKey>('cod');
+  const [easyKashEmail, setEasyKashEmail] = useState('');
   const [easyKashOption, setEasyKashOption] = useState<EasyKashOptionId>('card');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -130,11 +132,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       vodafone_cash: vfCfg.enabled,
       kashier: kashierCfg.enabled,
       easycash: false,
+      easykash_cards: true,
+      easykash_wallets: true,
+      easykash_installments: true,
     };
     if (!enabledMap[paymentMethod]) {
-      const firstEnabled = (['cod', 'instapay', 'vodafone_cash', 'kashier'] as PaymentMethodKey[]).find(
-        (k) => enabledMap[k]
-      );
+      const firstEnabled = ([
+        'cod',
+        'instapay',
+        'vodafone_cash',
+        'kashier',
+        'easykash_cards',
+        'easykash_wallets',
+        'easykash_installments',
+      ] as PaymentMethodKey[]).find((k) => enabledMap[k]);
       if (firstEnabled) setPaymentMethod(firstEnabled);
     }
   }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, kashierCfg.enabled, paymentMethod]);
@@ -238,6 +249,39 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
     setSubmitting(true);
     try {
+      if (isEasyKashPlanKey(paymentMethod)) {
+        const res = await fetch('/api/easykash/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planKey: paymentMethod,
+            customerName: customerName.trim(),
+            customerPhone: cleanPhone,
+            customerPhone2: normalizeDigits(customerPhone2).replace(/[^\d+]/g, '') || null,
+            customerEmail: easyKashEmail.trim() || null,
+            governorateId: governorateId || null,
+            address: address.trim(),
+            notes: notes.trim() || null,
+            promoCode: appliedPromo?.code || null,
+            employeeCode: cleanEmployeeCode || null,
+            items: items.map((item) => ({
+              product_id: item.product.id,
+              variant_id: item.variant?.id || null,
+              quantity: item.quantity,
+            })),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          redirectUrl?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.redirectUrl) {
+          throw new Error(data.error || 'تعذر إنشاء عملية الدفع عبر EasyKash.');
+        }
+        window.location.assign(data.redirectUrl);
+        return;
+      }
+
       const rpcItems = summary.computedItems.map(({ item, price }) => ({
         product_id: item.product.id,
         product_code: item.product.product_code || null,
@@ -813,6 +857,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     </div>
                   </label>
                 )}
+
+                <EasyKashPaymentOptions
+                  radioName="payment_method"
+                  selectedMethod={paymentMethod}
+                  onSelect={(key) => setPaymentMethod(key)}
+                  email={easyKashEmail}
+                  onEmailChange={setEasyKashEmail}
+                  borderClassName="border-[#CBD5E1]"
+                />
               </div>
 
               {errorMsg && (
@@ -878,7 +931,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>
-                {paymentMethod === 'kashier'
+                {isEasyKashPlanKey(paymentMethod)
+                  ? 'المتابعة للدفع عبر EasyKash'
+                  : paymentMethod === 'kashier'
                   ? 'تأكيد الطلب والمتابعة مع كاشير'
                   : 'تأكيد الطلب وإرسال الفاتورة واتساب'}
               </span>

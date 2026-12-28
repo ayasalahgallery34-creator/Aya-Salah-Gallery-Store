@@ -49,6 +49,7 @@ import {
   formatOrderAttributionNotes,
   type MatchedPromoCode,
 } from '../lib/promoAndStaff';
+import { EasyKashPaymentOptions, isEasyKashPlanKey } from './EasyKashPaymentOptions';
 
 export interface DirectBuyTarget {
   product: Product;
@@ -90,6 +91,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
   const [directAppliedPromo, setDirectAppliedPromo] = useState<MatchedPromoCode | null>(null);
   const [directPromoError, setDirectPromoError] = useState<string | null>(null);
   const [directPaymentMethod, setDirectPaymentMethod] = useState<PaymentMethodKey>('cod');
+  const [directEasyKashEmail, setDirectEasyKashEmail] = useState('');
   const [directSubmitting, setDirectSubmitting] = useState(false);
   const [directError, setDirectError] = useState<string | null>(null);
   const [directCopiedMethod, setDirectCopiedMethod] = useState<'instapay' | 'vodafone_cash' | null>(null);
@@ -171,11 +173,20 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       vodafone_cash: vfCfg.enabled,
       kashier: kashierCfg.enabled,
       easycash: false,
+      easykash_cards: true,
+      easykash_wallets: true,
+      easykash_installments: true,
     };
     if (!enabledMap[directPaymentMethod]) {
-      const firstEnabled = (['cod', 'instapay', 'vodafone_cash', 'kashier'] as PaymentMethodKey[]).find(
-        (k) => enabledMap[k]
-      );
+      const firstEnabled = ([
+        'cod',
+        'instapay',
+        'vodafone_cash',
+        'kashier',
+        'easykash_cards',
+        'easykash_wallets',
+        'easykash_installments',
+      ] as PaymentMethodKey[]).find((k) => enabledMap[k]);
       if (firstEnabled) setDirectPaymentMethod(firstEnabled);
     }
   }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, kashierCfg.enabled, directPaymentMethod]);
@@ -294,6 +305,40 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
     setDirectSubmitting(true);
     try {
       const { product, variant, safeQty, price } = directSummary;
+      if (isEasyKashPlanKey(directPaymentMethod)) {
+        const res = await fetch('/api/easykash/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planKey: directPaymentMethod,
+            customerName: directName.trim(),
+            customerPhone: cleanPhone,
+            customerPhone2: normalizeDigits(directPhone2).replace(/[^\d+]/g, '') || null,
+            customerEmail: directEasyKashEmail.trim() || null,
+            governorateId: directGovId,
+            address: directAddress.trim(),
+            notes: directNotes.trim() || null,
+            promoCode: directAppliedPromo?.code || null,
+            employeeCode: cleanEmployeeCode || null,
+            items: [
+              {
+                product_id: product.id,
+                variant_id: variant?.id || null,
+                quantity: safeQty,
+              },
+            ],
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          redirectUrl?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.redirectUrl) {
+          throw new Error(data.error || 'تعذر إنشاء عملية الدفع عبر EasyKash.');
+        }
+        window.location.assign(data.redirectUrl);
+        return;
+      }
       const rpcItems = [
         {
           product_id: product.id,
@@ -871,6 +916,15 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                     </div>
                   </label>
                 )}
+
+                <EasyKashPaymentOptions
+                  radioName="direct_payment_method"
+                  selectedMethod={directPaymentMethod}
+                  onSelect={(key) => setDirectPaymentMethod(key)}
+                  email={directEasyKashEmail}
+                  onEmailChange={setDirectEasyKashEmail}
+                  borderClassName="border-[#D6C7BE]"
+                />
               </div>
             </form>
           )}
@@ -923,7 +977,11 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#350D19] to-[#4A1525] py-3 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60 cursor-pointer"
             >
               {directSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>تأكيد الطلب وإرسال الفاتورة واتساب</span>
+              <span>
+                {isEasyKashPlanKey(directPaymentMethod)
+                  ? 'المتابعة للدفع عبر EasyKash'
+                  : 'تأكيد الطلب وإرسال الفاتورة واتساب'}
+              </span>
             </button>
           </div>
         )}

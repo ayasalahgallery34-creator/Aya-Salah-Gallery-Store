@@ -9,6 +9,11 @@ import {
   handleUploadImage,
   type HandlerResult,
 } from './server/handlers.ts';
+import {
+  handleEasyKashCallback,
+  handleEasyKashCreate,
+  type EasyKashCallbackFields,
+} from './server/easykash.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,6 +58,34 @@ async function startServer() {
       sendResult(res, result);
     } catch (err) {
       console.error('[api/admin/catalog-excel]', err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  app.post('/api/easykash/create', async (req, res) => {
+    try {
+      const result = await handleEasyKashCreate((req.body || {}) as Record<string, unknown>);
+      res.status(result.status).json(result.body);
+    } catch (err) {
+      console.error('[api/easykash/create]', err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  app.all('/api/easykash/callback', async (req, res) => {
+    if (req.method !== 'POST' && req.method !== 'GET') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+    try {
+      const merged: Record<string, unknown> = {
+        ...(req.query as Record<string, unknown>),
+        ...(req.method === 'POST' && req.body && typeof req.body === 'object' ? req.body : {}),
+      };
+      const result = await handleEasyKashCallback(merged as EasyKashCallbackFields, req.method);
+      res.status(result.status).json(result.body);
+    } catch (err) {
+      console.error('[api/easykash/callback]', err);
       res.status(500).json({ error: 'Internal server error' });
     }
   });

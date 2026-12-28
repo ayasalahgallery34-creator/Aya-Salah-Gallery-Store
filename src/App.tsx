@@ -45,6 +45,7 @@ import { ProductDetailPage } from './components/ProductDetailPage';
 import { CompareModal } from './components/CompareModal';
 import { CartDrawer } from './components/CartDrawer';
 import { DirectBuyModal, type DirectBuyTarget } from './components/DirectBuyModal';
+import { PaymentResultPage } from './components/PaymentResultPage';
 import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -717,6 +718,13 @@ export default function App() {
     setDiscountedOnly(false);
     scrollToCatalog();
   };
+
+  if (
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/payment-result'
+  ) {
+    return <PaymentResultPage />;
+  }
 
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#FAF7F5] text-[#1F1216]">
