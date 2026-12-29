@@ -7,7 +7,24 @@ export type EasyKashPlanKey =
   | 'easykash_installments';
 
 export const EASYKASH_PAY_URL = 'https://back.easykash.net/api/directpayv1/pay';
-export const EASYKASH_REDIRECT_URL = 'https://aya-salah-gallery-eg.vercel.app/payment-result';
+const DEFAULT_EASYKASH_REDIRECT_URL = 'https://aya-salah-gallery-eg.vercel.app/payment-result';
+
+export function resolveEasyKashRedirectUrl(): string {
+  const rawBase = String(process.env.SITE_URL || process.env.VITE_SITE_URL || '').trim();
+  if (!rawBase) return DEFAULT_EASYKASH_REDIRECT_URL;
+  try {
+    const normalized = rawBase.replace(/\/+$/, '');
+    const candidate = new URL(`${normalized}/payment-result`);
+    if (candidate.protocol === 'https:' && candidate.hostname) {
+      return candidate.toString();
+    }
+  } catch {
+    // fallback to verified default below
+  }
+  return DEFAULT_EASYKASH_REDIRECT_URL;
+}
+
+export const EASYKASH_REDIRECT_URL = resolveEasyKashRedirectUrl();
 
 export const EASYKASH_PLANS: Record<EasyKashPlanKey, { label: string; paymentOptions: number[] }> = {
   easykash_cards: {
@@ -433,6 +450,32 @@ function isMissingColumnError(err: { code?: string | null; message?: string | nu
   return code === '42703' || code === 'PGRST204' || msg.includes('column') && msg.includes('does not exist');
 }
 
+async function markOrderFailed(
+  sb: SupabaseClient,
+  orderId: string,
+  reason: string
+): Promise<void> {
+  const { error: rollbackErr } = await sb
+    .from('orders')
+    .update({
+      payment_status: 'failed',
+      status: 'cancelled',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', orderId)
+    .or('payment_status.is.null,payment_status.neq.paid');
+  if (rollbackErr) {
+    console.error(
+      `[easykash/create] rollback update failed (${reason}):`,
+      `orderId=${orderId}`,
+      `code=${String(rollbackErr.code || 'UNKNOWN').trim()}`,
+      rollbackErr.message,
+      rollbackErr.details,
+      rollbackErr.hint
+    );
+  }
+}
+
 export async function handleEasyKashCreate(
   body: Record<string, unknown>
 ): Promise<EasyKashHandlerResult> {
@@ -517,12 +560,68 @@ export async function handleEasyKashCreate(
   ]);
 
   if (productsRes.error) {
-    console.error('[easykash/create] products query error:', productsRes.error.message);
+    console.error(
+      '[easykash/create] products query error:',
+      `code=${String(productsRes.error.code || 'UNKNOWN').trim()}`,
+      productsRes.error.message,
+      productsRes.error.details,
+      productsRes.error.hint
+    );
     return { status: 502, body: { error: 'تعذر قراءة بيانات المنتجات من قاعدة البيانات.' } };
   }
   if (settingsRes.error) {
-    console.error('[easykash/create] settings query error:', settingsRes.error.message);
+    console.error(
+      '[easykash/create] settings query error:',
+      `code=${String(settingsRes.error.code || 'UNKNOWN').trim()}`,
+      settingsRes.error.message,
+      settingsRes.error.details,
+      settingsRes.error.hint
+    );
     return { status: 502, body: { error: 'تعذر قراءة إعدادات المتجر من قاعدة البيانات.' } };
+  }
+  if (offersRes.error) {
+    const pgCode = String(offersRes.error.code || 'UNKNOWN').trim();
+    console.error(
+      '[easykash/create] offers query error:',
+      `code=${pgCode}`,
+      offersRes.error.message,
+      offersRes.error.details,
+      offersRes.error.hint
+    );
+    return { status: 502, body: { error: `تعذر قراءة العروض من قاعدة البيانات [${pgCode}].` } };
+  }
+  if (catsRes.error) {
+    const pgCode = String(catsRes.error.code || 'UNKNOWN').trim();
+    console.error(
+      '[easykash/create] categories query error:',
+      `code=${pgCode}`,
+      catsRes.error.message,
+      catsRes.error.details,
+      catsRes.error.hint
+    );
+    return { status: 502, body: { error: `تعذر قراءة الأقسام من قاعدة البيانات [${pgCode}].` } };
+  }
+  if (branchesRes.error) {
+    const pgCode = String(branchesRes.error.code || 'UNKNOWN').trim();
+    console.error(
+      '[easykash/create] branches query error:',
+      `code=${pgCode}`,
+      branchesRes.error.message,
+      branchesRes.error.details,
+      branchesRes.error.hint
+    );
+    return { status: 502, body: { error: `تعذر قراءة الفروع من قاعدة البيانات [${pgCode}].` } };
+  }
+  if (govsRes.error) {
+    const pgCode = String(govsRes.error.code || 'UNKNOWN').trim();
+    console.error(
+      '[easykash/create] governorates query error:',
+      `code=${pgCode}`,
+      govsRes.error.message,
+      govsRes.error.details,
+      govsRes.error.hint
+    );
+    return { status: 502, body: { error: `تعذر قراءة المحافظات وأسعار الشحن من قاعدة البيانات [${pgCode}].` } };
   }
 
   const settings = (settingsRes.data || null) as RawRecord | null;
@@ -553,12 +652,13 @@ export async function handleEasyKashCreate(
 
   const computedOrderItems: {
     product_id: string;
-    product_code: string | null;
+    product_code: string;
     product_name: string;
     variant_label: string | null;
     quantity: number;
     unit_price: number;
     original_price: number | null;
+    cost_unit_price: number;
     line_total: number;
   }[] = [];
 
@@ -604,14 +704,21 @@ export async function handleEasyKashCreate(
     subtotal = Math.round((subtotal + lineTotal) * 100) / 100;
     discountTotal = Math.round((discountTotal + price.discountAmount * reqItem.quantity) * 100) / 100;
 
+    const parsedCost = parseLocalizedNumber(product.cost_price);
+    const costUnitPrice = parsedCost !== null && parsedCost >= 0 ? parsedCost : 0;
+    const rawProductCode = String(product.product_code ?? '').trim();
+    const safeProductId = String(product.id).trim();
+    const safeProductCode = rawProductCode || `PRD-${safeProductId.slice(0, 8) || 'UNKNOWN'}`;
+
     computedOrderItems.push({
-      product_id: String(product.id),
-      product_code: product.product_code ? String(product.product_code) : null,
+      product_id: safeProductId,
+      product_code: safeProductCode,
       product_name: String(product.name || ''),
       variant_label: variant?.label || null,
       quantity: reqItem.quantity,
       unit_price: price.finalPrice,
       original_price: price.compareAtPrice ?? price.basePrice,
+      cost_unit_price: costUnitPrice,
       line_total: lineTotal,
     });
   }
@@ -751,24 +858,49 @@ export async function handleEasyKashCreate(
 
   const orderId = String(insertedOrder.id);
 
-  // Persist order items linked to the pending order (best-effort rollback only flags failed, never deletes)
+  // Persist order items linked to the pending order (best-effort rollback flags order failed & cancelled, never deletes)
   const itemRows = computedOrderItems.map((ci) => ({
     order_id: orderId,
     product_id: ci.product_id,
-    product_code: ci.product_code,
+    product_code:
+      String(ci.product_code || '').trim() || `PRD-${String(ci.product_id || 'UNKNOWN').slice(0, 8)}`,
     product_name: ci.product_name,
     quantity: ci.quantity,
     original_unit_price: ci.original_price ?? ci.unit_price,
     final_unit_price: ci.unit_price,
-    cost_unit_price: null,
+    cost_unit_price:
+      Number.isFinite(ci.cost_unit_price) && ci.cost_unit_price >= 0 ? ci.cost_unit_price : 0,
     line_total: ci.line_total,
   }));
 
   const { error: itemsErr } = await sb.from('order_items').insert(itemRows);
   if (itemsErr) {
-    console.error('[easykash/create] order_items insert error:', itemsErr.code, itemsErr.message);
-    await sb.from('orders').update({ payment_status: 'failed' }).eq('id', orderId);
-    return { status: 502, body: { error: 'تعذر حفظ تفاصيل منتجات الطلب.' } };
+    const pgCode = String(itemsErr.code || 'UNKNOWN').trim();
+    console.error(
+      '[easykash/create] order_items insert error:',
+      `code=${pgCode}`,
+      itemsErr.message,
+      itemsErr.details,
+      itemsErr.hint
+    );
+    await markOrderFailed(sb, orderId, 'order_items insert failed');
+    if (isMissingColumnError(itemsErr)) {
+      return {
+        status: 503,
+        body: {
+          error: `بعض أعمدة جدول order_items مفقودة في قاعدة البيانات [${pgCode}].`,
+        },
+      };
+    }
+    const itemsReason =
+      pgCode === '42501'
+        ? 'خطأ صلاحيات (RLS) أثناء حفظ تفاصيل منتجات الطلب'
+        : pgCode === '23502' || pgCode === '23503' || pgCode === '23505' || pgCode === '23514'
+        ? 'تم رفض تفاصيل منتجات الطلب بسبب قيد في قاعدة البيانات (Constraint)'
+        : pgCode === '22P02' || pgCode === '22003' || pgCode === '22007'
+        ? 'تنسيق أو نوع إحدى قيم تفاصيل المنتجات غير متوافق مع جدول order_items'
+        : 'تعذر حفظ تفاصيل منتجات الطلب';
+    return { status: 502, body: { error: `${itemsReason} [${pgCode}].` } };
   }
 
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -784,7 +916,7 @@ export async function handleEasyKashCreate(
     name: customerName,
     email: customerEmail,
     mobile: customerPhone,
-    redirectUrl: EASYKASH_REDIRECT_URL,
+    redirectUrl: resolveEasyKashRedirectUrl(),
     customerReference,
   };
 
@@ -818,7 +950,7 @@ export async function handleEasyKashCreate(
         gatewayRes.status,
         JSON.stringify(gatewayJson).slice(0, 300)
       );
-      await sb.from('orders').update({ payment_status: 'failed' }).eq('id', orderId);
+      await markOrderFailed(sb, orderId, 'gateway rejected request');
       return {
         status: 502,
         body: {
@@ -836,13 +968,23 @@ export async function handleEasyKashCreate(
       gatewayJson.voucher || gatewayJson.voucherCode || nestedData?.voucher || ''
     ).trim();
     if (immediateRef || immediateVoucher) {
-      await sb
+      const { error: refUpdateErr } = await sb
         .from('orders')
         .update({
           ...(immediateRef ? { payment_reference: immediateRef } : {}),
           ...(immediateVoucher ? { payment_voucher: immediateVoucher } : {}),
         })
         .eq('id', orderId);
+      if (refUpdateErr) {
+        console.error(
+          '[easykash/create] immediate ref/voucher update error:',
+          `orderId=${orderId}`,
+          `code=${String(refUpdateErr.code || 'UNKNOWN').trim()}`,
+          refUpdateErr.message,
+          refUpdateErr.details,
+          refUpdateErr.hint
+        );
+      }
     }
 
     return {
@@ -858,7 +1000,7 @@ export async function handleEasyKashCreate(
     };
   } catch (err) {
     console.error('[easykash/create] fetch failed:', (err as Error).message);
-    await sb.from('orders').update({ payment_status: 'failed' }).eq('id', orderId);
+    await markOrderFailed(sb, orderId, 'gateway fetch exception');
     return {
       status: 502,
       body: { error: 'تعذر الاتصال ببوابة الدفع EasyKash حالياً.' },
@@ -929,7 +1071,7 @@ export async function handleEasyKashCallback(
 
   // Best-effort audit log entry (non-fatal if optional table is not yet created)
   try {
-    await sb.from('easykash_callbacks').insert({
+    const { error: cbLogErr } = await sb.from('easykash_callbacks').insert({
       order_id: order.id,
       customer_reference: customerReference,
       easykash_ref: easykashRef,
@@ -942,8 +1084,17 @@ export async function handleEasyKashCallback(
       http_method: httpMethod,
       signature_valid: true,
     });
-  } catch {
-    // non-fatal
+    if (cbLogErr) {
+      console.error(
+        '[easykash/callback] audit log insert error:',
+        `code=${String(cbLogErr.code || 'UNKNOWN').trim()}`,
+        cbLogErr.message,
+        cbLogErr.details,
+        cbLogErr.hint
+      );
+    }
+  } catch (cbErr) {
+    console.error('[easykash/callback] audit log insert exception:', (cbErr as Error).message);
   }
 
   // Idempotency guard: never update an order already marked paid
@@ -998,9 +1149,18 @@ export async function handleEasyKashCallback(
     const didMarkPaid = Array.isArray(updatedRows) && updatedRows.length > 0;
     if (didMarkPaid) {
       try {
-        await sb.rpc('bump_store_pulse');
-      } catch {
-        // non-fatal
+        const { error: pulseErr } = await sb.rpc('bump_store_pulse');
+        if (pulseErr) {
+          console.error(
+            '[easykash/callback] bump_store_pulse error:',
+            `code=${String(pulseErr.code || 'UNKNOWN').trim()}`,
+            pulseErr.message,
+            pulseErr.details,
+            pulseErr.hint
+          );
+        }
+      } catch (pulseExc) {
+        console.error('[easykash/callback] bump_store_pulse exception:', (pulseExc as Error).message);
       }
     }
 
@@ -1026,10 +1186,16 @@ export async function handleEasyKashCallback(
         updated_at: new Date().toISOString(),
       })
       .eq('id', order.id)
-      .eq('payment_status', 'pending');
+      .or('payment_status.is.null,payment_status.eq.pending');
 
     if (failErr) {
-      console.error('[easykash/callback] order failed update error:', failErr.code, failErr.message);
+      console.error(
+        '[easykash/callback] order failed update error:',
+        `code=${String(failErr.code || 'UNKNOWN').trim()}`,
+        failErr.message,
+        failErr.details,
+        failErr.hint
+      );
       return { status: 502, body: { ok: false, error: 'Failed to update order status' } };
     }
 
@@ -1041,7 +1207,7 @@ export async function handleEasyKashCallback(
 
   // Pending / NEW / awaiting cash voucher payment
   if (easykashRef || voucher) {
-    await sb
+    const { error: pendingErr } = await sb
       .from('orders')
       .update({
         ...(easykashRef ? { payment_reference: easykashRef } : {}),
@@ -1049,7 +1215,16 @@ export async function handleEasyKashCallback(
         updated_at: new Date().toISOString(),
       })
       .eq('id', order.id)
-      .eq('payment_status', 'pending');
+      .or('payment_status.is.null,payment_status.eq.pending');
+    if (pendingErr) {
+      console.error(
+        '[easykash/callback] order pending update error:',
+        `code=${String(pendingErr.code || 'UNKNOWN').trim()}`,
+        pendingErr.message,
+        pendingErr.details,
+        pendingErr.hint
+      );
+    }
   }
 
   return {
