@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import type * as XLSX from 'xlsx';
 import type { Branch, Category, Product, ProductVariant } from '../types';
 import {
   getProductBeforeDiscountPrice,
@@ -682,6 +682,7 @@ export async function parseProductsSpreadsheetFile(file: File): Promise<ParsedSp
       };
     }
   } else {
+    const XLSX = await import('xlsx');
     let wb: XLSX.WorkBook;
     try {
       wb = XLSX.read(buf, { type: 'array', codepage: 65001, raw: false });
@@ -1067,27 +1068,29 @@ export function buildCatalogManifestJson(
   };
 }
 
-function createTwoSheetWorkbook(
+async function createTwoSheetWorkbook(
+  XLSXModule: typeof XLSX,
   productRows: Record<string, unknown>[],
   categoryRows: Record<string, unknown>[]
-): XLSX.WorkBook {
-  const wb = XLSX.utils.book_new();
-  const productsWs = XLSX.utils.json_to_sheet(productRows, {
+): Promise<XLSX.WorkBook> {
+  const wb = XLSXModule.utils.book_new();
+  const productsWs = XLSXModule.utils.json_to_sheet(productRows, {
     header: [...PRODUCTS_COLUMNS_19],
   });
-  const categoriesWs = XLSX.utils.json_to_sheet(categoryRows, {
+  const categoriesWs = XLSXModule.utils.json_to_sheet(categoryRows, {
     header: [...CATEGORIES_COLUMNS_11],
   });
-  XLSX.utils.book_append_sheet(wb, productsWs, PRODUCTS_SHEET_NAME);
-  XLSX.utils.book_append_sheet(wb, categoriesWs, CATEGORIES_SHEET_NAME);
+  XLSXModule.utils.book_append_sheet(wb, productsWs, PRODUCTS_SHEET_NAME);
+  XLSXModule.utils.book_append_sheet(wb, categoriesWs, CATEGORIES_SHEET_NAME);
   return wb;
 }
 
-export function downloadProductsExcelTemplate(
+export async function downloadProductsExcelTemplate(
   products: Product[] = [],
   meta: ProductExportMeta = {},
   filename = 'products-master.xlsx'
-): void {
+): Promise<void> {
+  const XLSXModule = await import('xlsx');
   const targetCategories =
     meta.categories && meta.categories.length > 0 ? meta.categories : STORE_CATEGORIES;
   const productRows =
@@ -1095,8 +1098,8 @@ export function downloadProductsExcelTemplate(
       ? buildProductsExportRows(products, meta)
       : buildSamplePerCategoryRows(targetCategories, meta.categoryImages || {});
   const categoryRows = buildCategoriesExportRows(targetCategories, meta);
-  const wb = createTwoSheetWorkbook(productRows, categoryRows);
-  XLSX.writeFile(wb, filename, { bookType: 'xlsx' });
+  const wb = await createTwoSheetWorkbook(XLSXModule, productRows, categoryRows);
+  XLSXModule.writeFile(wb, filename, { bookType: 'xlsx' });
 }
 
 export function downloadCatalogCsvFile(
@@ -1475,11 +1478,12 @@ export function buildSamplePerCategoryRows(
   });
 }
 
-export function downloadSamplePerCategoryExcel(
+export async function downloadSamplePerCategoryExcel(
   categories: Category[] = STORE_CATEGORIES,
   categoryImageOverrides: Record<string, string> = {},
   meta: Omit<ProductExportMeta, 'categories' | 'categoryImages'> = {}
-): void {
+): Promise<void> {
+  const XLSXModule = await import('xlsx');
   const targetCategories = categories.length > 0 ? categories : STORE_CATEGORIES;
   const productRows = buildSamplePerCategoryRows(targetCategories, categoryImageOverrides);
   const categoryRows = buildCategoriesExportRows(targetCategories, {
@@ -1487,6 +1491,6 @@ export function downloadSamplePerCategoryExcel(
     categories: targetCategories,
     categoryImages: categoryImageOverrides,
   });
-  const wb = createTwoSheetWorkbook(productRows, categoryRows);
-  XLSX.writeFile(wb, 'aya-salah-gallery-sample-6-categories.xlsx', { bookType: 'xlsx' });
+  const wb = await createTwoSheetWorkbook(XLSXModule, productRows, categoryRows);
+  XLSXModule.writeFile(wb, 'aya-salah-gallery-sample-6-categories.xlsx', { bookType: 'xlsx' });
 }

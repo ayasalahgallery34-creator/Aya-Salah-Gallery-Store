@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Heart, Package, ShoppingBag, X } from 'lucide-react';
 import type {
   AuthSession,
@@ -50,8 +50,11 @@ import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { Footer } from './components/Footer';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { AdminLoginModal } from './components/admin/AdminLoginModal';
-import { AdminDashboard } from './components/admin/AdminDashboard';
 import { ImageUploadField } from './components/admin/ImageUploadField';
+
+const AdminDashboard = lazy(() =>
+  import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
 
 const CART_STORAGE_KEY = 'aya_salah_gallery_cart_v1';
 const WISHLIST_STORAGE_KEY = 'aya_salah_gallery_wishlist_v1';
@@ -1136,26 +1139,34 @@ export default function App() {
       />
 
       {dashboardOpen && adminSession && (
-        <AdminDashboard
-          session={adminSession}
-          settings={settings}
-          categories={categories}
-          branches={branches}
-          products={products}
-          offers={offers}
-          governorates={governorates}
-          onClose={() => setDashboardOpen(false)}
-          onLogout={() => {
-            try {
-              window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
-            } catch {
-              // ignore storage restrictions
-            }
-            setAdminSession(null);
-            setDashboardOpen(false);
-          }}
-          onRefreshCatalog={() => loadCatalog(true)}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#FAF7F5] text-sm font-bold text-[#4A1525]">
+              جاري تحميل لوحة التحكم...
+            </div>
+          }
+        >
+          <AdminDashboard
+            session={adminSession}
+            settings={settings}
+            categories={categories}
+            branches={branches}
+            products={products}
+            offers={offers}
+            governorates={governorates}
+            onClose={() => setDashboardOpen(false)}
+            onLogout={() => {
+              try {
+                window.sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+              } catch {
+                // ignore storage restrictions
+              }
+              setAdminSession(null);
+              setDashboardOpen(false);
+            }}
+            onRefreshCatalog={() => loadCatalog(true)}
+          />
+        </Suspense>
       )}
     </div>
   );

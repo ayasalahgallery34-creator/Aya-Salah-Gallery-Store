@@ -12,15 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'logo.jpeg',
-          'logo.jpg',
-          'header-1.jpeg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-        ],
+        includeAssets: ['apple-touch-icon.png', 'pwa-192x192.png'],
         manifest: {
           id: '/',
           name: 'AYA SALAH GALLERY',
@@ -55,11 +47,36 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpeg,jpg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**'],
+          maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html}'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/src/assets/shelves/**',
+            '**/assets/AdminDashboard*.js',
+            '**/assets/xlsx*.js',
+          ],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
+            {
+              urlPattern: ({ sameOrigin, url }) =>
+                sameOrigin && url.pathname.startsWith('/payment-logos/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'aya-payment-logos-cache',
+                expiration: { maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
+            {
+              urlPattern: ({ sameOrigin, url }) =>
+                sameOrigin && /\.(?:png|jpe?g|webp|svg|ico)$/i.test(url.pathname),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'aya-local-images-cache',
+                expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
             {
               urlPattern: /^https:\/\/.*\.supabase\.co\/storage\/v1\/object\/public\/.*/i,
               handler: 'CacheFirst',
@@ -117,7 +134,7 @@ export default defineConfig(() => {
       }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // in production builds, while skipping ES-imported shelves/* to avoid duplicates.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -129,7 +146,14 @@ export default defineConfig(() => {
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+            fs.cpSync(srcAssets, distAssets, {
+              recursive: true,
+              force: true,
+              filter: (srcPath) => {
+                const rel = path.relative(srcAssets, srcPath).replace(/\\/g, '/');
+                return rel !== 'shelves' && !rel.startsWith('shelves/');
+              },
+            });
           }
         },
       },

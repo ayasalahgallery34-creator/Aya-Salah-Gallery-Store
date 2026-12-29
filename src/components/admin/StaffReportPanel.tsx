@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
 import { BarChart3, Download, FileSpreadsheet } from 'lucide-react';
 import type { Order, StaffMember, StoreSettings } from '../../types';
 import { formatCurrency } from '../../lib/pricing';
@@ -162,7 +161,8 @@ export const StaffReportPanel: React.FC<StaffReportPanelProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx');
     const ws = XLSX.utils.json_to_sheet(exportRows());
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'تقرير الموظفين');
