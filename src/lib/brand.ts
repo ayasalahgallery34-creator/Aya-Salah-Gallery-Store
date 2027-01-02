@@ -68,6 +68,20 @@ export function normalizeDigits(input: string): string {
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 }
 
+export function normalizeEgyptianPhone(input: string | null | undefined): string {
+  let digits = normalizeDigits(String(input || '')).replace(/\D/g, '');
+  if (digits.startsWith('0020')) digits = digits.slice(2);
+  if (digits.startsWith('20') && digits.length === 12 && digits[2] === '1') {
+    digits = `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+export function isValidEgyptianMobile(input: string | null | undefined): boolean {
+  const normalized = normalizeEgyptianPhone(input);
+  return /^01[0125]\d{8}$/.test(normalized);
+}
+
 export function normalizeArabicText(input: string): string {
   return normalizeDigits(input || '')
     .trim()
@@ -644,7 +658,7 @@ export function getPaymentMethodConfig(
 
 export function normalizePaymentMethodKey(
   raw: unknown
-): 'cod' | 'instapay' | 'vodafone_cash' | null {
+): 'cod' | 'instapay' | 'vodafone_cash' | 'kashier' | null {
   if (typeof raw !== 'string') return null;
   const cleaned = normalizeArabicText(raw)
     .replace(/[\s\-]+/g, '_')
@@ -675,6 +689,9 @@ export function normalizePaymentMethodKey(
     cleaned === 'فودافون'
   ) {
     return 'vodafone_cash';
+  }
+  if (cleaned === 'kashier' || cleaned === 'كاشير') {
+    return 'kashier';
   }
   return null;
 }

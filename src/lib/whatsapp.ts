@@ -90,7 +90,10 @@ export function buildWhatsAppInvoiceMessage(
     const variantPart = item.variant_label ? ` (${item.variant_label})` : '';
     const qty = Math.max(1, Math.round(Number(item.quantity || 1)));
     const unitPrice = Math.max(0, Number(item.unit_price || 0));
-    const lineTotal = Math.max(0, Number(item.line_total ?? unitPrice * qty));
+    const rawLine = item.line_total !== undefined && item.line_total !== null
+      ? Number(item.line_total)
+      : unitPrice * qty;
+    const lineTotal = Number.isFinite(rawLine) ? Math.max(0, rawLine) : round2(unitPrice * qty);
     lines.push(`${idx + 1}. ${item.product_name}${variantPart}${codePart}`);
     const origPart =
       item.original_price && Number(item.original_price) > unitPrice
@@ -110,8 +113,10 @@ export function buildWhatsAppInvoiceMessage(
     lines.push(`المجموع الفرعي: ${Math.round(rawSubtotal)} ج.م`);
   }
   if (order.promo_code && (order.promo_discount_amount ?? 0) > 0) {
+    const pctPart =
+      order.promo_percent && Number(order.promo_percent) > 0 ? ` (${order.promo_percent}%)` : '';
     lines.push(
-      `كود الخصم: ${order.promo_code}${order.promo_percent ? ` (${order.promo_percent}%)` : ''} = -${Math.round(Number(order.promo_discount_amount || 0))} ج.م`
+      `كود الخصم: ${order.promo_code}${pctPart} = -${Math.round(Number(order.promo_discount_amount || 0))} ج.م`
     );
   }
   if (!shippingStopped) {

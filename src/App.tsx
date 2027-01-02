@@ -1119,7 +1119,7 @@ export default function App() {
       <DirectBuyModal
         target={directBuyTarget}
         settings={settings}
-        categories={storeCategories}
+        categories={categories}
         branches={branches}
         offers={offers}
         governorates={governorates}

@@ -31,10 +31,15 @@ import {
   computeShippingFee,
   formatCurrency,
   formatVariantLabel,
+  getEffectiveInstallmentMinimum,
   isStoreShippingStopped,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
-import { getPaymentMethodConfig, normalizeDigits, normalizeStoreSettings } from '../lib/brand';
+import {
+  getPaymentMethodConfig,
+  isValidEgyptianMobile,
+  normalizeEgyptianPhone,
+} from '../lib/brand';
 import { createOrderSecure, supabase } from '../lib/supabase';
 import {
   buildOrderWhatsAppUrl,
@@ -43,9 +48,10 @@ import {
 import { resolveDisplayProductCode } from '../lib/productCode';
 import {
   computePromoDiscountAmount,
-  findActivePromoCode,
   findActiveStaffByCode,
   formatOrderAttributionNotes,
+  normalizeLookupCode,
+  resolvePromoCode,
   type MatchedPromoCode,
 } from '../lib/promoAndStaff';
 import { EasyKashPaymentOptions, PaymentLogoBadge, isEasyKashPlanKey } from './EasyKashPaymentOptions';
@@ -205,7 +211,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
     const discountTotal = round2(price.discountAmount * safeQty);
     const originalSubtotal = round2(subtotal + discountTotal);
     const promoDiscountAmount = directAppliedPromo
-      ? computePromoDiscountAmount(subtotal, directAppliedPromo.percent)
+      ? computePromoDiscountAmount(subtotal, directAppliedPromo)
       : 0;
     const subtotalAfterPromo = Math.max(0, round2(subtotal - promoDiscountAmount));
     const selectedGov = directGovs.find((g) => g.id === directGovId);
@@ -270,26 +276,29 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       setDirectError('يرجى إدخال الاسم بالكامل.');
       return;
     }
-    const cleanPhone = normalizeDigits(directPhone).replace(/[^\d+]/g, '');
-    if (cleanPhone.length < 10) {
-      setDirectError('يرجى إدخال رقم هاتف صحيح (11 رقم).');
+    if (!isValidEgyptianMobile(directPhone)) {
+      setDirectError('يرجى إدخال رقم موبايل مصري صحيح (11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015).');
       return;
     }
-    if (directGovsLoading) {
-      setDirectError('جاري تحميل قائمة المحافظات المتاحة للشحن، يرجى الانتظار لحظة.');
-      return;
-    }
-    if (directGovsError) {
-      setDirectError(directGovsError);
-      return;
-    }
-    if (directGovs.length === 0) {
-      setDirectError('تعذر تحميل قائمة المحافظات المتاحة للشحن حالياً. يرجى إعادة المحاولة أو التواصل عبر واتساب.');
-      return;
-    }
-    if (!directGovId || !directGovs.some((g) => g.id === directGovId)) {
-      setDirectError('يرجى اختيار المحافظة من القائمة لإتمام الطلب.');
-      return;
+    const cleanPhone = normalizeEgyptianPhone(directPhone);
+    const cleanPhone2 = directPhone2.trim() ? normalizeEgyptianPhone(directPhone2) || null : null;
+    if (!shippingStopped) {
+      if (directGovsLoading) {
+        setDirectError('جاري تحميل قائمة المحافظات المتاحة للشحن، يرجى الانتظار لحظة.');
+        return;
+      }
+      if (directGovsError) {
+        setDirectError(directGovsError);
+        return;
+      }
+      if (directGovs.length === 0) {
+        setDirectError('تعذر تحميل قائمة المحافظات المتاحة للشحن حالياً. يرجى إعادة المحاولة أو التواصل عبر واتساب.');
+        return;
+      }
+      if (!directGovId || !directGovs.some((g) => g.id === directGovId)) {
+        setDirectError('يرجى اختيار المحافظة من القائمة لإتمام الطلب.');
+        return;
+      }
     }
     if (!directAddress.trim()) {
       setDirectError('يرجى إدخال العنوان بالتفصيل.');
@@ -304,6 +313,58 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       return;
     }
 
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    let activePromo = directAppliedPromo;
+    const rawPromoInput = directPromoInput.trim();
+    if (
+      rawPromoInput &&
+      (!activePromo || normalizeLookupCode(activePromo.code) !== normalizeLookupCode(rawPromoInput))
+    ) {
+      const lookup = resolvePromoCode(settings, rawPromoInput, directSummary.subtotal);
+      if (!lookup.ok) {
+        setDirectAppliedPromo(null);
+        if (lookup.reason === 'expired') {
+          setDirectPromoError('انتهت صلاحية كود الخصم.');
+          setDirectError('انتهت صلاحية كود الخصم، يرجى إزالته أو إدخال كود فعال.');
+        } else if (lookup.reason === 'min_order') {
+          const msg = `الحد الأدنى لتطبيق هذا الكود هو ${formatCurrency(lookup.minOrder || 0)}.`;
+          setDirectPromoError(msg);
+          setDirectError(msg);
+        } else {
+          setDirectPromoError('كود الخصم غير صحيح أو غير نشط.');
+          setDirectError('كود الخصم غير صحيح أو غير نشط، يرجى التأكد من الكود أو تركه فارغاً.');
+        }
+        return;
+      }
+      activePromo = lookup.promo;
+      setDirectAppliedPromo(activePromo);
+      setDirectPromoError(null);
+    } else if (!rawPromoInput && activePromo) {
+      activePromo = null;
+      setDirectAppliedPromo(null);
+    }
+
+    const effectivePromoDiscount = activePromo
+      ? round2(computePromoDiscountAmount(directSummary.subtotal, activePromo))
+      : 0;
+    const effectiveSubtotalAfterPromo = Math.max(0, round2(directSummary.subtotal - effectivePromoDiscount));
+    const effectiveShipping = shippingStopped
+      ? 0
+      : computeShippingFee(
+          effectiveSubtotalAfterPromo,
+          directSummary.selectedGov ? Number(directSummary.selectedGov.shipping_fee || 0) : 0,
+          settings
+        ).fee;
+    const effectiveTotal = Math.max(0, round2(effectiveSubtotalAfterPromo + effectiveShipping));
+
+    if (directPaymentMethod === 'easykash_installments') {
+      const minAmt = getEffectiveInstallmentMinimum(settings);
+      if (minAmt > 0 && effectiveTotal < minAmt) {
+        setDirectError(`الحد الأدنى لطلب التقسيط هو ${formatCurrency(minAmt)}.`);
+        return;
+      }
+    }
+
     setDirectSubmitting(true);
     try {
       const { product, variant, safeQty, price } = directSummary;
@@ -315,12 +376,12 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
             planKey: directPaymentMethod,
             customerName: directName.trim(),
             customerPhone: cleanPhone,
-            customerPhone2: normalizeDigits(directPhone2).replace(/[^\d+]/g, '') || null,
+            customerPhone2: cleanPhone2,
             customerEmail: directEasyKashEmail.trim() || null,
-            governorateId: directGovId,
+            governorateId: shippingStopped ? null : directGovId || null,
             address: directAddress.trim(),
             notes: directNotes.trim() || null,
-            promoCode: directAppliedPromo?.code || null,
+            promoCode: activePromo?.code || null,
             employeeCode: cleanEmployeeCode || null,
             items: [
               {
@@ -341,14 +402,13 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         window.location.assign(data.redirectUrl);
         return;
       }
-      const round2 = (n: number) => Math.round(n * 100) / 100;
       const unitPrice = round2(price.finalPrice);
       const origPrice = round2(price.compareAtPrice ?? price.basePrice);
       const lineTotal = round2(directSummary.subtotal);
       const rpcItems = [
         {
           product_id: product.id,
-          product_code: resolveDisplayProductCode(product) || null,
+          product_code: resolveDisplayProductCode(product) || product.product_code || null,
           product_name: product.name,
           variant_id: variant?.id || null,
           variant_label: formatVariantLabel(variant) || null,
@@ -367,32 +427,30 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
           .join(' | ') || null;
       const combinedNotes = formatOrderAttributionNotes(baseNotes, {
         employee: matchedEmployee,
-        promo: directAppliedPromo,
-        promoDiscountAmount: directSummary.promoDiscountAmount,
+        promo: activePromo,
+        promoDiscountAmount: effectivePromoDiscount,
       });
 
       const { paymentMethod: canonicalPaymentMethod, record: rawRecord } =
         await createOrderSecure({
           customerName: directName.trim(),
           customerPhone: cleanPhone,
-          customerPhone2: normalizeDigits(directPhone2).replace(/[^\d+]/g, '') || null,
-          governorateId: directGovId,
+          customerPhone2: cleanPhone2,
+          governorateId: shippingStopped ? null : directGovId || null,
+          address: directAddress.trim(),
           notes: combinedNotes,
           paymentMethod: directPaymentMethod,
+          allowEmptyGovernorate: shippingStopped,
           items: rpcItems,
         });
 
       const persistedSubtotal = round2(directSummary.subtotal);
       const persistedDiscount = round2(directSummary.discountTotal);
-      const persistedPromoDiscount = directAppliedPromo
-        ? round2(directSummary.promoDiscountAmount)
-        : 0;
+      const persistedPromoDiscount = activePromo ? round2(effectivePromoDiscount) : 0;
       const persistedShipping = shippingStopped
         ? 0
-        : directSummary.shipping.isFree
-        ? 0
         : directSummary.selectedGov
-        ? round2(directSummary.shipping.fee)
+        ? round2(effectiveShipping)
         : rawRecord.shipping_fee !== undefined && rawRecord.shipping_fee !== null
         ? Math.max(0, Number(rawRecord.shipping_fee))
         : 0;
@@ -422,7 +480,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         invoice_code: rawRecord.invoice_code ? String(rawRecord.invoice_code) : undefined,
         customer_name: directName.trim(),
         customer_phone: cleanPhone,
-        customer_phone_2: directPhone2.trim() || null,
+        customer_phone_2: cleanPhone2,
         governorate_name: directSummary.selectedGov?.name || null,
         address: directAddress.trim(),
         notes: combinedNotes,
@@ -433,8 +491,8 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         discount_total: persistedDiscount,
         shipping_fee: persistedShipping,
         total_amount: persistedTotal,
-        promo_code: directAppliedPromo?.code || null,
-        promo_percent: directAppliedPromo?.percent ?? null,
+        promo_code: activePromo?.code || null,
+        promo_percent: activePromo?.discountType === 'percent' ? activePromo.percent : null,
         promo_discount_amount: persistedPromoDiscount,
         employee_code: matchedEmployee?.employee_code || null,
         staff_id: matchedEmployee?.staff_id || null,
@@ -446,7 +504,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
       const invoiceItems: OrderItem[] = [
         {
           product_id: product.id,
-          product_code: resolveDisplayProductCode(product) || undefined,
+          product_code: resolveDisplayProductCode(product) || product.product_code || undefined,
           product_name: product.name,
           variant_label: formatVariantLabel(variant) || null,
           quantity: safeQty,
@@ -456,23 +514,8 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         },
       ];
 
-      let freshSettings: StoreSettings = settings;
-      try {
-        const { data: liveSettingsRow, error: liveSettingsErr } = await supabase
-          .from('store_settings')
-          .select('*')
-          .eq('id', 1)
-          .maybeSingle();
-        if (liveSettingsErr) {
-          console.error('[DirectBuyModal] live store_settings fetch error:', liveSettingsErr.message);
-        } else if (liveSettingsRow) {
-          freshSettings = normalizeStoreSettings(liveSettingsRow as Partial<StoreSettings>);
-        }
-      } catch (err) {
-        console.error('[DirectBuyModal] live store_settings fetch failed:', (err as Error).message);
-      }
-
-      const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, freshSettings);
+      // Reuse already-loaded live settings prop to avoid an extra Supabase read on every order submit
+      const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, settings);
       const waUrl = buildOrderWhatsAppUrl(message);
 
       setDirectSubmitted({ order: createdOrder, whatsappUrl: waUrl });
@@ -650,33 +693,35 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                     className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm text-right focus:border-[#D97706] focus:bg-white focus:outline-none"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <select
-                    required
-                    disabled={directGovsLoading}
-                    value={directGovId}
-                    onChange={(e) => setDirectGovId(e.target.value)}
-                    className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none disabled:opacity-60"
-                  >
-                    <option value="">
-                      {directGovsLoading
-                        ? 'جاري تحميل المحافظات...'
-                        : directGovs.length > 0
-                        ? 'اختر المحافظة *'
-                        : 'لا توجد محافظات متاحة حالياً'}
-                    </option>
-                    {directGovs.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {shippingStopped ? g.name : `${g.name} — ${formatCurrency(g.shipping_fee)}`}
+                {!shippingStopped && (
+                  <div className="space-y-1.5">
+                    <select
+                      required
+                      disabled={directGovsLoading}
+                      value={directGovId}
+                      onChange={(e) => setDirectGovId(e.target.value)}
+                      className="w-full rounded-xl border border-[#E7DED8] bg-[#FAF7F5] px-3.5 py-2.5 text-sm focus:border-[#D97706] focus:bg-white focus:outline-none disabled:opacity-60"
+                    >
+                      <option value="">
+                        {directGovsLoading
+                          ? 'جاري تحميل المحافظات...'
+                          : directGovs.length > 0
+                          ? 'اختر المحافظة *'
+                          : 'لا توجد محافظات متاحة حالياً'}
                       </option>
-                    ))}
-                  </select>
-                  {directGovsError && (
-                    <p className="text-[11px] font-semibold text-red-600">
-                      {directGovsError}
-                    </p>
-                  )}
-                </div>
+                      {directGovs.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {`${g.name} — ${formatCurrency(g.shipping_fee)}`}
+                        </option>
+                      ))}
+                    </select>
+                    {directGovsError && (
+                      <p className="text-[11px] font-semibold text-red-600">
+                        {directGovsError}
+                      </p>
+                    )}
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   value={directAddress}
@@ -730,13 +775,21 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                           setDirectPromoError(null);
                           return;
                         }
-                        const matched = findActivePromoCode(settings, raw);
-                        if (!matched) {
+                        const lookup = resolvePromoCode(settings, raw, directSummary.subtotal);
+                        if (!lookup.ok) {
                           setDirectAppliedPromo(null);
-                          setDirectPromoError('كود الخصم غير صحيح أو غير نشط.');
+                          if (lookup.reason === 'expired') {
+                            setDirectPromoError('انتهت صلاحية كود الخصم.');
+                          } else if (lookup.reason === 'min_order') {
+                            setDirectPromoError(
+                              `الحد الأدنى لتطبيق هذا الكود هو ${formatCurrency(lookup.minOrder || 0)}.`
+                            );
+                          } else {
+                            setDirectPromoError('كود الخصم غير صحيح أو غير نشط.');
+                          }
                           return;
                         }
-                        setDirectAppliedPromo(matched);
+                        setDirectAppliedPromo(lookup.promo);
                         setDirectPromoError(null);
                       }}
                       className="inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl bg-[#4A1525] px-4 text-xs font-extrabold text-[#FBBF24] transition hover:bg-[#350D19] cursor-pointer"
@@ -750,7 +803,10 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
                   {directAppliedPromo && (
                     <div className="flex items-center justify-between gap-2 rounded-lg border border-[#15803D]/30 bg-[#F0FDF4] px-2.5 py-1.5 text-[11px] font-bold text-[#15803D]">
                       <span>
-                        تم تطبيق كود <strong dir="ltr" className="font-mono">{directAppliedPromo.code}</strong> ({directAppliedPromo.percent}%)
+                        تم تطبيق كود <strong dir="ltr" className="font-mono">{directAppliedPromo.code}</strong>{' '}
+                        {directAppliedPromo.discountType === 'fixed'
+                          ? `(-${formatCurrency(directAppliedPromo.amount)})`
+                          : `(${directAppliedPromo.percent}%)`}
                       </span>
                       <button
                         type="button"
@@ -965,10 +1021,40 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         {!directSubmitted && (
           <div className="border-t border-[#D6C7BE] bg-white px-5 py-4 shadow-[0_-4px_12px_rgba(74,21,37,0.06)]">
             <div className="space-y-1 text-xs">
+              {directSummary.discountTotal > 0 ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-[#5C474E]">الإجمالي قبل الخصم</span>
+                    <span className="font-mono font-semibold text-slate-500 line-through tabular-nums">
+                      {formatCurrency(directSummary.originalSubtotal)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[#EA580C]">
+                    <span>خصم العروض والمنتجات</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      -{formatCurrency(directSummary.discountTotal)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#5C474E]">المجموع بعد الخصم</span>
+                    <span className="font-mono font-semibold text-[#1F1216] tabular-nums">
+                      {formatCurrency(directSummary.subtotal)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between">
+                  <span className="text-[#5C474E]">المجموع الفرعي</span>
+                  <span className="font-mono font-semibold text-[#1F1216] tabular-nums">
+                    {formatCurrency(directSummary.subtotal)}
+                  </span>
+                </div>
+              )}
               {directAppliedPromo && directSummary.promoDiscountAmount > 0 && (
                 <div className="flex justify-between font-bold text-[#15803D]">
                   <span>
-                    خصم الكود (<span dir="ltr" className="font-mono">{directAppliedPromo.code}</span> · {directAppliedPromo.percent}%)
+                    خصم الكود (<span dir="ltr" className="font-mono">{directAppliedPromo.code}</span>
+                    {directAppliedPromo.discountType === 'percent' ? ` · ${directAppliedPromo.percent}%` : ''})
                   </span>
                   <span className="font-mono font-bold tabular-nums">
                     -{formatCurrency(directSummary.promoDiscountAmount)}

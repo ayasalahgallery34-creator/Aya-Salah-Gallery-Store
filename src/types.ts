@@ -93,11 +93,16 @@ export interface PromoCodeEntry {
   code: string;
   is_active: boolean;
   created_at?: string;
+  expires_at?: string | null;
 }
 
 export interface PromoDiscountTier {
   id: string;
   percent: number;
+  discount_type?: 'percent' | 'fixed';
+  amount?: number;
+  min_order?: number | null;
+  expires_at?: string | null;
   is_active: boolean;
   codes: PromoCodeEntry[];
 }

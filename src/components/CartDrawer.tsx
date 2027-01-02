@@ -36,15 +36,20 @@ import {
   isStoreShippingStopped,
 } from '../lib/pricing';
 import { getPrimaryProductImage } from '../lib/productMedia';
-import { getPaymentMethodConfig, normalizeDigits } from '../lib/brand';
-import { supabase } from '../lib/supabase';
+import {
+  getPaymentMethodConfig,
+  isValidEgyptianMobile,
+  normalizeEgyptianPhone,
+} from '../lib/brand';
+import { createOrderSecure } from '../lib/supabase';
 import { buildOrderWhatsAppUrl, buildWhatsAppInvoiceMessage } from '../lib/whatsapp';
 import { resolveDisplayProductCode } from '../lib/productCode';
 import {
   computePromoDiscountAmount,
-  findActivePromoCode,
-  findActiveStaffByCode,
   formatOrderAttributionNotes,
+  normalizeLookupCode,
+  resolvePromoCode,
+  findActiveStaffByCode,
   type MatchedPromoCode,
 } from '../lib/promoAndStaff';
 import { EasyKashPaymentOptions, PaymentLogoBadge, isEasyKashPlanKey } from './EasyKashPaymentOptions';
@@ -167,12 +172,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       const unitPrice = round2(price.finalPrice);
       const lineTotal = round2(unitPrice * safeQty);
       subtotal = round2(subtotal + lineTotal);
-      discountTotal = round2(discountTotal + price.discountAmount * safeQty);
+      discountTotal = round2(discountTotal + round2(price.discountAmount * safeQty));
       return { item, price: { ...price, finalPrice: unitPrice }, safeQty, lineTotal };
     });
 
+    const originalSubtotal = round2(subtotal + discountTotal);
     const promoDiscountAmount = appliedPromo
-      ? computePromoDiscountAmount(subtotal, appliedPromo.percent)
+      ? computePromoDiscountAmount(subtotal, appliedPromo)
       : 0;
     const subtotalAfterPromo = Math.max(0, round2(subtotal - promoDiscountAmount));
     const selectedGov = governorates.find((g) => g.id === governorateId);
@@ -186,6 +192,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     return {
       computedItems,
       subtotal,
+      originalSubtotal,
       discountTotal,
       promoDiscountAmount,
       subtotalAfterPromo,
@@ -212,15 +219,33 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setErrorMsg(null);
 
     if (items.length === 0) return;
+    for (const { item, safeQty } of summary.computedItems) {
+      if (item.product.is_active === false) {
+        setErrorMsg(`المنتج "${item.product.name}" لم يعد متاحاً للطلب.`);
+        return;
+      }
+      const stockNum = Number(item.product.stock_quantity ?? 0);
+      if (Number.isFinite(stockNum) && stockNum <= 0) {
+        setErrorMsg(`المنتج "${item.product.name}" نفدت كميته من المخزون.`);
+        return;
+      }
+      if (Number.isFinite(stockNum) && stockNum > 0 && safeQty > stockNum) {
+        setErrorMsg(
+          `الكمية المطلوبة من "${item.product.name}" (${safeQty}) أكبر من المتوفر بالمخزون (${stockNum}).`
+        );
+        return;
+      }
+    }
     if (!customerName.trim()) {
       setErrorMsg('يرجى إدخال الاسم بالكامل.');
       return;
     }
-    const cleanPhone = normalizeDigits(customerPhone).replace(/[^\d+]/g, '');
-    if (cleanPhone.length < 10) {
-      setErrorMsg('يرجى إدخال رقم هاتف صحيح (11 رقم).');
+    if (!isValidEgyptianMobile(customerPhone)) {
+      setErrorMsg('يرجى إدخال رقم موبايل مصري صحيح (11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015).');
       return;
     }
+    const cleanPhone = normalizeEgyptianPhone(customerPhone);
+    const cleanPhone2 = customerPhone2.trim() ? normalizeEgyptianPhone(customerPhone2) || null : null;
     if (!shippingStopped && governorates.length > 0 && !governorateId) {
       setErrorMsg('يرجى اختيار المحافظة لحساب الشحن.');
       return;
@@ -238,11 +263,61 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
-    if (paymentMethod === 'easycash') {
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    let activePromo = appliedPromo;
+    const rawPromoInput = promoInput.trim();
+    if (
+      rawPromoInput &&
+      (!activePromo || normalizeLookupCode(activePromo.code) !== normalizeLookupCode(rawPromoInput))
+    ) {
+      const lookup = resolvePromoCode(settings, rawPromoInput, summary.subtotal);
+      if (!lookup.ok) {
+        setAppliedPromo(null);
+        if (lookup.reason === 'expired') {
+          setPromoError('انتهت صلاحية كود الخصم.');
+          setErrorMsg('انتهت صلاحية كود الخصم، يرجى إزالته أو إدخال كود فعال.');
+        } else if (lookup.reason === 'min_order') {
+          const msg = `الحد الأدنى لتطبيق هذا الكود هو ${formatCurrency(lookup.minOrder || 0)}.`;
+          setPromoError(msg);
+          setErrorMsg(msg);
+        } else {
+          setPromoError('كود الخصم غير صحيح أو غير نشط.');
+          setErrorMsg('كود الخصم غير صحيح أو غير نشط، يرجى التأكد من الكود أو تركه فارغاً.');
+        }
+        return;
+      }
+      activePromo = lookup.promo;
+      setAppliedPromo(activePromo);
+      setPromoError(null);
+    } else if (!rawPromoInput && activePromo) {
+      activePromo = null;
+      setAppliedPromo(null);
+    }
+
+    const effectivePromoDiscount = activePromo
+      ? round2(computePromoDiscountAmount(summary.subtotal, activePromo))
+      : 0;
+    const effectiveSubtotalAfterPromo = Math.max(0, round2(summary.subtotal - effectivePromoDiscount));
+    const effectiveShipping = shippingStopped
+      ? 0
+      : computeShippingFee(
+          effectiveSubtotalAfterPromo,
+          summary.selectedGov ? Number(summary.selectedGov.shipping_fee || 0) : 0,
+          settings
+        ).fee;
+    const effectiveTotal = Math.max(0, round2(effectiveSubtotalAfterPromo + effectiveShipping));
+
+    if (paymentMethod === 'easykash_installments') {
+      const minAmt = getEffectiveInstallmentMinimum(settings);
+      if (minAmt > 0 && effectiveTotal < minAmt) {
+        setErrorMsg(`الحد الأدنى لطلب التقسيط هو ${formatCurrency(minAmt)}.`);
+        return;
+      }
+    } else if (paymentMethod === 'easycash') {
       const opt = EASYKASH_OPTIONS.find((o) => o.id === easyKashOption);
       if (opt?.isInstallment) {
         const minAmt = getEffectiveInstallmentMinimum(settings, opt.id);
-        if (summary.total < minAmt) {
+        if (minAmt > 0 && effectiveTotal < minAmt) {
           setErrorMsg(`الحد الأدنى لخطة "${opt.label}" هو ${formatCurrency(minAmt)}.`);
           return;
         }
@@ -261,17 +336,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             planKey: paymentMethod,
             customerName: customerName.trim(),
             customerPhone: cleanPhone,
-            customerPhone2: normalizeDigits(customerPhone2).replace(/[^\d+]/g, '') || null,
+            customerPhone2: cleanPhone2,
             customerEmail: easyKashEmail.trim() || null,
             governorateId: governorateId || null,
             address: address.trim(),
             notes: notes.trim() || null,
-            promoCode: appliedPromo?.code || null,
+            promoCode: activePromo?.code || null,
             employeeCode: cleanEmployeeCode || null,
-            items: items.map((item) => ({
+            items: summary.computedItems.map(({ item, safeQty }) => ({
               product_id: item.product.id,
               variant_id: item.variant?.id || null,
-              quantity: item.quantity,
+              quantity: safeQty,
             })),
           }),
         });
@@ -286,7 +361,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         return;
       }
 
-      const round2 = (n: number) => Math.round(n * 100) / 100;
       const rpcItems = summary.computedItems.map(({ item, price, safeQty, lineTotal }) => {
         const unitPrice = round2(price.finalPrice);
         const origPrice = round2(price.compareAtPrice ?? price.basePrice);
@@ -307,54 +381,31 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
       const enrichedNotes = formatOrderAttributionNotes(notes.trim() || null, {
         employee: matchedEmployee,
-        promo: appliedPromo,
-        promoDiscountAmount: summary.promoDiscountAmount,
+        promo: activePromo,
+        promoDiscountAmount: effectivePromoDiscount,
       });
 
-      const { data: orderData, error: rpcError } = await supabase.rpc('create_order_secure', {
-        p_customer_name: customerName.trim(),
-        p_customer_phone: cleanPhone,
-        p_customer_phone_2: normalizeDigits(customerPhone2).replace(/[^\d+]/g, '') || null,
-        p_governorate_id: governorateId || null,
-        p_address: address.trim(),
-        p_notes: enrichedNotes,
-        p_payment_method: paymentMethod,
-        p_payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
-        p_items: rpcItems,
-      });
-
-      const rawOrderBody =
-        orderData && typeof orderData === 'object' && !Array.isArray(orderData)
-          ? (orderData as Record<string, unknown>)
-          : null;
-      const bodyFailed =
-        rawOrderBody &&
-        (rawOrderBody.ok === false ||
-          rawOrderBody.success === false ||
-          (typeof rawOrderBody.error === 'string' && rawOrderBody.error.trim().length > 0));
-
-      if (rpcError || !orderData || bodyFailed) {
-        throw new Error(
-          rpcError?.message ||
-            String(rawOrderBody?.error || rawOrderBody?.message || '') ||
-            'تعذر تسجيل الطلب على الخادم. يرجى المحاولة مرة أخرى أو التواصل عبر واتساب.'
-        );
-      }
-
-      const orderRecord =
-        rawOrderBody && rawOrderBody.order && typeof rawOrderBody.order === 'object'
-          ? (rawOrderBody.order as Record<string, unknown>)
-          : rawOrderBody || {};
+      const { paymentMethod: canonicalPaymentMethod, record: orderRecord } =
+        await createOrderSecure({
+          customerName: customerName.trim(),
+          customerPhone: cleanPhone,
+          customerPhone2: cleanPhone2,
+          governorateId: shippingStopped ? null : governorateId || null,
+          address: address.trim(),
+          notes: enrichedNotes,
+          paymentMethod,
+          paymentChannel: paymentMethod === 'easycash' ? mappedChannel : null,
+          allowEmptyGovernorate: shippingStopped || governorates.length === 0,
+          items: rpcItems,
+        });
 
       const verifiedSubtotal = round2(summary.subtotal);
       const verifiedDiscount = round2(summary.discountTotal);
-      const verifiedPromoDiscount = appliedPromo ? round2(summary.promoDiscountAmount) : 0;
+      const verifiedPromoDiscount = activePromo ? round2(effectivePromoDiscount) : 0;
       const verifiedShipping = shippingStopped
         ? 0
-        : summary.shipping.isFree
-        ? 0
         : summary.selectedGov
-        ? round2(summary.shipping.fee)
+        ? round2(effectiveShipping)
         : Math.max(0, Number(orderRecord.shipping_fee ?? 0));
       const verifiedTotal = Math.max(
         0,
@@ -382,19 +433,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         invoice_code: orderRecord.invoice_code ? String(orderRecord.invoice_code) : undefined,
         customer_name: customerName.trim(),
         customer_phone: cleanPhone,
-        customer_phone_2: customerPhone2.trim() || null,
+        customer_phone_2: cleanPhone2,
         governorate_name: summary.selectedGov?.name || null,
         address: address.trim(),
         notes: enrichedNotes,
-        payment_method: paymentMethod,
+        payment_method: canonicalPaymentMethod,
         payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
         payment_status: paymentMethod === 'easycash' ? 'pending' : null,
         subtotal: verifiedSubtotal,
         discount_total: verifiedDiscount,
         shipping_fee: verifiedShipping,
         total_amount: verifiedTotal,
-        promo_code: appliedPromo?.code || null,
-        promo_percent: appliedPromo?.percent ?? null,
+        promo_code: activePromo?.code || null,
+        promo_percent: activePromo?.discountType === 'percent' ? activePromo.percent : null,
         promo_discount_amount: verifiedPromoDiscount,
         employee_code: matchedEmployee?.employee_code || null,
         staff_id: matchedEmployee?.staff_id || null,
@@ -502,7 +553,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <form id="checkout-form" onSubmit={handleSubmit} className="space-y-5">
               {/* Items */}
               <div className="space-y-3">
-                {summary.computedItems.map(({ item, price, lineTotal }) => {
+                {summary.computedItems.map(({ item, price, safeQty, lineTotal }) => {
                   const img = getPrimaryProductImage(item.product);
                   return (
                     <div
@@ -539,18 +590,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => onUpdateQty(item.key, Math.max(1, item.quantity - 1))}
+                              onClick={() => onUpdateQty(item.key, Math.max(1, safeQty - 1))}
                               className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E2E8F0] hover:bg-[#FFFBEB] cursor-pointer"
                               aria-label="تقليل الكمية"
                             >
                               <Minus className="h-3 w-3" />
                             </button>
                             <span className="w-6 text-center font-mono text-xs font-bold tabular-nums">
-                              {item.quantity}
+                              {safeQty}
                             </span>
                             <button
                               type="button"
-                              onClick={() => onUpdateQty(item.key, item.quantity + 1)}
+                              onClick={() => onUpdateQty(item.key, safeQty + 1)}
                               className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E2E8F0] hover:bg-[#FFFBEB] cursor-pointer"
                               aria-label="زيادة الكمية"
                             >
@@ -568,7 +619,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </div>
                         {price.hasDiscount && (
                           <p className="mt-0.5 text-[10px] font-bold text-[#F97316]">
-                            خصم مطبّق: {formatCurrency(price.discountAmount * item.quantity)}
+                            خصم مطبّق: {formatCurrency(price.discountAmount * safeQty)}
                           </p>
                         )}
                       </div>
@@ -599,7 +650,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           style={{
                             width: `${Math.min(
                               100,
-                              (summary.subtotal / settings.free_shipping_threshold) * 100
+                              (summary.subtotalAfterPromo / settings.free_shipping_threshold) * 100
                             )}%`,
                           }}
                         />
@@ -707,13 +758,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           setPromoError(null);
                           return;
                         }
-                        const matched = findActivePromoCode(settings, raw);
-                        if (!matched) {
+                        const lookup = resolvePromoCode(settings, raw, summary.subtotal);
+                        if (!lookup.ok) {
                           setAppliedPromo(null);
-                          setPromoError('كود الخصم غير صحيح أو غير نشط.');
+                          if (lookup.reason === 'expired') {
+                            setPromoError('انتهت صلاحية كود الخصم.');
+                          } else if (lookup.reason === 'min_order') {
+                            setPromoError(
+                              `الحد الأدنى لتطبيق هذا الكود هو ${formatCurrency(lookup.minOrder || 0)}.`
+                            );
+                          } else {
+                            setPromoError('كود الخصم غير صحيح أو غير نشط.');
+                          }
                           return;
                         }
-                        setAppliedPromo(matched);
+                        setAppliedPromo(lookup.promo);
                         setPromoError(null);
                       }}
                       className="inline-flex min-h-[38px] shrink-0 items-center justify-center rounded-xl bg-[#4A1525] px-4 text-xs font-extrabold text-[#FBBF24] transition hover:bg-[#350D19] cursor-pointer"
@@ -727,7 +786,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   {appliedPromo && (
                     <div className="flex items-center justify-between gap-2 rounded-lg border border-[#15803D]/30 bg-[#F0FDF4] px-2.5 py-1.5 text-[11px] font-bold text-[#15803D]">
                       <span>
-                        تم تطبيق كود <strong dir="ltr" className="font-mono">{appliedPromo.code}</strong> ({appliedPromo.percent}%)
+                        تم تطبيق كود <strong dir="ltr" className="font-mono">{appliedPromo.code}</strong>{' '}
+                        {appliedPromo.discountType === 'fixed'
+                          ? `(-${formatCurrency(appliedPromo.amount)})`
+                          : `(${appliedPromo.percent}%)`}
                       </span>
                       <button
                         type="button"
@@ -941,24 +1003,40 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         {!submittedResult && items.length > 0 && (
           <div className="border-t border-[#CBD5E1] bg-white px-5 py-4 shadow-[0_-4px_12px_rgba(15,23,42,0.06)]">
             <div className="space-y-1 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-600">المجموع الفرعي</span>
-                <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
-                  {formatCurrency(summary.subtotal)}
-                </span>
-              </div>
-              {summary.discountTotal > 0 && (
-                <div className="flex justify-between font-bold text-[#EA580C]">
-                  <span>إجمالي الخصم</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    -{formatCurrency(summary.discountTotal)}
+              {summary.discountTotal > 0 ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">الإجمالي قبل الخصم</span>
+                    <span className="font-mono font-semibold text-slate-500 line-through tabular-nums">
+                      {formatCurrency(summary.originalSubtotal)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-bold text-[#EA580C]">
+                    <span>خصم العروض والمنتجات</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      -{formatCurrency(summary.discountTotal)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">المجموع بعد الخصم</span>
+                    <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
+                      {formatCurrency(summary.subtotal)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between">
+                  <span className="text-slate-600">المجموع الفرعي</span>
+                  <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
+                    {formatCurrency(summary.subtotal)}
                   </span>
                 </div>
               )}
               {appliedPromo && summary.promoDiscountAmount > 0 && (
                 <div className="flex justify-between font-bold text-[#15803D]">
                   <span>
-                    خصم الكود (<span dir="ltr" className="font-mono">{appliedPromo.code}</span> · {appliedPromo.percent}%)
+                    خصم الكود (<span dir="ltr" className="font-mono">{appliedPromo.code}</span>
+                    {appliedPromo.discountType === 'percent' ? ` · ${appliedPromo.percent}%` : ''})
                   </span>
                   <span className="font-mono font-bold tabular-nums">
                     -{formatCurrency(summary.promoDiscountAmount)}

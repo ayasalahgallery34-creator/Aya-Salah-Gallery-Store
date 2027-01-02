@@ -234,14 +234,17 @@ export interface CreateOrderSecureParams {
   customerName: string;
   customerPhone: string;
   customerPhone2: string | null;
-  governorateId: string;
+  governorateId: string | null;
+  address?: string | null;
   notes: string | null;
   paymentMethod: unknown;
+  paymentChannel?: string | null;
+  allowEmptyGovernorate?: boolean;
   items: CreateOrderSecureItem[];
 }
 
 export interface CreateOrderSecureResult {
-  paymentMethod: 'cod' | 'instapay' | 'vodafone_cash';
+  paymentMethod: 'cod' | 'instapay' | 'vodafone_cash' | 'kashier';
   record: Record<string, unknown>;
 }
 
@@ -250,21 +253,45 @@ export async function createOrderSecure(
 ): Promise<CreateOrderSecureResult> {
   const canonicalPaymentMethod = normalizePaymentMethodKey(params.paymentMethod);
   if (!canonicalPaymentMethod) {
-    throw new Error('يرجى اختيار وسيلة دفع صالحة (الدفع عند الاستلام، إنستا باي، أو فودافون كاش).');
+    throw new Error('يرجى اختيار وسيلة دفع صالحة (الدفع عند الاستلام، إنستا باي، فودافون كاش، أو كاشير).');
   }
-  if (!params.governorateId || !params.governorateId.trim()) {
+  const cleanGovId = params.governorateId ? params.governorateId.trim() : '';
+  if (!cleanGovId && !params.allowEmptyGovernorate) {
     throw new Error('يرجى اختيار محافظة نشطة من القائمة لإتمام الطلب.');
   }
 
-  const { data: orderData, error: rpcError } = await supabase.rpc('create_order_secure', {
+  const cleanAddress = params.address ? params.address.trim() : '';
+  const baseNotes = (params.notes || '').trim();
+  const notesWithAddress =
+    cleanAddress && !baseNotes.includes(cleanAddress)
+      ? [`العنوان: ${cleanAddress}`, baseNotes].filter(Boolean).join(' | ')
+      : baseNotes || null;
+
+  const primaryPayload = {
     p_customer_name: params.customerName,
     p_customer_phone: params.customerPhone,
     p_customer_phone_2: params.customerPhone2,
-    p_governorate_id: params.governorateId.trim(),
+    p_governorate_id: cleanGovId || null,
     p_items: params.items,
-    p_notes: params.notes,
+    p_notes: notesWithAddress,
     p_payment_method: canonicalPaymentMethod,
-  });
+  };
+
+  let { data: orderData, error: rpcError } = await supabase.rpc(
+    'create_order_secure',
+    primaryPayload
+  );
+
+  // Only retry with the 9-param signature if PostgREST explicitly reports PGRST202 (function signature mismatch)
+  if (rpcError?.code === 'PGRST202') {
+    const extendedRes = await supabase.rpc('create_order_secure', {
+      ...primaryPayload,
+      p_address: cleanAddress || '',
+      p_payment_channel: params.paymentChannel || null,
+    });
+    orderData = extendedRes.data;
+    rpcError = extendedRes.error;
+  }
 
   const bodyErr =
     orderData && typeof orderData === 'object' && !Array.isArray(orderData)
@@ -281,7 +308,16 @@ export async function createOrderSecure(
     const errMessage = String(
       rpcError?.message || bodyErr?.error || bodyErr?.message || 'تعذر تسجيل الطلب على الخادم.'
     ).trim();
-    if (errCode === '42501' || errMessage.toLowerCase().includes('row-level security')) {
+    const lowerMsg = errMessage.toLowerCase();
+    if (
+      canonicalPaymentMethod === 'kashier' &&
+      (errCode === '22P02' || errCode === '23514' || lowerMsg.includes('payment_method'))
+    ) {
+      throw new Error(
+        'بوابة كاشير (Kashier) غير مفعّلة في قاعدة البيانات حالياً. يرجى اختيار الدفع عند الاستلام أو إنستا باي أو فودافون كاش أو EasyKash.'
+      );
+    }
+    if (errCode === '42501' || lowerMsg.includes('row-level security')) {
       throw new Error(`[${errCode}] تعذر تسجيل الطلب بسبب صلاحيات قاعدة البيانات: ${errMessage}`);
     }
     throw new Error(`[${errCode}] ${errMessage}`);
