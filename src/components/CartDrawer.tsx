@@ -38,7 +38,8 @@ import {
 import { getPrimaryProductImage } from '../lib/productMedia';
 import { getPaymentMethodConfig, normalizeDigits } from '../lib/brand';
 import { supabase } from '../lib/supabase';
-import { buildWhatsAppInvoiceMessage, buildWhatsAppUrl, resolveStoreWhatsAppNumber } from '../lib/whatsapp';
+import { buildOrderWhatsAppUrl, buildWhatsAppInvoiceMessage } from '../lib/whatsapp';
+import { resolveDisplayProductCode } from '../lib/productCode';
 import {
   computePromoDiscountAmount,
   findActivePromoCode,
@@ -151,9 +152,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   }, [codCfg.enabled, instapayCfg.enabled, vfCfg.enabled, kashierCfg.enabled, paymentMethod]);
 
   const summary = useMemo(() => {
+    const round2 = (n: number) => Math.round(n * 100) / 100;
     let subtotal = 0;
     let discountTotal = 0;
     const computedItems = items.map((item) => {
+      const safeQty = Math.max(1, Math.round(Number(item.quantity || 1)));
       const price = computeEffectivePrice(
         item.product,
         offers,
@@ -161,23 +164,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         categories,
         branches
       );
-      const lineTotal = price.finalPrice * item.quantity;
-      subtotal += lineTotal;
-      discountTotal += price.discountAmount * item.quantity;
-      return { item, price, lineTotal };
+      const unitPrice = round2(price.finalPrice);
+      const lineTotal = round2(unitPrice * safeQty);
+      subtotal = round2(subtotal + lineTotal);
+      discountTotal = round2(discountTotal + price.discountAmount * safeQty);
+      return { item, price: { ...price, finalPrice: unitPrice }, safeQty, lineTotal };
     });
 
     const promoDiscountAmount = appliedPromo
       ? computePromoDiscountAmount(subtotal, appliedPromo.percent)
       : 0;
-    const subtotalAfterPromo = Math.max(0, Math.round((subtotal - promoDiscountAmount) * 100) / 100);
+    const subtotalAfterPromo = Math.max(0, round2(subtotal - promoDiscountAmount));
     const selectedGov = governorates.find((g) => g.id === governorateId);
     const shipping = computeShippingFee(
       subtotalAfterPromo,
       selectedGov ? Number(selectedGov.shipping_fee || 0) : 0,
       settings
     );
-    const total = shippingStopped ? subtotalAfterPromo : subtotalAfterPromo + shipping.fee;
+    const total = shippingStopped ? subtotalAfterPromo : round2(subtotalAfterPromo + shipping.fee);
 
     return {
       computedItems,
@@ -282,16 +286,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         return;
       }
 
-      const rpcItems = summary.computedItems.map(({ item, price }) => ({
-        product_id: item.product.id,
-        product_code: item.product.product_code || null,
-        product_name: item.product.name,
-        variant_id: item.variant?.id || null,
-        variant_label: formatVariantLabel(item.variant) || null,
-        quantity: item.quantity,
-        unit_price: price.finalPrice,
-        original_price: price.compareAtPrice ?? price.basePrice,
-      }));
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const rpcItems = summary.computedItems.map(({ item, price, safeQty, lineTotal }) => {
+        const unitPrice = round2(price.finalPrice);
+        const origPrice = round2(price.compareAtPrice ?? price.basePrice);
+        return {
+          product_id: item.product.id,
+          product_code: resolveDisplayProductCode(item.product) || item.product.product_code || null,
+          product_name: item.product.name,
+          variant_id: item.variant?.id || null,
+          variant_label: formatVariantLabel(item.variant) || null,
+          quantity: safeQty,
+          unit_price: unitPrice,
+          original_price: origPrice,
+          final_unit_price: unitPrice,
+          original_unit_price: origPrice,
+          line_total: round2(lineTotal),
+        };
+      });
 
       const enrichedNotes = formatOrderAttributionNotes(notes.trim() || null, {
         employee: matchedEmployee,
@@ -311,23 +323,63 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         p_items: rpcItems,
       });
 
-      if (rpcError || !orderData) {
+      const rawOrderBody =
+        orderData && typeof orderData === 'object' && !Array.isArray(orderData)
+          ? (orderData as Record<string, unknown>)
+          : null;
+      const bodyFailed =
+        rawOrderBody &&
+        (rawOrderBody.ok === false ||
+          rawOrderBody.success === false ||
+          (typeof rawOrderBody.error === 'string' && rawOrderBody.error.trim().length > 0));
+
+      if (rpcError || !orderData || bodyFailed) {
         throw new Error(
           rpcError?.message ||
+            String(rawOrderBody?.error || rawOrderBody?.message || '') ||
             'تعذر تسجيل الطلب على الخادم. يرجى المحاولة مرة أخرى أو التواصل عبر واتساب.'
         );
       }
 
-      const rawSubtotalPersisted = Number(orderData.subtotal ?? summary.subtotal);
-      const rawShippingPersisted = shippingStopped ? 0 : Number(orderData.shipping_fee ?? summary.shipping.fee);
-      const persistedTotalAfterPromo = appliedPromo
-        ? Math.max(0, rawSubtotalPersisted - summary.promoDiscountAmount + rawShippingPersisted)
-        : Number(orderData.total_amount ?? summary.total);
+      const orderRecord =
+        rawOrderBody && rawOrderBody.order && typeof rawOrderBody.order === 'object'
+          ? (rawOrderBody.order as Record<string, unknown>)
+          : rawOrderBody || {};
+
+      const verifiedSubtotal = round2(summary.subtotal);
+      const verifiedDiscount = round2(summary.discountTotal);
+      const verifiedPromoDiscount = appliedPromo ? round2(summary.promoDiscountAmount) : 0;
+      const verifiedShipping = shippingStopped
+        ? 0
+        : summary.shipping.isFree
+        ? 0
+        : summary.selectedGov
+        ? round2(summary.shipping.fee)
+        : Math.max(0, Number(orderRecord.shipping_fee ?? 0));
+      const verifiedTotal = Math.max(
+        0,
+        round2(verifiedSubtotal - verifiedPromoDiscount + verifiedShipping)
+      );
+
+      if (
+        (orderRecord.subtotal !== undefined &&
+          Math.abs(Number(orderRecord.subtotal) - verifiedSubtotal) > 0.01) ||
+        (orderRecord.total_amount !== undefined &&
+          Math.abs(Number(orderRecord.total_amount) - verifiedTotal) > 0.01)
+      ) {
+        console.warn('[CartDrawer] create_order_secure returned mismatched totals:', {
+          rpcSubtotal: orderRecord.subtotal,
+          verifiedSubtotal,
+          rpcTotal: orderRecord.total_amount,
+          verifiedTotal,
+          promoDiscount: verifiedPromoDiscount,
+        });
+      }
 
       const createdOrder: Order = {
-        id: String(orderData.id || orderData.order_id || ''),
-        order_number: Number(orderData.order_number || 0) || undefined,
-        invoice_code: orderData.invoice_code || undefined,
+        id: String(orderRecord.id || orderRecord.order_id || ''),
+        order_number: Number(orderRecord.order_number || 0) || undefined,
+        invoice_code: orderRecord.invoice_code ? String(orderRecord.invoice_code) : undefined,
         customer_name: customerName.trim(),
         customer_phone: cleanPhone,
         customer_phone_2: customerPhone2.trim() || null,
@@ -337,33 +389,37 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         payment_method: paymentMethod,
         payment_channel: paymentMethod === 'easycash' ? mappedChannel : null,
         payment_status: paymentMethod === 'easycash' ? 'pending' : null,
-        subtotal: rawSubtotalPersisted,
-        discount_total: Number(orderData.discount_total ?? summary.discountTotal),
-        shipping_fee: rawShippingPersisted,
-        total_amount: persistedTotalAfterPromo,
+        subtotal: verifiedSubtotal,
+        discount_total: verifiedDiscount,
+        shipping_fee: verifiedShipping,
+        total_amount: verifiedTotal,
         promo_code: appliedPromo?.code || null,
         promo_percent: appliedPromo?.percent ?? null,
-        promo_discount_amount: appliedPromo ? summary.promoDiscountAmount : 0,
+        promo_discount_amount: verifiedPromoDiscount,
         employee_code: matchedEmployee?.employee_code || null,
         staff_id: matchedEmployee?.staff_id || null,
         staff_name: matchedEmployee?.full_name || null,
         status: 'new',
-        created_at: orderData.created_at || new Date().toISOString(),
+        created_at: orderRecord.created_at
+          ? String(orderRecord.created_at)
+          : new Date().toISOString(),
       };
 
-      const invoiceItems: OrderItem[] = summary.computedItems.map(({ item, price, lineTotal }) => ({
-        product_id: item.product.id,
-        product_code: item.product.product_code || undefined,
-        product_name: item.product.name,
-        variant_label: formatVariantLabel(item.variant) || null,
-        quantity: item.quantity,
-        unit_price: price.finalPrice,
-        original_price: price.compareAtPrice,
-        line_total: lineTotal,
-      }));
+      const invoiceItems: OrderItem[] = summary.computedItems.map(
+        ({ item, price, safeQty, lineTotal }) => ({
+          product_id: item.product.id,
+          product_code: resolveDisplayProductCode(item.product) || item.product.product_code || undefined,
+          product_name: item.product.name,
+          variant_label: formatVariantLabel(item.variant) || null,
+          quantity: safeQty,
+          unit_price: round2(price.finalPrice),
+          original_price: price.compareAtPrice,
+          line_total: round2(lineTotal),
+        })
+      );
 
       const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, settings);
-      const waUrl = buildWhatsAppUrl(resolveStoreWhatsAppNumber(settings), message);
+      const waUrl = buildOrderWhatsAppUrl(message);
       setSubmittedResult({ order: createdOrder, whatsappUrl: waUrl });
       setPromoInput('');
       setAppliedPromo(null);

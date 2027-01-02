@@ -225,6 +225,9 @@ export interface CreateOrderSecureItem {
   quantity: number;
   unit_price: number;
   original_price: number;
+  final_unit_price?: number;
+  original_unit_price?: number;
+  line_total?: number;
 }
 
 export interface CreateOrderSecureParams {

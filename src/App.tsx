@@ -603,7 +603,9 @@ export default function App() {
         const finalQty =
           Number.isFinite(stockNum) && stockNum > 0 ? Math.min(desired, stockNum) : desired;
         if (finalQty < desired) clampedWarning = true;
-        return prev.map((i) => (i.key === key ? { ...i, product, quantity: finalQty } : i));
+        return prev.map((i) =>
+          i.key === key ? { ...i, product, variant: variant ?? i.variant, quantity: finalQty } : i
+        );
       }
       const finalQty =
         Number.isFinite(stockNum) && stockNum > 0 ? Math.min(safeQty, stockNum) : safeQty;

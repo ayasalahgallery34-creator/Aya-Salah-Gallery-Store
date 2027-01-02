@@ -38,13 +38,24 @@ export function buildWhatsAppInvoiceMessage(
 ): string {
   const storeName = settings?.store_name || BRAND_NAME;
   const shippingStopped = isStoreShippingStopped(settings);
-  const rawSubtotal = Math.max(0, Number(order.subtotal || 0));
+  const round2 = (val: number) => Math.round(val * 100) / 100;
+  const itemsSubtotal = round2(
+    items.reduce((sum, item) => {
+      const qty = Math.max(1, Math.round(Number(item.quantity || 1)));
+      const unitPrice = Math.max(0, Number(item.unit_price || 0));
+      const rawLine = item.line_total !== undefined && item.line_total !== null
+        ? Number(item.line_total)
+        : unitPrice * qty;
+      return sum + (Number.isFinite(rawLine) ? Math.max(0, rawLine) : round2(unitPrice * qty));
+    }, 0)
+  );
+  const rawSubtotal = itemsSubtotal > 0 ? itemsSubtotal : Math.max(0, Number(order.subtotal || 0));
   const discountTotal = Math.max(0, Number(order.discount_total || 0));
-  const preDiscountSubtotal = rawSubtotal + discountTotal;
+  const preDiscountSubtotal = round2(rawSubtotal + discountTotal);
+  const promoDiscount = Math.max(0, Number(order.promo_discount_amount || 0));
+  const subtotalAfterPromo = Math.max(0, round2(rawSubtotal - promoDiscount));
   const effectiveShipping = shippingStopped ? 0 : Math.max(0, Number(order.shipping_fee || 0));
-  const effectiveTotal = shippingStopped
-    ? rawSubtotal
-    : Math.max(0, Number(order.total_amount ?? rawSubtotal + effectiveShipping));
+  const effectiveTotal = Math.max(0, round2(subtotalAfterPromo + effectiveShipping));
 
   const lines: string[] = [];
 
@@ -161,8 +172,16 @@ export function resolveStoreWhatsAppNumber(
   return BRAND_WHATSAPP_INTL;
 }
 
+export const ORDER_INVOICE_WHATSAPP_LOCAL = '01555089792';
+export const ORDER_INVOICE_WHATSAPP_INTL = '201555089792';
+
 export function buildWhatsAppUrl(phoneIntl: string | undefined, message: string): string {
   const normalized = normalizeWhatsAppDigits(phoneIntl) || BRAND_WHATSAPP_INTL;
   const encoded = encodeURIComponent(message);
   return `https://wa.me/${normalized}?text=${encoded}`;
+}
+
+export function buildOrderWhatsAppUrl(message: string): string {
+  const encoded = encodeURIComponent(message);
+  return `https://wa.me/${ORDER_INVOICE_WHATSAPP_INTL}?text=${encoded}`;
 }

@@ -224,7 +224,9 @@ export function computeEffectivePrice(
   branches: Branch[] = [],
   nowMs = Date.now()
 ): EffectivePriceResult {
-  const variantPrice = variant?.sale_price && variant.sale_price > 0 ? Number(variant.sale_price) : null;
+  const parsedVariantPrice = parseLocalizedNumber(variant?.sale_price);
+  const variantPrice =
+    parsedVariantPrice !== null && parsedVariantPrice > 0 ? parsedVariantPrice : null;
   const basePrice = variantPrice ?? Number(product.sale_price || 0);
   const rawCompareAt = getProductBeforeDiscountPrice(product, variant);
 

@@ -37,9 +37,8 @@ import { getPrimaryProductImage } from '../lib/productMedia';
 import { getPaymentMethodConfig, normalizeDigits, normalizeStoreSettings } from '../lib/brand';
 import { createOrderSecure, supabase } from '../lib/supabase';
 import {
+  buildOrderWhatsAppUrl,
   buildWhatsAppInvoiceMessage,
-  buildWhatsAppUrl,
-  resolveStoreWhatsAppNumber,
 } from '../lib/whatsapp';
 import { resolveDisplayProductCode } from '../lib/productCode';
 import {
@@ -193,26 +192,29 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
 
   const directSummary = useMemo(() => {
     if (!target) return null;
+    const round2 = (n: number) => Math.round(n * 100) / 100;
     const { product, variant } = target;
     const safeQty = Math.max(1, Math.round(Number(directQty || 1)));
-    const price = computeEffectivePrice(product, offers, variant, categories, branches);
+    const rawPrice = computeEffectivePrice(product, offers, variant, categories, branches);
+    const unitPrice = round2(rawPrice.finalPrice);
+    const price = { ...rawPrice, finalPrice: unitPrice };
     const stockNum = Number(product.stock_quantity ?? 0);
     const isOutOfStock = Number.isFinite(stockNum) && stockNum <= 0;
     const exceedsStock = Number.isFinite(stockNum) && stockNum > 0 && safeQty > stockNum;
-    const subtotal = price.finalPrice * safeQty;
-    const discountTotal = price.discountAmount * safeQty;
-    const originalSubtotal = subtotal + discountTotal;
+    const subtotal = round2(unitPrice * safeQty);
+    const discountTotal = round2(price.discountAmount * safeQty);
+    const originalSubtotal = round2(subtotal + discountTotal);
     const promoDiscountAmount = directAppliedPromo
       ? computePromoDiscountAmount(subtotal, directAppliedPromo.percent)
       : 0;
-    const subtotalAfterPromo = Math.max(0, Math.round((subtotal - promoDiscountAmount) * 100) / 100);
+    const subtotalAfterPromo = Math.max(0, round2(subtotal - promoDiscountAmount));
     const selectedGov = directGovs.find((g) => g.id === directGovId);
     const shipping = computeShippingFee(
       subtotalAfterPromo,
       selectedGov ? Number(selectedGov.shipping_fee || 0) : 0,
       settings
     );
-    const total = shippingStopped ? subtotalAfterPromo : subtotalAfterPromo + shipping.fee;
+    const total = shippingStopped ? subtotalAfterPromo : round2(subtotalAfterPromo + shipping.fee);
     return {
       product,
       variant,
@@ -339,6 +341,10 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         window.location.assign(data.redirectUrl);
         return;
       }
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      const unitPrice = round2(price.finalPrice);
+      const origPrice = round2(price.compareAtPrice ?? price.basePrice);
+      const lineTotal = round2(directSummary.subtotal);
       const rpcItems = [
         {
           product_id: product.id,
@@ -347,8 +353,11 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
           variant_id: variant?.id || null,
           variant_label: formatVariantLabel(variant) || null,
           quantity: safeQty,
-          unit_price: price.finalPrice,
-          original_price: price.compareAtPrice ?? price.basePrice,
+          unit_price: unitPrice,
+          original_price: origPrice,
+          final_unit_price: unitPrice,
+          original_unit_price: origPrice,
+          line_total: lineTotal,
         },
       ];
 
@@ -373,19 +382,39 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
           items: rpcItems,
         });
 
-      const persistedSubtotal = Number(rawRecord.subtotal ?? directSummary.subtotal);
-      const persistedDiscount = Number(rawRecord.discount_total ?? directSummary.discountTotal);
-      const persistedShipping =
-        rawRecord.shipping_fee !== undefined && rawRecord.shipping_fee !== null
-          ? Number(rawRecord.shipping_fee)
-          : shippingStopped
-          ? 0
-          : directSummary.shipping.fee;
-      const persistedTotal = directAppliedPromo
-        ? Math.max(0, persistedSubtotal - directSummary.promoDiscountAmount + persistedShipping)
-        : rawRecord.total_amount !== undefined && rawRecord.total_amount !== null
-        ? Number(rawRecord.total_amount)
-        : persistedSubtotal + persistedShipping;
+      const persistedSubtotal = round2(directSummary.subtotal);
+      const persistedDiscount = round2(directSummary.discountTotal);
+      const persistedPromoDiscount = directAppliedPromo
+        ? round2(directSummary.promoDiscountAmount)
+        : 0;
+      const persistedShipping = shippingStopped
+        ? 0
+        : directSummary.shipping.isFree
+        ? 0
+        : directSummary.selectedGov
+        ? round2(directSummary.shipping.fee)
+        : rawRecord.shipping_fee !== undefined && rawRecord.shipping_fee !== null
+        ? Math.max(0, Number(rawRecord.shipping_fee))
+        : 0;
+      const persistedTotal = Math.max(
+        0,
+        round2(persistedSubtotal - persistedPromoDiscount + persistedShipping)
+      );
+
+      if (
+        (rawRecord.subtotal !== undefined &&
+          Math.abs(Number(rawRecord.subtotal) - persistedSubtotal) > 0.01) ||
+        (rawRecord.total_amount !== undefined &&
+          Math.abs(Number(rawRecord.total_amount) - persistedTotal) > 0.01)
+      ) {
+        console.warn('[DirectBuyModal] create_order_secure returned mismatched totals:', {
+          rpcSubtotal: rawRecord.subtotal,
+          persistedSubtotal,
+          rpcTotal: rawRecord.total_amount,
+          persistedTotal,
+          promoDiscount: persistedPromoDiscount,
+        });
+      }
 
       const createdOrder: Order = {
         id: String(rawRecord.id || rawRecord.order_id || ''),
@@ -406,7 +435,7 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         total_amount: persistedTotal,
         promo_code: directAppliedPromo?.code || null,
         promo_percent: directAppliedPromo?.percent ?? null,
-        promo_discount_amount: directAppliedPromo ? directSummary.promoDiscountAmount : 0,
+        promo_discount_amount: persistedPromoDiscount,
         employee_code: matchedEmployee?.employee_code || null,
         staff_id: matchedEmployee?.staff_id || null,
         staff_name: matchedEmployee?.full_name || null,
@@ -421,9 +450,9 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
           product_name: product.name,
           variant_label: formatVariantLabel(variant) || null,
           quantity: safeQty,
-          unit_price: price.finalPrice,
+          unit_price: unitPrice,
           original_price: price.compareAtPrice,
-          line_total: directSummary.subtotal,
+          line_total: lineTotal,
         },
       ];
 
@@ -443,9 +472,8 @@ export const DirectBuyModal: React.FC<DirectBuyModalProps> = ({
         console.error('[DirectBuyModal] live store_settings fetch failed:', (err as Error).message);
       }
 
-      const targetWhatsApp = resolveStoreWhatsAppNumber(freshSettings);
       const message = buildWhatsAppInvoiceMessage(createdOrder, invoiceItems, freshSettings);
-      const waUrl = buildWhatsAppUrl(targetWhatsApp, message);
+      const waUrl = buildOrderWhatsAppUrl(message);
 
       setDirectSubmitted({ order: createdOrder, whatsappUrl: waUrl });
       setDirectPromoInput('');
